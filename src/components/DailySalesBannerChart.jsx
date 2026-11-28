@@ -878,49 +878,51 @@ export default function DailySalesBannerChart({
               </span>
             </div>
 
-            {/* แถบคู่ / สามแถว: ยอดจาก POS หน้าร้าน, ยอด Shopee, ยอดส่งยอด */}
+            {/* แถบคู่ / สามแถว: ยอดจาก POS หน้าร้าน (รวม Shopee), ในนี้เป็นยอด Shopee, ยอดส่งยอด */}
             <div className="space-y-1.5 sm:space-y-2">
-              {/* บรรทัด 1: ยอดจาก POS */}
+              {/* บรรทัด 1: ยอดจาก POS หน้าร้าน (ยอดขายรวมซึ่งรวม Shopee แล้ว) */}
               <div className="flex items-center justify-between bg-slate-900/70 px-2.5 py-1.5 sm:py-2 rounded-xl border border-cyan-500/30">
                 <div className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-cyan-400 shadow-xs shadow-cyan-400/50" />
                   <span className="text-[11px] sm:text-xs font-bold text-cyan-300">
-                    {mtdShopeeTotal > 0 ? 'ยอด POS (หน้าร้าน)' : 'ยอด POS'}
+                    ยอดขาย POS หน้าร้าน {mtdShopeeTotal > 0 ? '(รวม Shopee)' : ''}
                   </span>
                 </div>
                 <div className="text-right flex items-baseline gap-1">
                   <span className="text-base sm:text-lg font-black text-white tracking-tight">
-                    ฿{(mtdShopeeTotal > 0 ? mtdInStorePosTotal : mtdPosTotal).toLocaleString()}
+                    ฿{mtdPosTotal.toLocaleString()}
                   </span>
                   <span className="text-[10px] text-slate-400 font-medium">
-                    ({mtdShopeeTotal > 0 ? mtdInStorePosOrdersCount : mtdPosOrdersCount} บิล)
+                    ({mtdPosOrdersCount} บิล)
                   </span>
                 </div>
               </div>
 
-              {/* บรรทัด 2: ยอด Shopee (ช้อปปี้) */}
-              <div 
-                onClick={() => {
-                  if (mtdShopeeTotal > 0 && shopeeDateIso) {
-                    setPreviewModalDate(shopeeDateIso);
-                  }
-                }}
-                className={`flex items-center justify-between bg-slate-900/70 px-2.5 py-1.5 sm:py-2 rounded-xl border border-orange-500/30 ${mtdShopeeTotal > 0 && shopeeDateIso ? 'cursor-pointer hover:bg-orange-950/40 hover:border-orange-500/60 transition-all' : ''}`}
-                title={mtdShopeeTotal > 0 && shopeeDateIso ? 'คลิกเพื่อดูรายการบิล Shopee ประจำเดือนนี้' : ''}
-              >
-                <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-orange-500 shadow-xs shadow-orange-500/50" />
-                  <span className="text-[11px] sm:text-xs font-bold text-orange-400">ยอด Shopee</span>
+              {/* บรรทัด 2: ยอด Shopee (ช้อปปี้ในระบบ) */}
+              {mtdShopeeTotal > 0 && (
+                <div 
+                  onClick={() => {
+                    if (mtdShopeeTotal > 0 && shopeeDateIso) {
+                      setPreviewModalDate(shopeeDateIso);
+                    }
+                  }}
+                  className={`flex items-center justify-between bg-slate-900/70 px-2.5 py-1.5 sm:py-2 rounded-xl border border-orange-500/30 ${mtdShopeeTotal > 0 && shopeeDateIso ? 'cursor-pointer hover:bg-orange-950/40 hover:border-orange-500/60 transition-all' : ''}`}
+                  title={mtdShopeeTotal > 0 && shopeeDateIso ? 'คลิกเพื่อดูรายการบิล Shopee ประจำเดือนนี้' : ''}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-orange-500 shadow-xs shadow-orange-500/50" />
+                    <span className="text-[11px] sm:text-xs font-bold text-orange-400">ในนี้เป็นยอด Shopee</span>
+                  </div>
+                  <div className="text-right flex items-baseline gap-1">
+                    <span className="text-base sm:text-lg font-black text-orange-200 tracking-tight">
+                      ฿{mtdShopeeTotal.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-medium">
+                      ({mtdShopeeOrdersCount} บิล)
+                    </span>
+                  </div>
                 </div>
-                <div className="text-right flex items-baseline gap-1">
-                  <span className="text-base sm:text-lg font-black text-orange-200 tracking-tight">
-                    ฿{mtdShopeeTotal.toLocaleString()}
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-medium">
-                    ({mtdShopeeOrdersCount} บิล)
-                  </span>
-                </div>
-              </div>
+              )}
 
               {/* บรรทัด 3: ยอดส่งยอด (EOD) - คลิกเพื่อดูรายงานยอดส่ง */}
               <div 
@@ -962,7 +964,7 @@ export default function DailySalesBannerChart({
               )}
             </span>
             <span className="text-slate-300 font-medium">
-              เฉลี่ย: <strong className="text-white">฿{Math.round((mtdInStorePosTotal || mtdPosTotal || mtdEodTotal) / (mtdDaysCount || 1)).toLocaleString()}</strong>/วัน
+              เฉลี่ย: <strong className="text-white">฿{Math.round((mtdPosTotal || mtdEodTotal) / (mtdDaysCount || 1)).toLocaleString()}</strong>/วัน
             </span>
           </div>
         </div>
@@ -1626,15 +1628,21 @@ export default function DailySalesBannerChart({
                   <div className="text-2xl sm:text-3xl font-black text-white tracking-tight">
                     ฿{totalSalesRevenue.toLocaleString()}
                   </div>
-                  <div className="mt-2.5 pt-2 border-t border-slate-700/60 space-y-1 text-[11px] text-slate-300 font-medium">
-                    <div className="flex justify-between">
-                      <span className="text-slate-400">POS หน้าร้าน:</span>
-                      <span>฿{mtdInStorePosTotal.toLocaleString()} ({mtdInStorePosOrdersCount} บิล)</span>
+                  <div className="mt-2.5 pt-2 border-t border-slate-700/60 space-y-1.5 text-[11px] text-slate-300 font-medium">
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-300 font-bold">POS หน้าร้าน (ยอดรวม):</span>
+                      <span className="font-bold text-white">฿{mtdPosTotal.toLocaleString()} ({mtdPosOrdersCount} บิล)</span>
                     </div>
                     {mtdShopeeTotal > 0 && (
-                      <div className="flex justify-between text-orange-300">
-                        <span>Shopee:</span>
-                        <span>฿{mtdShopeeTotal.toLocaleString()} ({mtdShopeeOrdersCount} บิล)</span>
+                      <div className="space-y-1 pl-2 border-l-2 border-slate-700/80 text-[10.5px]">
+                        <div className="flex justify-between text-slate-400">
+                          <span>• ขายที่คลินิก:</span>
+                          <span>฿{mtdInStorePosTotal.toLocaleString()} ({mtdInStorePosOrdersCount} บิล)</span>
+                        </div>
+                        <div className="flex justify-between text-orange-300">
+                          <span>• ในนี้เป็น Shopee:</span>
+                          <span>฿{mtdShopeeTotal.toLocaleString()} ({mtdShopeeOrdersCount} บิล)</span>
+                        </div>
                       </div>
                     )}
                   </div>
