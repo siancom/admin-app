@@ -1769,7 +1769,7 @@ export default function App() {
     if (loginGate || histories.length === 0) return { byCourseRef: {}, byCustomer: {} };
     const byCourseRef = {};
     const byCustomer = {}; 
-    const prefixRegex = /^(iriscourse\d+|ic\d+|\d+)/i;
+    const prefixRegex = /^(iriscourse\d+(?:-[a-z0-9]+)?|ic\d+|\d+)/i;
     
     histories.forEach(h => {
         if (h.isCancelled || String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9"]) || '') === 'ยกเลิก') return;
@@ -2221,6 +2221,17 @@ export default function App() {
           hList.forEach(h => {
               const id = getHistoryId(h);
               if (!existingIds.has(id)) {
+                  // 🛡️ Prevent cross-contamination if history explicitly belongs to a different customer
+                  const hCust = String(getFuzzyKey(h, ["ชื่อลูกค้า", "col_2", "ผู้ใช้คอส", "col_17"]) || '').replace(/\s+/g, '').toLowerCase();
+                  const hPhone = String(getFuzzyKey(h, ["เบอร์โทร", "col_1", "phone"]) || '').replace(/\D/g, '');
+                  if (cleanCustomerName && hCust && cleanCustomerName !== hCust && !cleanCustomerName.includes(hCust) && !hCust.includes(cleanCustomerName)) {
+                      if (cleanCoursePhone && hPhone && cleanCoursePhone !== hPhone) {
+                          return;
+                      }
+                      if (!hPhone && cleanCustomerName.length > 2 && hCust.length > 2) {
+                          return;
+                      }
+                  }
                   existingIds.add(id);
                   myHistories.push(h);
               }
