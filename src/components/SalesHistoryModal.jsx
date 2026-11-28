@@ -37,7 +37,7 @@ export default function SalesHistoryModal({
         const snapshot = await getDocs(q);
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         
-        let filtered = data.filter(o => o.source === 'POS' || o.source === 'SHOPEE');
+        let filtered = data.filter(o => o.source === 'POS' || o.source === 'SHOPEE' || Boolean(o.orderNo && o.orderNo.startsWith('LIFF')) || Boolean(o.paymentMethod && o.paymentMethod.includes('omise')) || o.channel === 'liff');
         
         if (globalBranch && normalizeBranchName(globalBranch) !== 'สำนักงานใหญ่') {
           filtered = filtered.filter(o => normalizeBranchName(o.branch) === normalizeBranchName(globalBranch));
@@ -78,7 +78,7 @@ export default function SalesHistoryModal({
         const snapshot = await getDocs(q);
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         
-        let filtered = data.filter(o => o.source === 'POS' || o.source === 'SHOPEE');
+        let filtered = data.filter(o => o.source === 'POS' || o.source === 'SHOPEE' || Boolean(o.orderNo && o.orderNo.startsWith('LIFF')) || Boolean(o.paymentMethod && o.paymentMethod.includes('omise')) || o.channel === 'liff');
         
         if (globalBranch && normalizeBranchName(globalBranch) !== 'สำนักงานใหญ่') {
           filtered = filtered.filter(o => normalizeBranchName(o.branch) === normalizeBranchName(globalBranch));
@@ -225,10 +225,16 @@ export default function SalesHistoryModal({
           batch.update(doc(getCol('histories'), docSnap.id), { "สถานะ": "ยกเลิก", isCancelled: true });
         });
 
-        const coursesQuery = query(getCol('courses'), where('หมายเลขคำสั่งซื้อ', '==', order.orderNo));
-        const coursesSnap = await getDocs(coursesQuery);
-        coursesSnap.docs.forEach(docSnap => {
-           batch.update(doc(getCol('courses'), docSnap.id), { "สถานะ": "ยกเลิก" });
+        const qCourses1 = query(getCol('courses'), where('หมายเลขคำสั่งซื้อ', '==', order.orderNo));
+        const qCourses2 = query(getCol('courses'), where('orderNo', '==', order.orderNo));
+        const qCourses3 = query(getCol('courses'), where('refOrderNo', '==', order.orderNo));
+        const [cSnap1, cSnap2, cSnap3] = await Promise.all([getDocs(qCourses1), getDocs(qCourses2), getDocs(qCourses3)]);
+        const seenCourseIds = new Set();
+        [...cSnap1.docs, ...cSnap2.docs, ...cSnap3.docs].forEach(docSnap => {
+          if (!seenCourseIds.has(docSnap.id)) {
+            seenCourseIds.add(docSnap.id);
+            batch.update(doc(getCol('courses'), docSnap.id), { "สถานะ": "ยกเลิก" });
+          }
         });
 
         // 🌟 ยกเลิกรายการค่ามือใน service_logs ที่ผูกกับบิลนี้ด้วย

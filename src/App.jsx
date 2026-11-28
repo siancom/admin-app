@@ -2721,30 +2721,44 @@ export default function App() {
   }, [products, searchTerm]);
 
   const sortedOrders = useMemo(() => {
+    const cleanSearch = searchTerm.replace(/^#/, "").toLowerCase().trim();
     return orders.filter(o => { 
-        const matchSearch = String(o.customerName || '').includes(searchTerm) || String(o.customerPhone || '').includes(searchTerm) || String(o.courseName || '').includes(searchTerm) || String(o.orderNo || '').includes(searchTerm); 
-        
-        let matchStatus = false;
-        const rawSt = String(getFuzzyKey(o, ["status", "สถานะ"]) || '').trim() || 'รออนุมัติ';
-        const st = getOrderStatus(o);
+        if (!cleanSearch) {
+          let matchStatus = false;
+          const rawSt = String(getFuzzyKey(o, ["status", "สถานะ"]) || "").trim() || "รออนุมัติ";
+          const st = getOrderStatus(o);
 
-        if (filterOrderStatus === 'all') {
-            matchStatus = true;
-        } else if (filterOrderStatus === 'รอชำระเงิน') {
-            matchStatus = rawSt === 'รอชำระเงิน';
-        } else if (filterOrderStatus === 'รอดำเนินการ') {
-            matchStatus = ['รอตรวจสอบ', 'รอดำเนินการ', 'รอประเมินราคา', 'รออนุมัติ', 'pending'].includes(rawSt) || (st === 'รออนุมัติ' && rawSt !== 'รอชำระเงิน');
-        } else if (filterOrderStatus === 'กำลังจัดส่ง') {
-            matchStatus = (rawSt === 'กำลังจัดส่ง' || rawSt === 'จัดส่งแล้ว') && rawSt !== 'จัดส่งสำเร็จ' && o.fulfillment !== 'delivered' && o.trackingInfo?.phase !== 'delivered';
-        } else if (filterOrderStatus === 'สำเร็จแล้ว') {
-            matchStatus = ['ชำระเงินแล้ว', 'สำเร็จ', 'เรียบร้อย', 'approved', 'อนุมัติแล้ว', 'จัดส่งสำเร็จ'].includes(rawSt) || rawSt.includes('สำเร็จ') || o.fulfillment === 'delivered' || o.trackingInfo?.phase === 'delivered' || (st === 'อนุมัติแล้ว' && rawSt !== 'กำลังจัดส่ง' && rawSt !== 'จัดส่งแล้ว');
-        } else if (filterOrderStatus === 'ยกเลิก') {
-            matchStatus = st === 'ยกเลิก';
-        } else {
-            matchStatus = rawSt === filterOrderStatus || st === filterOrderStatus;
+          if (filterOrderStatus === "all") {
+              matchStatus = true;
+          } else if (filterOrderStatus === "รอชำระเงิน") {
+              matchStatus = rawSt === "รอชำระเงิน";
+          } else if (filterOrderStatus === "รอดำเนินการ") {
+              matchStatus = ["รอตรวจสอบ", "รอดำเนินการ", "รอประเมินราคา", "รออนุมัติ", "pending"].includes(rawSt) || (st === "รออนุมัติ" && rawSt !== "รอชำระเงิน");
+          } else if (filterOrderStatus === "กำลังจัดส่ง") {
+              matchStatus = (rawSt === "กำลังจัดส่ง" || rawSt === "จัดส่งแล้ว") && rawSt !== "จัดส่งสำเร็จ" && o.fulfillment !== "delivered" && o.trackingInfo?.phase !== "delivered";
+          } else if (filterOrderStatus === "สำเร็จแล้ว") {
+              matchStatus = ["ชำระเงินแล้ว", "สำเร็จ", "เรียบร้อย", "approved", "อนุมัติแล้ว", "จัดส่งสำเร็จ"].includes(rawSt) || rawSt.includes("สำเร็จ") || o.fulfillment === "delivered" || o.trackingInfo?.phase === "delivered" || (st === "อนุมัติแล้ว" && rawSt !== "กำลังจัดส่ง" && rawSt !== "จัดส่งแล้ว");
+          } else if (filterOrderStatus === "ยกเลิก") {
+              matchStatus = st === "ยกเลิก";
+          } else {
+              matchStatus = rawSt === filterOrderStatus || st === filterOrderStatus;
+          }
+          return matchStatus;
         }
 
-        return matchSearch && matchStatus; 
+        const oId = String(o.id || "").toLowerCase();
+        const oNo = String(o.orderNo || "").toLowerCase();
+        const cName = String(o.customerName || "").toLowerCase();
+        const cPhone = String(o.customerPhone || "").toLowerCase();
+        const courseName = String(o.courseName || "").toLowerCase();
+        const cartNames = Array.isArray(o.cartItems) ? o.cartItems.map(i => String(i.name || "").toLowerCase()).join(" ") : "";
+        
+        return oNo.includes(cleanSearch) || 
+               oId.includes(cleanSearch) || 
+               cName.includes(cleanSearch) || 
+               cPhone.includes(cleanSearch) || 
+               courseName.includes(cleanSearch) || 
+               cartNames.includes(cleanSearch);
     }).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   }, [orders, searchTerm, filterOrderStatus]);
 
@@ -4253,7 +4267,41 @@ const flexMessage = {
       } catch (err) { showToast('ข้อผิดพลาด: ' + err.message); } 
   };
   
-  const executeDeleteOrder = async (id) => { try { await deleteDoc(getDocRef('orders', id)); showToast('ลบสำเร็จ'); } catch (err) { showToast('ข้อผิดพลาด: ' + err.message); } };
+  const executeDeleteOrder = async (id) => {
+    try {
+      const order = orders.find(o => o.id === id);
+      const orderNo = order?.orderNo || order?.refOrderNo || "";
+      
+      await deleteDoc(getDocRef("orders", id));
+      
+      if (orderNo) {
+        try {
+          const q1 = query(getCol("courses"), where("orderNo", "==", orderNo));
+          const q2 = query(getCol("courses"), where("refOrderNo", "==", orderNo));
+          const q3 = query(getCol("courses"), where("หมายเลขคำสั่งซื้อ", "==", orderNo));
+          const [snap1, snap2, snap3] = await Promise.all([getDocs(q1), getDocs(q2), getDocs(q3)]);
+          const seenCourseIds = new Set();
+          const batch = writeBatch(db);
+          [...snap1.docs, ...snap2.docs, ...snap3.docs].forEach(d => {
+            if (!seenCourseIds.has(d.id)) {
+              seenCourseIds.add(d.id);
+              batch.delete(d.ref);
+            }
+          });
+          if (seenCourseIds.size > 0) {
+            await batch.commit();
+          }
+        } catch (cErr) {
+          console.warn("Error deleting associated courses:", cErr);
+        }
+      }
+      
+      showToast("ลบคำสั่งซื้อและใบคอร์สที่เกี่ยวข้องสำเร็จ", "success");
+      setOrderTicket(null);
+    } catch (err) {
+      showToast("ข้อผิดพลาด: " + err.message, "error");
+    }
+  };
 
   const executeDeleteCustomer = async (id) => { 
     try { 
@@ -8891,7 +8939,8 @@ const flexMessage = {
                              </div>
                          </div>
                      </div>
-                     <div className="w-12 shrink-0 border-l-2 border-dashed border-gray-100 flex flex-col items-center justify-center bg-gray-50/30 hover:bg-gray-100 transition-colors relative group/qr">
+                     <div className="w-12 shrink-0 border-l-2 border-dashed border-gray-100 flex flex-col items-center justify-between py-2 bg-gray-50/30 hover:bg-gray-100 transition-colors relative group/qr">
+                          <button onClick={(e) => { e.stopPropagation(); setActionConfirmModal({ isOpen: true, title: "ลบประวัติคำสั่งซื้อ", message: `ยืนยันการลบคำสั่งซื้อ #${o.orderNo || o.id} (${o.customerName || "ลูกค้า"}) และยกเลิกใบคอร์สที่เกี่ยวข้อง ใช่หรือไม่?`, action: () => executeDeleteOrder(o.id), confirmText: "ลบทิ้ง", confirmColor: "bg-red-600 hover:bg-red-700" }); }} className="p-1.5 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer" title="ลบคำสั่งซื้อนี้"><Trash2 size={13}/></button>
                          <QrCode size={18} className={`${st === 'รออนุมัติ' ? 'text-amber-400' : st === 'อนุมัติแล้ว' ? 'text-emerald-400' : 'text-red-400'}`} />
                          
                          <div className="absolute top-1/2 -translate-y-1/2 right-full mr-1 flex flex-row items-center gap-1.5 opacity-0 group-hover/qr:opacity-100 transition-all z-10 bg-white/95 backdrop-blur-sm p-1.5 rounded-2xl shadow-md border border-gray-100 translate-x-2 group-hover/qr:translate-x-0" style={{ width: 'max-content', flexWrap: 'nowrap', whiteSpace: 'nowrap' }}>
