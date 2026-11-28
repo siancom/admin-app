@@ -10895,109 +10895,124 @@ const flexMessage = {
 
       {/* 🌟 Customer Profile Modal 🌟 */}
       {selectedCustomer && !isPrintMode && !isPrintMultiCourseMode && !isPrintCourseSummaryMode && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center p-1.5 sm:p-4 bg-gray-900/60 backdrop-blur-md">
-          <div className="bg-white w-full max-w-5xl rounded-2xl sm:rounded-[32px] shadow-2xl flex flex-col max-h-[96vh] sm:max-h-[95vh] overflow-hidden animate-in zoom-in-95 border border-gray-100">
+        <div className="fixed inset-0 z-[60] bg-white flex flex-col w-full h-full overflow-hidden animate-in fade-in duration-150">
+          <div className="w-full h-full flex flex-col overflow-hidden">
              
              {/* Header ลูกค้า */}
-             <div className="p-3 sm:p-6 lg:p-7 border-b border-gray-100 flex flex-col bg-gradient-to-r from-indigo-500 to-purple-600 text-white relative">
-                <div className="absolute right-0 top-0 w-64 h-64 bg-white/10 rounded-full -mr-10 -mt-20 blur-3xl pointer-events-none"></div>
+             <div className="p-3.5 sm:p-5 lg:p-6 border-b border-gray-100 flex flex-col bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 text-white relative shrink-0 shadow-md">
+                <div className="absolute right-0 top-0 w-80 h-80 bg-white/10 rounded-full -mr-16 -mt-24 blur-3xl pointer-events-none"></div>
                 
-                {/* แถบเครื่องมือจัดการลูกค้า */}
-                <div className="flex justify-end items-center gap-1 sm:gap-2 mb-2 sm:mb-4 relative z-10 w-full flex-wrap">
-                    {/* ปุ่มจัดการสิทธิ์พนักงาน */}
-                    <button
-                      onClick={() => handleToggleCustomerEmployeeStatus(selectedCustomer)}
-                      className={`p-1.5 sm:p-2.5 rounded-full transition-all text-white shadow-md flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 active:scale-95 cursor-pointer ${
-                        selectedCustomer.isEmployee
-                          ? "bg-emerald-600 hover:bg-emerald-700 border border-emerald-400"
-                          : "bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 border border-purple-400/50"
-                      }`}
-                      title={selectedCustomer.isEmployee ? "คลิกเพื่อแก้ไข/ยกเลิกการจับคู่พนักงาน" : "จับคู่พนักงานเพื่อรับส่วนลดสมาชิกและหักค้างชำระในเงินเดือน"}
-                    >
-                      {selectedCustomer.isEmployee ? <CheckCircle size={14} className="sm:w-4 sm:h-4"/> : <UserCheck size={14} className="sm:w-4 sm:h-4"/>}
-                      <span className="text-[10px] sm:text-[11px] font-bold tracking-wider">
-                        {selectedCustomer.isEmployee
-                          ? (selectedCustomer.employeeName ? `✓ ${selectedCustomer.employeeName}` : "✓ พนักงาน")
-                          : "⭐ สิทธิ์พนักงาน"}
-                      </span>
-                    </button>
-                    {(!selectedCustomer.isApproved || selectedCustomer.computedMemberStatus !== "สมาชิกระดับ VIP") && !selectedCustomer.isEmployee && (
-                        <button 
-                          onClick={() => setIsVipFormOpen(true)} 
-                          className="p-1.5 sm:p-2.5 bg-gradient-to-r from-amber-500 to-orange-500 rounded-full hover:from-amber-600 hover:to-orange-600 transition-all text-white shadow-md flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 active:scale-95 cursor-pointer animate-pulse" 
-                          title="ส่งข้อมูลอัปเกรดสมาชิก VIP"
+                {/* แถวที่ 1: แถบเครื่องมือจัดการลูกค้า + ปุ่มปิด X */}
+                <div className="flex justify-between items-center gap-2 mb-3 sm:mb-4 relative z-10 w-full flex-wrap">
+                    {/* ซ้าย: ป้ายสถานะลูกค้า */}
+                    <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-white/90 bg-white/15 px-2.5 py-1 rounded-lg backdrop-blur-sm">
+                            แฟ้มประวัติลูกค้า
+                        </span>
+                        {selectedCustomer.computedMemberStatus && (
+                            <span className="text-xs font-bold text-amber-200 bg-amber-500/25 border border-amber-400/40 px-2.5 py-1 rounded-lg">
+                                {selectedCustomer.computedMemberStatus}
+                            </span>
+                        )}
+                    </div>
+
+                    {/* ขวา: Action Buttons ทั้งหมด */}
+                    <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+                        {/* ปุ่มจัดการสิทธิ์พนักงาน */}
+                        <button
+                          onClick={() => handleToggleCustomerEmployeeStatus(selectedCustomer)}
+                          className={`p-1.5 sm:p-2.5 rounded-full transition-all text-white shadow-md flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 active:scale-95 cursor-pointer ${
+                            selectedCustomer.isEmployee
+                              ? "bg-emerald-600 hover:bg-emerald-700 border border-emerald-400"
+                              : "bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 border border-purple-400/50"
+                          }`}
+                          title={selectedCustomer.isEmployee ? "คลิกเพื่อแก้ไข/ยกเลิกการจับคู่พนักงาน" : "จับคู่พนักงานเพื่อรับส่วนลดสมาชิกและหักค้างชำระในเงินเดือน"}
                         >
-                          <Award size={14} className="sm:w-4 sm:h-4"/>
-                          <span className="text-[10px] sm:text-[11px] font-bold tracking-wider">⭐ อัปเกรด VIP</span>
+                          {selectedCustomer.isEmployee ? <CheckCircle size={14} className="sm:w-4 sm:h-4"/> : <UserCheck size={14} className="sm:w-4 sm:h-4"/>}
+                          <span className="text-[10px] sm:text-[11px] font-bold tracking-wider">
+                            {selectedCustomer.isEmployee
+                              ? (selectedCustomer.employeeName ? `✓ ${selectedCustomer.employeeName}` : "✓ พนักงาน")
+                              : "⭐ สิทธิ์พนักงาน"}
+                          </span>
                         </button>
-                    )}
-                    <button onClick={() => { 
-                      const cCourses = getCustomerCourses(selectedCustomer.computedPhone).filter(c => (c.computedTotalCredit || 0) > 0);
-                      setActiveCreditCourses(cCourses);
-                      setIsCreditModalOpen(true); 
-                    }} className="p-1.5 sm:p-2.5 bg-blue-500 hover:bg-blue-600 transition-colors text-white shadow-sm flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-full" title="จัดการวงเงินเครดิต">
-                        <Wallet size={14} className="sm:w-4 sm:h-4"/><span className="text-[10px] sm:text-[11px] font-bold tracking-wider hidden sm:inline">จัดการวงเงินเครดิต</span>
-                    </button>
-                    <button onClick={() => { 
-                      setEditCustomerData({ 
-                        id: selectedCustomer.id, 
-                        name: selectedCustomer.computedName || "",
-                        firstName: selectedCustomer.firstName || (selectedCustomer.computedName ? selectedCustomer.computedName.split(" ")[0] : ""),
-                        lastName: selectedCustomer.lastName || (selectedCustomer.computedName ? selectedCustomer.computedName.split(" ").slice(1).join(" ") : ""),
-                        nickname: selectedCustomer.nickname || "",
-                        phone: selectedCustomer.computedPhone || selectedCustomer.เบอร์โทร || "",
-                        gender: selectedCustomer.gender || "หญิง",
-                        dob: selectedCustomer.dob || "",
-                        age: selectedCustomer.age || "",
-                        citizenId: selectedCustomer.citizenId || selectedCustomer.เลขประจำตัวประชาชน || selectedCustomer.idCard || "",
-                        issue: selectedCustomer.computedIssue || selectedCustomer.ปัญหาผิวหน้า || selectedCustomer.issue || "",
-                        photoFile: null,
-                        photoPreview: selectedCustomer.imageUrl || selectedCustomer.photoUrl || selectedCustomer.customerPhoto || null,
-                        photoBase64: null,
-                        aiSkinScanResult: selectedCustomer.aiSkinScanResult || null,
-                        idCardPhotoFile: null,
-                        idCardPhotoPreview: selectedCustomer.idCardUrl || selectedCustomer.idCardPhotoUrl || null,
-                        idCardPhotoBase64: null,
-                        addressNo: selectedCustomer.addressNo || "",
-                        subDistrict: selectedCustomer.subDistrict || "",
-                        district: selectedCustomer.district || "",
-                        province: selectedCustomer.province || "",
-                        zipcode: selectedCustomer.zipcode || "",
-                        isVipUpgrade: selectedCustomer.isApproved || selectedCustomer.computedMemberStatus === "สมาชิกระดับ VIP",
-                        isEmployee: Boolean(selectedCustomer.isEmployee || selectedCustomer.isStaff || (selectedCustomer.computedMemberStatus && String(selectedCustomer.computedMemberStatus).includes("พนักงาน"))),
-                        employeeId: selectedCustomer.employeeId || "",
-                        employeeName: selectedCustomer.employeeName || "",
-                        employeeBranch: selectedCustomer.employeeBranch || "",
-                        hasMemberCard: selectedCustomer.hasMemberCard || !!selectedCustomer.membershipCardNo,
-                        memberCardNo: selectedCustomer.membershipCardNo || selectedCustomer.memberCardNo || "",
-                        memberCardPhotoFile: null,
-                        memberCardPhotoPreview: selectedCustomer.memberCardPhotoUrl || null,
-                        memberCardPhotoBase64: null,
-                      }); 
-                      setIsEditCustomerOpen(true); 
-                    }} className="w-7 h-7 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0" title="แก้ไขข้อมูลลูกค้า"><PenTool size={13} className="sm:w-[17px] sm:h-[17px]"/></button>
-                    <button onClick={handleOpenSelectPrint} className="w-7 h-7 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0" title="พิมพ์ใบคอร์สหลายใบ"><Printer size={13} className="sm:w-[17px] sm:h-[17px]"/></button>
-                    <button onClick={handlePrintView} className="w-7 h-7 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0" title="พิมพ์ประวัติ/บัตรสมาชิก"><FileText size={13} className="sm:w-[17px] sm:h-[17px]"/></button>
-                    <button onClick={() => setActionConfirmModal({ isOpen: true, title: "ลบข้อมูลลูกค้า", message: "ยืนยันการลบข้อมูลลูกค้านี้ทิ้งถาวร ใช่หรือไม่?", action: () => executeDeleteCustomer(selectedCustomer.id), confirmText: "ลบทิ้ง", confirmColor: "bg-red-600 hover:bg-red-700" })} className="w-7 h-7 sm:w-9 sm:h-9 bg-red-500/80 rounded-full hover:bg-red-500 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 ml-0.5 sm:ml-1.5" title="ลบข้อมูลลูกค้า"><Trash2 size={13} className="sm:w-[17px] sm:h-[17px]"/></button>
-                    <button onClick={() => setSelectedCustomer(null)} className="w-7 h-7 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white ml-0.5 sm:ml-1.5 shadow-sm flex items-center justify-center shrink-0"><X size={15} className="sm:w-5 sm:h-5"/></button>
+                        {(!selectedCustomer.isApproved || selectedCustomer.computedMemberStatus !== "สมาชิกระดับ VIP") && !selectedCustomer.isEmployee && (
+                            <button 
+                              onClick={() => setIsVipFormOpen(true)} 
+                              className="p-1.5 sm:p-2.5 bg-gradient-to-r from-amber-500 to-orange-500 rounded-full hover:from-amber-600 hover:to-orange-600 transition-all text-white shadow-md flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 active:scale-95 cursor-pointer animate-pulse" 
+                              title="ส่งข้อมูลอัปเกรดสมาชิก VIP"
+                            >
+                              <Award size={14} className="sm:w-4 sm:h-4"/>
+                              <span className="text-[10px] sm:text-[11px] font-bold tracking-wider">⭐ อัปเกรด VIP</span>
+                            </button>
+                        )}
+                        <button onClick={() => { 
+                          const cCourses = getCustomerCourses(selectedCustomer.computedPhone).filter(c => (c.computedTotalCredit || 0) > 0);
+                          setActiveCreditCourses(cCourses);
+                          setIsCreditModalOpen(true); 
+                        }} className="p-1.5 sm:p-2.5 bg-blue-500 hover:bg-blue-600 transition-colors text-white shadow-sm flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-full cursor-pointer" title="จัดการวงเงินเครดิต">
+                            <Wallet size={14} className="sm:w-4 sm:h-4"/><span className="text-[10px] sm:text-[11px] font-bold tracking-wider hidden sm:inline">จัดการวงเงินเครดิต</span>
+                        </button>
+                        <button onClick={() => { 
+                          setEditCustomerData({ 
+                            id: selectedCustomer.id, 
+                            name: selectedCustomer.computedName || "",
+                            firstName: selectedCustomer.firstName || (selectedCustomer.computedName ? selectedCustomer.computedName.split(" ")[0] : ""),
+                            lastName: selectedCustomer.lastName || (selectedCustomer.computedName ? selectedCustomer.computedName.split(" ").slice(1).join(" ") : ""),
+                            nickname: selectedCustomer.nickname || "",
+                            phone: selectedCustomer.computedPhone || selectedCustomer.เบอร์โทร || "",
+                            gender: selectedCustomer.gender || "หญิง",
+                            dob: selectedCustomer.dob || "",
+                            age: selectedCustomer.age || "",
+                            citizenId: selectedCustomer.citizenId || selectedCustomer.เลขประจำตัวประชาชน || selectedCustomer.idCard || "",
+                            issue: selectedCustomer.computedIssue || selectedCustomer.ปัญหาผิวหน้า || selectedCustomer.issue || "",
+                            photoFile: null,
+                            photoPreview: selectedCustomer.imageUrl || selectedCustomer.photoUrl || selectedCustomer.customerPhoto || null,
+                            photoBase64: null,
+                            aiSkinScanResult: selectedCustomer.aiSkinScanResult || null,
+                            idCardPhotoFile: null,
+                            idCardPhotoPreview: selectedCustomer.idCardUrl || selectedCustomer.idCardPhotoUrl || null,
+                            idCardPhotoBase64: null,
+                            addressNo: selectedCustomer.addressNo || "",
+                            subDistrict: selectedCustomer.subDistrict || "",
+                            district: selectedCustomer.district || "",
+                            province: selectedCustomer.province || "",
+                            zipcode: selectedCustomer.zipcode || "",
+                            isVipUpgrade: selectedCustomer.isApproved || selectedCustomer.computedMemberStatus === "สมาชิกระดับ VIP",
+                            isEmployee: Boolean(selectedCustomer.isEmployee || selectedCustomer.isStaff || (selectedCustomer.computedMemberStatus && String(selectedCustomer.computedMemberStatus).includes("พนักงาน"))),
+                            employeeId: selectedCustomer.employeeId || "",
+                            employeeName: selectedCustomer.employeeName || "",
+                            employeeBranch: selectedCustomer.employeeBranch || "",
+                            hasMemberCard: selectedCustomer.hasMemberCard || !!selectedCustomer.membershipCardNo,
+                            memberCardNo: selectedCustomer.membershipCardNo || selectedCustomer.memberCardNo || "",
+                            memberCardPhotoFile: null,
+                            memberCardPhotoPreview: selectedCustomer.memberCardPhotoUrl || null,
+                            memberCardPhotoBase64: null,
+                          }); 
+                          setIsEditCustomerOpen(true); 
+                        }} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="แก้ไขข้อมูลลูกค้า"><PenTool size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
+                        <button onClick={handleOpenSelectPrint} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="พิมพ์ใบคอร์สหลายใบ"><Printer size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
+                        <button onClick={handlePrintView} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="พิมพ์ประวัติ/บัตรสมาชิก"><FileText size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
+                        <button onClick={() => setActionConfirmModal({ isOpen: true, title: "ลบข้อมูลลูกค้า", message: "ยืนยันการลบข้อมูลลูกค้านี้ทิ้งถาวร ใช่หรือไม่?", action: () => executeDeleteCustomer(selectedCustomer.id), confirmText: "ลบทิ้ง", confirmColor: "bg-red-600 hover:bg-red-700" })} className="w-8 h-8 sm:w-9 sm:h-9 bg-red-500/80 rounded-full hover:bg-red-500 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 ml-0.5 sm:ml-1.5 cursor-pointer" title="ลบข้อมูลลูกค้า"><Trash2 size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
+                        <button onClick={() => setSelectedCustomer(null)} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white ml-1 sm:ml-2 shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="ปิดหน้าต่าง"><X size={18} className="sm:w-5 sm:h-5"/></button>
+                    </div>
                 </div>
 
-                {/* เนื้อหา Header: Avatar + ข้อมูล + ยอดสะสม */}
-                <div className="flex flex-col sm:flex-row items-start gap-2.5 sm:gap-6 relative z-10 w-full">
-                    {/* ส่วน Avatar และชื่อลูกค้า */}
-                    <div className="flex items-center sm:items-start gap-2.5 sm:gap-4 shrink-0 w-full sm:w-auto">
-                        <div className="w-12 h-12 sm:w-16 sm:h-16 lg:w-20 lg:h-20 bg-white/20 backdrop-blur-md rounded-full flex items-center justify-center text-white shadow-inner border border-white/30 text-xl sm:text-2xl lg:text-3xl font-black overflow-hidden shrink-0">
+                {/* แถวที่ 2: ข้อมูลลูกค้า (ซ้าย) + ยอดสะสม (ขวา) */}
+                <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 sm:gap-4 relative z-10 w-full">
+                    {/* ซ้าย: Avatar + ข้อมูลและ Badges */}
+                    <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1 w-full">
+                        <div className="w-13 h-13 sm:w-16 sm:h-16 lg:w-18 lg:h-18 bg-white/20 backdrop-blur-md rounded-full flex items-center justify-center text-white shadow-inner border-2 border-white/40 text-xl sm:text-2xl lg:text-3xl font-black overflow-hidden shrink-0">
                             {selectedCustomer.profilePicData ? <img src={selectedCustomer.profilePicData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, selectedCustomer.profilePicData.fallback, "flex")} /> : null}
                             <span className={selectedCustomer.profilePicData ? "hidden" : "flex items-center justify-center w-full h-full"}>{String(selectedCustomer.computedName || "U")[0]}</span>
                         </div>
                         
                         <div className="flex-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                                <h2 className="text-base sm:text-xl lg:text-2xl font-black drop-shadow-sm leading-tight truncate">
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1">
+                                <h2 className="text-base sm:text-xl lg:text-2xl font-black drop-shadow-sm leading-tight text-white truncate">
                                     {selectedCustomer.computedName}
                                 </h2>
                                 {selectedCustomer.computedNickname && (
-                                    <span className="text-[10px] sm:text-xs font-bold text-amber-200 bg-white/20 px-2 sm:px-2.5 py-0.5 rounded-full backdrop-blur-sm border border-white/30 shrink-0">
+                                    <span className="text-[11px] sm:text-xs font-bold text-amber-200 bg-white/20 px-2 sm:px-2.5 py-0.5 rounded-full backdrop-blur-sm border border-white/30 shrink-0">
                                         ชื่อเล่น: {selectedCustomer.computedNickname}
                                     </span>
                                 )}
@@ -11008,79 +11023,55 @@ const flexMessage = {
                                 )}
                             </div>
                             
-                            {/* ข้อมูลพื้นฐานในจอมือถือ (โทร, สถานะ) */}
-                            <div className="flex sm:hidden flex-wrap items-center gap-1.5 text-white/90 text-[10px] mt-1">
-                                <span className="font-mono flex items-center bg-white/10 px-2 py-0.5 rounded-md"><Phone size={10} className="mr-1 opacity-70"/>{selectedCustomer.computedPhone}</span>
-                                <span className="flex items-center bg-white/10 px-2 py-0.5 rounded-md"><Users size={10} className="mr-1 opacity-70"/>{selectedCustomer.computedMemberStatus}</span>
+                            {/* Badges รายละเอียดลูกค้า (เบอร์โทร, พนักงาน, บัตรสมาชิก, ปัญหาผิว, ที่อยู่) */}
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-white/90 text-[11px] sm:text-xs">
+                                <span className="font-mono flex items-center bg-white/15 px-2 sm:px-2.5 py-0.5 rounded-lg">
+                                    <Phone size={12} className="mr-1 opacity-80"/>{selectedCustomer.computedPhone}
+                                </span>
+                                {selectedCustomer.isEmployee && (
+                                  <span className="flex items-center bg-emerald-500/90 border border-emerald-300/40 px-2 sm:px-2.5 py-0.5 rounded-lg text-white font-bold shadow-xs">
+                                    <UserCheck size={12} className="mr-1"/> พนักงาน: {selectedCustomer.employeeName || "สิทธิ์สมาชิก"} {selectedCustomer.employeeBranch ? `(${selectedCustomer.employeeBranch})` : ""}
+                                  </span>
+                                )}
+                                {selectedCustomer.membershipCardNo && (
+                                  <span className="flex items-center bg-amber-400/30 border border-amber-300/40 px-2 sm:px-2.5 py-0.5 rounded-lg text-amber-100 font-bold">
+                                    <Award size={12} className="mr-1 text-amber-300"/> บัตร: <span className="text-white ml-1 font-mono">{selectedCustomer.membershipCardNo}</span>
+                                  </span>
+                                )}
+                                <span className="flex items-center bg-white/15 px-2 sm:px-2.5 py-0.5 rounded-lg max-w-[200px] sm:max-w-xs truncate">
+                                    <AlertCircle size={12} className="mr-1 opacity-80 shrink-0"/> ปัญหาผิว: {selectedCustomer.computedIssue || "ไม่ระบุ"}
+                                </span>
+                                <span className="flex items-center bg-white/15 px-2 sm:px-2.5 py-0.5 rounded-lg max-w-[220px] sm:max-w-sm truncate">
+                                    <MapPin size={12} className="mr-1 opacity-80 shrink-0"/> ที่อยู่: {String(getFuzzyKey(selectedCustomer, ["ที่อยู่", "col_4", "address"]) || "ไม่ระบุ")}
+                                </span>
                             </div>
                         </div>
                     </div>
 
-                    {/* รายละเอียดเพิ่มเติม (Desktop แสดงเต็ม / Mobile แสดงแบบย่อบรรทัดเดียวไม่เกะกะ) */}
-                    <div className="flex-1 min-w-0 w-full">
-                        {/* Desktop Badges */}
-                        <div className="hidden sm:flex flex-wrap items-center gap-2 text-white/90 text-xs">
-                            <p className="font-mono flex items-center bg-white/10 px-2.5 py-1 rounded-lg"><Phone size={13} className="mr-1.5 opacity-70"/>{selectedCustomer.computedPhone}</p>
-                            <p className="flex items-center bg-white/10 px-2.5 py-1 rounded-lg"><Users size={13} className="mr-1.5 opacity-70"/> สถานะ: <span className="font-bold ml-1 text-white">{selectedCustomer.computedMemberStatus}</span></p>
-                            {selectedCustomer.isEmployee && (
-                              <p className="flex items-center bg-emerald-500/80 border border-emerald-300/40 px-2.5 py-1 rounded-lg text-emerald-100 font-bold shadow-sm">
-                                <UserCheck size={13} className="mr-1 text-white"/> พนักงาน (สิทธิ์สมาชิก)
-                                {selectedCustomer.employeeName && (
-                                  <span className="ml-1 bg-black/20 text-white px-1.5 py-0.5 rounded text-[11px] font-semibold">
-                                    ผูกกับ: {selectedCustomer.employeeName} {selectedCustomer.employeeBranch ? `(${selectedCustomer.employeeBranch})` : ""}
-                                  </span>
-                                )}
-                              </p>
-                            )}
-                            {selectedCustomer.membershipCardNo && (
-                              <p className="flex items-center bg-amber-400/25 border border-amber-300/40 px-2.5 py-1 rounded-lg text-amber-100 font-bold">
-                                <Award size={13} className="mr-1 text-amber-300"/> บัตร: <span className="text-white ml-1 font-mono">{selectedCustomer.membershipCardNo}</span>
-                              </p>
-                            )}
-                            <p className="flex items-center bg-white/10 px-2.5 py-1 rounded-lg"><AlertCircle size={13} className="mr-1.5 opacity-70"/> ปัญหาผิว: {selectedCustomer.computedIssue || "ไม่ระบุ"}</p>
-                            <p className="flex items-center bg-white/10 px-2.5 py-1 rounded-lg"><MapPin size={13} className="mr-1.5 opacity-70"/> ที่อยู่: {String(getFuzzyKey(selectedCustomer, ["ที่อยู่", "col_4", "address"]) || "ไม่ระบุ")}</p>
+                    {/* ขวา: ยอดสะสม 2 กล่อง แยกฝั่งชัดเจน สวยงาม ไม่ทับข้อความ */}
+                    <div className="grid grid-cols-2 gap-2 sm:gap-2.5 shrink-0 w-full lg:w-auto mt-1 lg:mt-0">
+                        <div className="bg-orange-500/25 backdrop-blur-md border border-orange-400/30 rounded-2xl p-2 sm:p-2.5 text-center min-w-[110px] sm:min-w-[130px] shadow-md">
+                            <p className="text-[9px] sm:text-[10px] text-orange-100 uppercase tracking-wider font-bold mb-0.5">สะสมสินค้า (VIP)</p>
+                            <p className="text-sm sm:text-lg lg:text-xl font-black text-white drop-shadow-sm">฿{selectedCustomer.productAccumulatedAmount?.toLocaleString() || "0"}</p>
                         </div>
-
-                        {/* Mobile Secondary Badges */}
-                        <div className="flex sm:hidden flex-wrap items-center gap-1.5 text-white/80 text-[10px]">
-                            {selectedCustomer.isEmployee && (
-                              <span className="flex items-center bg-emerald-500/80 px-2 py-0.5 rounded-md text-white font-semibold">
-                                <UserCheck size={10} className="mr-1"/> {selectedCustomer.employeeName ? `พนักงาน: ${selectedCustomer.employeeName}` : "พนักงาน"}
-                              </span>
-                            )}
-                            {selectedCustomer.membershipCardNo && (
-                              <span className="flex items-center bg-amber-400/25 px-2 py-0.5 rounded-md text-amber-100 font-semibold">
-                                <Award size={10} className="mr-1 text-amber-300"/> {selectedCustomer.membershipCardNo}
-                              </span>
-                            )}
-                            <span className="flex items-center bg-white/10 px-2 py-0.5 rounded-md max-w-[150px] truncate"><AlertCircle size={10} className="mr-1 opacity-70 shrink-0"/> {selectedCustomer.computedIssue || "ไม่ระบุผิว"}</span>
-                            <span className="flex items-center bg-white/10 px-2 py-0.5 rounded-md max-w-[160px] truncate"><MapPin size={10} className="mr-1 opacity-70 shrink-0"/> {String(getFuzzyKey(selectedCustomer, ["ที่อยู่", "col_4", "address"]) || "ไม่ระบุที่อยู่")}</span>
-                        </div>
-                    </div>
-
-                    {/* ยอดสะสม (Mobile ย่อลงเป็นบาร์คู่กะทัดรัด ไม่ดันหน้าจอ / Desktop เป็นการ์ดสวยงาม) */}
-                    <div className="flex sm:grid sm:grid-cols-2 gap-1.5 sm:gap-2.5 shrink-0 mt-0.5 sm:mt-0 w-full sm:w-auto">
-                        <div className="flex-1 sm:flex-initial bg-orange-500/25 backdrop-blur-md border border-orange-400/30 rounded-xl sm:rounded-2xl p-1.5 sm:p-3 text-center min-w-0 sm:min-w-[110px] shadow-sm">
-                            <p className="text-[8px] sm:text-[10px] text-orange-100 uppercase tracking-wider font-bold">สะสมสินค้า (VIP)</p>
-                            <p className="text-xs sm:text-lg lg:text-xl font-black text-white drop-shadow-sm">฿{selectedCustomer.productAccumulatedAmount?.toLocaleString() || "0"}</p>
-                        </div>
-                        <div className="flex-1 sm:flex-initial bg-white/15 backdrop-blur-md border border-white/20 rounded-xl sm:rounded-2xl p-1.5 sm:p-3 text-center min-w-0 sm:min-w-[110px] shadow-sm">
-                            <p className="text-[8px] sm:text-[10px] text-white/80 uppercase tracking-wider font-bold">สะสมรวม (ทั้งหมด)</p>
-                            <p className="text-xs sm:text-lg lg:text-xl font-black text-white drop-shadow-sm">฿{selectedCustomer.realAccumulatedAmount?.toLocaleString() || "0"}</p>
+                        <div className="bg-white/15 backdrop-blur-md border border-white/20 rounded-2xl p-2 sm:p-2.5 text-center min-w-[110px] sm:min-w-[130px] shadow-md">
+                            <p className="text-[9px] sm:text-[10px] text-white/80 uppercase tracking-wider font-bold mb-0.5">สะสมรวม (ทั้งหมด)</p>
+                            <p className="text-sm sm:text-lg lg:text-xl font-black text-white drop-shadow-sm">฿{selectedCustomer.realAccumulatedAmount?.toLocaleString() || "0"}</p>
                         </div>
                     </div>
                 </div>
              </div>
 
-             <div className="flex flex-col h-full overflow-hidden bg-gray-50/50">
+             {/* แท็บและเนื้อหาใบคอร์ส/ประวัติ เต็มจอ */}
+             <div className="flex flex-col flex-1 h-full overflow-hidden bg-gray-50/50">
                 <div className="flex overflow-x-auto hide-scrollbar border-b border-gray-200 bg-white px-3 sm:px-8 shrink-0">
-                    <button onClick={() => setCustomerModalTab("courses")} className={`py-2.5 sm:py-4 px-3 sm:px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "courses" ? "border-indigo-500 text-indigo-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ใบคอร์สที่ซื้อ</button>
-                    <button onClick={() => setCustomerModalTab("timeline")} className={`py-2.5 sm:py-4 px-3 sm:px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "timeline" ? "border-teal-500 text-teal-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ไทม์ไลน์ภาพ (รูป)</button>
-                    <button onClick={() => setCustomerModalTab("courseUsage")} className={`py-2.5 sm:py-4 px-3 sm:px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "courseUsage" ? "border-pink-500 text-pink-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ประวัติใช้คอร์ส</button>
-                    <button onClick={() => setCustomerModalTab("products")} className={`py-2.5 sm:py-4 px-3 sm:px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "products" ? "border-orange-500 text-orange-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ประวัติสินค้า</button>
-                    <button onClick={() => setCustomerModalTab("moles")} className={`py-2.5 sm:py-4 px-3 sm:px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "moles" ? "border-gray-800 text-gray-900" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ประวัติจี้ไฝ</button>
-                    <button onClick={() => setCustomerModalTab("documents")} className={`py-2.5 sm:py-4 px-3 sm:px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "documents" ? "border-blue-500 text-blue-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>เอกสาร/แฟ้ม</button>
-                    <button onClick={() => setCustomerModalTab("shipping")} className={`py-2.5 sm:py-4 px-3 sm:px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "shipping" ? "border-sky-500 text-sky-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ประวัติจัดส่ง</button>
+                    <button onClick={() => setCustomerModalTab("courses")} className={`py-3 px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "courses" ? "border-indigo-500 text-indigo-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ใบคอร์สที่ซื้อ</button>
+                    <button onClick={() => setCustomerModalTab("timeline")} className={`py-3 px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "timeline" ? "border-teal-500 text-teal-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ไทม์ไลน์ภาพ (รูป)</button>
+                    <button onClick={() => setCustomerModalTab("courseUsage")} className={`py-3 px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "courseUsage" ? "border-pink-500 text-pink-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ประวัติใช้คอร์ส</button>
+                    <button onClick={() => setCustomerModalTab("products")} className={`py-3 px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "products" ? "border-orange-500 text-orange-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ประวัติสินค้า</button>
+                    <button onClick={() => setCustomerModalTab("moles")} className={`py-3 px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "moles" ? "border-gray-800 text-gray-900" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ประวัติจี้ไฝ</button>
+                    <button onClick={() => setCustomerModalTab("documents")} className={`py-3 px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "documents" ? "border-blue-500 text-blue-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>เอกสาร/แฟ้ม</button>
+                    <button onClick={() => setCustomerModalTab("shipping")} className={`py-3 px-4 font-bold text-xs sm:text-sm whitespace-nowrap border-b-2 transition-colors ${customerModalTab === "shipping" ? "border-sky-500 text-sky-600" : "border-transparent text-gray-500 hover:text-gray-700"}`}>ประวัติจัดส่ง</button>
                 </div>
 
                 <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
