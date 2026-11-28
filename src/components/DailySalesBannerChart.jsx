@@ -878,14 +878,14 @@ export default function DailySalesBannerChart({
               </span>
             </div>
 
-            {/* แถบคู่ / สามแถว: ยอดจาก POS หน้าร้าน (รวม Shopee), ในนี้เป็นยอด Shopee, ยอดส่งยอด */}
+            {/* แถบสี่แถว: ยอดขายรวมทั้งสิ้น (รวม Shopee), POS หน้าร้าน (หัก Shopee แล้ว), ในนี้เป็นยอด Shopee, ยอดส่งยอด */}
             <div className="space-y-1.5 sm:space-y-2">
-              {/* บรรทัด 1: ยอดจาก POS หน้าร้าน (ยอดขายรวมซึ่งรวม Shopee แล้ว) */}
-              <div className="flex items-center justify-between bg-slate-900/70 px-2.5 py-1.5 sm:py-2 rounded-xl border border-cyan-500/30">
+              {/* บรรทัด 1: ยอดขายรวมทั้งสิ้น (รวม Shopee) */}
+              <div className="flex items-center justify-between bg-slate-900/70 px-2.5 py-1.5 sm:py-2 rounded-xl border border-indigo-500/30">
                 <div className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-cyan-400 shadow-xs shadow-cyan-400/50" />
-                  <span className="text-[11px] sm:text-xs font-bold text-cyan-300">
-                    ยอดขาย POS หน้าร้าน {mtdShopeeTotal > 0 ? '(รวม Shopee)' : ''}
+                  <span className="w-2 h-2 rounded-full bg-indigo-400 shadow-xs shadow-indigo-400/50" />
+                  <span className="text-[11px] sm:text-xs font-bold text-indigo-300">
+                    ยอดขายรวมทั้งสิ้น {mtdShopeeTotal > 0 ? '(รวม Shopee)' : ''}
                   </span>
                 </div>
                 <div className="text-right flex items-baseline gap-1">
@@ -894,6 +894,24 @@ export default function DailySalesBannerChart({
                   </span>
                   <span className="text-[10px] text-slate-400 font-medium">
                     ({mtdPosOrdersCount} บิล)
+                  </span>
+                </div>
+              </div>
+
+              {/* บรรทัด 2: ยอดขาย POS หน้าร้าน (หักยอด Shopee ออกแล้ว เพื่อเทียบกับยอดนำฝาก) */}
+              <div className="flex items-center justify-between bg-slate-900/70 px-2.5 py-1.5 sm:py-2 rounded-xl border border-cyan-500/30">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-cyan-400 shadow-xs shadow-cyan-400/50" />
+                  <span className="text-[11px] sm:text-xs font-bold text-cyan-300">
+                    POS หน้าร้าน {mtdShopeeTotal > 0 ? '(หัก Shopee แล้ว)' : ''}
+                  </span>
+                </div>
+                <div className="text-right flex items-baseline gap-1">
+                  <span className="text-base sm:text-lg font-black text-cyan-200 tracking-tight">
+                    ฿{mtdInStorePosTotal.toLocaleString()}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    ({mtdInStorePosOrdersCount} บิล)
                   </span>
                 </div>
               </div>
@@ -1442,9 +1460,9 @@ export default function DailySalesBannerChart({
                   <span className="text-[10px] text-slate-400 block mt-1">เงินสด + โอนเข้าบัญชีร้าน</span>
                 </div>
                 <div className="bg-slate-800/70 p-3.5 rounded-2xl border border-cyan-500/20">
-                  <span className="text-[11px] font-bold text-cyan-300 block mb-1">ยอดบิลขาย POS</span>
-                  <span className="text-xl sm:text-2xl font-black text-cyan-300">฿{mtdPosTotal.toLocaleString()}</span>
-                  <span className="text-[10px] text-slate-400 block mt-1">{mtdPosOrdersCount} บิลขายในระบบ</span>
+                  <span className="text-[11px] font-bold text-cyan-300 block mb-1">ยอดบิลขาย POS หน้าร้าน</span>
+                  <span className="text-xl sm:text-2xl font-black text-cyan-300">฿{mtdInStorePosTotal.toLocaleString()}</span>
+                  <span className="text-[10px] text-slate-400 block mt-1">{mtdInStorePosOrdersCount} บิล (หัก Shopee ฿{mtdShopeeTotal.toLocaleString()} แล้ว)</span>
                 </div>
                 <div className="bg-slate-800/70 p-3.5 rounded-2xl border border-slate-700">
                   <span className="text-[11px] font-bold text-slate-400 block mb-1">ส่วนต่าง (POS vs ส่งยอด)</span>
@@ -1630,9 +1648,15 @@ export default function DailySalesBannerChart({
                   </div>
                   <div className="mt-2.5 pt-2 border-t border-slate-700/60 space-y-1 text-[11px] text-slate-300 font-medium">
                     <div className="flex justify-between items-center">
-                      <span className="text-slate-400">POS หน้าร้าน (รวมยอด Shopee แล้ว):</span>
-                      <span className="font-bold text-white">฿{mtdPosTotal.toLocaleString()} ({mtdPosOrdersCount} บิล)</span>
+                      <span className="text-slate-400">POS หน้าร้าน (หัก Shopee แล้ว):</span>
+                      <span className="font-bold text-white">฿{mtdInStorePosTotal.toLocaleString()} ({mtdInStorePosOrdersCount} บิล)</span>
                     </div>
+                    {mtdShopeeTotal > 0 && (
+                      <div className="flex justify-between items-center text-orange-400">
+                        <span className="text-orange-400/80">ยอดขาย Shopee:</span>
+                        <span className="font-bold">฿{mtdShopeeTotal.toLocaleString()} ({mtdShopeeOrdersCount} บิล)</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
