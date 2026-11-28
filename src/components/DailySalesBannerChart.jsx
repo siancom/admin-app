@@ -1628,23 +1628,11 @@ export default function DailySalesBannerChart({
                   <div className="text-2xl sm:text-3xl font-black text-white tracking-tight">
                     ฿{totalSalesRevenue.toLocaleString()}
                   </div>
-                  <div className="mt-2.5 pt-2 border-t border-slate-700/60 space-y-1.5 text-[11px] text-slate-300 font-medium">
+                  <div className="mt-2.5 pt-2 border-t border-slate-700/60 space-y-1 text-[11px] text-slate-300 font-medium">
                     <div className="flex justify-between items-center">
-                      <span className="text-slate-300 font-bold">POS หน้าร้าน (ยอดรวม):</span>
+                      <span className="text-slate-400">POS หน้าร้าน (รวมยอด Shopee แล้ว):</span>
                       <span className="font-bold text-white">฿{mtdPosTotal.toLocaleString()} ({mtdPosOrdersCount} บิล)</span>
                     </div>
-                    {mtdShopeeTotal > 0 && (
-                      <div className="space-y-1 pl-2 border-l-2 border-slate-700/80 text-[10.5px]">
-                        <div className="flex justify-between text-slate-400">
-                          <span>• ขายที่คลินิก:</span>
-                          <span>฿{mtdInStorePosTotal.toLocaleString()} ({mtdInStorePosOrdersCount} บิล)</span>
-                        </div>
-                        <div className="flex justify-between text-orange-300">
-                          <span>• ในนี้เป็น Shopee:</span>
-                          <span>฿{mtdShopeeTotal.toLocaleString()} ({mtdShopeeOrdersCount} บิล)</span>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </div>
 
