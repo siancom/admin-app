@@ -18,13 +18,18 @@ export default class ErrorBoundary extends React.Component {
       errMsg.includes('Importing a module script failed') ||
       errMsg.includes('error loading dynamically imported module') ||
       errMsg.includes('Minified React error #300') ||
+      errMsg.includes('Minified React error #310') ||
+      errMsg.includes('Minified React error') ||
       errMsg.includes('Rendered fewer hooks than expected') ||
+      errMsg.includes('Rendered more hooks than during the previous render') ||
+      errMsg.includes('Rendered more hooks than expected') ||
+      errMsg.includes('Should have a queue') ||
       error?.name === 'ChunkLoadError';
 
     if (isAutoRecoverable) {
       const lastReload = sessionStorage.getItem('iris_auto_recover_ts');
       const now = Date.now();
-      if (!lastReload || now - Number(lastReload) > 15000) {
+      if (!lastReload || now - Number(lastReload) > 10000) {
         sessionStorage.setItem('iris_auto_recover_ts', String(now));
         // Force reload without cache
         if (typeof window !== 'undefined') {
@@ -32,8 +37,14 @@ export default class ErrorBoundary extends React.Component {
             if ('caches' in window) {
               caches.keys().then(names => names.forEach(n => caches.delete(n))).catch(() => {});
             }
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker.getRegistrations().then(regs => {
+                regs.forEach(r => r.unregister());
+              }).catch(() => {});
+            }
+            sessionStorage.clear();
           } catch (e) {}
-          window.location.href = window.location.origin + window.location.pathname + '?t=' + now;
+          window.location.href = window.location.origin + window.location.pathname + '?v=' + now;
           return;
         }
       }
@@ -46,6 +57,13 @@ export default class ErrorBoundary extends React.Component {
       if ('caches' in window) {
         caches.keys().then(names => names.forEach(n => caches.delete(n))).catch(() => {});
       }
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(regs => {
+          regs.forEach(r => r.unregister());
+        }).catch(() => {});
+      }
+      sessionStorage.clear();
+      localStorage.removeItem('iris_cached_version');
     } catch (e) {}
     window.location.href = window.location.origin + window.location.pathname + '?v=' + Date.now();
   };

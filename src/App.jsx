@@ -9537,66 +9537,114 @@ const flexMessage = {
               {customerViewMode === 'grid' && (
                 <div className="space-y-6 pb-10">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
-                    {filteredCustomers.slice(0, customerLimit).map((customer, idx) => (
-                      <div key={customer.id || idx} className={`bg-white border border-gray-100 rounded-[24px] p-5 shadow-sm hover:shadow-lg transition-all cursor-pointer flex flex-col relative overflow-hidden group ${customer.isApproved ? 'ring-2 ring-orange-100' : ''}`} onClick={() => setSelectedCustomer(customer)}>
-                         <div className={`absolute top-0 left-0 w-1.5 h-full ${customer.isApproved ? 'bg-gradient-to-b from-amber-400 to-orange-500' : customer.createdAtTimestamp > 0 ? 'bg-gradient-to-b from-emerald-400 to-teal-500' : 'bg-gradient-to-b from-indigo-400 to-purple-500'}`}></div>
-                         <div className="flex items-center space-x-3 mb-4 pl-2">
-                            <div className={`w-12 h-12 rounded-full flex items-center justify-center font-black text-lg shadow-inner shrink-0 overflow-hidden border border-gray-100 ${customer.isApproved ? 'bg-orange-50 text-orange-600' : customer.createdAtTimestamp > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'}`}>
-                               {customer.profilePicData ? <img src={customer.profilePicData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, customer.profilePicData.fallback, 'flex')} /> : null}
-                               <span className={customer.profilePicData ? "hidden" : "flex items-center justify-center w-full h-full"}>{String(customer.computedName || 'U')[0]}</span>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                               <h4 className="font-black text-gray-900 text-sm truncate flex items-center gap-1.5 flex-wrap">
-                                   <span className="truncate">{customer.computedName}</span>
-                                   {customer.computedNickname && (
-                                       <span className="text-xs font-black text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded-md shrink-0">
-                                           ({customer.computedNickname})
-                                       </span>
-                                   )}
-                                   {customer.lineUid && (
-                                       <span className="text-[#06C755] shrink-0" title="เชื่อมต่อ LINE แล้ว">
-                                           <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.036 9.608.391.084.922.258 1.057.592.122.295.079.756.039 1.066l-.172 1.028c-.05.293-.239 1.168 1.026.634 1.265-.534 6.817-4.01 9.324-6.883 1.83-2.096 2.69-4.041 2.69-6.045z"/></svg>
-                                       </span>
-                                   )}
-                               </h4>
-                               <p className="text-[10px] text-gray-500 font-mono flex items-center mt-1"><Phone size={10} className="mr-1 shrink-0"/>{customer.computedPhone || '-'}</p>
-                               {customer.createdAtTimestamp > 0 && (
-                                   <p className="text-[9px] text-emerald-600 font-medium mt-0.5">
-                                       ลงทะเบียน: {new Date(customer.createdAtTimestamp).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })}
-                                   </p>
-                               )}
-                            </div>
-                         </div>
-                         <div className="pl-2 flex-1">
-                             <div className="flex flex-wrap gap-1.5 mb-3">
-                                 {customer.createdAtTimestamp > 0 && (
-                                     <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center">
-                                         ✨ สมาชิกใหม่
-                                     </div>
-                                 )}
-                                 {customer.isEmployee ? (
-                                     <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-purple-50 text-purple-700 border border-purple-200 flex items-center">
-                                         <UserCheck size={10} className="mr-1 text-purple-600" /> พนักงาน (VIP)
-                                     </div>
-                                 ) : (
-                                     <div className={`text-[10px] px-2 py-1 rounded-md font-bold ${customer.isApproved ? 'bg-orange-50 text-orange-600' : 'bg-gray-100 text-gray-600'}`}>
-                                        {customer.isApproved ? 'VIP Member' : customer.computedMemberStatus}
-                                     </div>
-                                 )}
-                                 {customer.membershipCardNo && (
-                                     <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-700 border border-amber-200 flex items-center font-mono" title={`หมายเลขใบสะสม: ${customer.membershipCardNo}`}>
-                                         <Award size={10} className="mr-1 text-amber-500" />
-                                         {customer.membershipCardNo}
-                                     </div>
-                                 )}
-                                 {customer.hasMoleHistory && (
-                                     <div className="text-[10px] px-2 py-1 rounded-md font-bold bg-teal-50 text-teal-600 border border-teal-100 flex items-center">
-                                         <Sparkles size={10} className="mr-1" /> จี้ไฝ
-                                     </div>
-                                 )}
+                    {filteredCustomers.slice(0, customerLimit).map((customer, idx) => {
+                      const activeCourses = (getCustomerCourses(customer.computedPhone) || []).filter(c => !c.isClosed && (Number(c.computedRemainQty || 0) > 0 || Number(c.computedRemainCredit || 0) > 0));
+                      return (
+                       <div key={customer.id || idx} className={`bg-white border border-gray-100 rounded-[24px] p-5 shadow-sm hover:shadow-lg transition-all cursor-pointer flex flex-col relative overflow-hidden group ${customer.isApproved ? "ring-2 ring-orange-100" : ""}`} onClick={() => setSelectedCustomer(customer)}>
+                          <div className={`absolute top-0 left-0 w-1.5 h-full ${customer.isApproved ? "bg-gradient-to-b from-amber-400 to-orange-500" : customer.createdAtTimestamp > 0 ? "bg-gradient-to-b from-emerald-400 to-teal-500" : "bg-gradient-to-b from-indigo-400 to-purple-500"}`}></div>
+                          <div className="flex items-center space-x-3 mb-3.5 pl-2">
+                             <div className={`w-12 h-12 rounded-full flex items-center justify-center font-black text-lg shadow-inner shrink-0 overflow-hidden border border-gray-100 ${customer.isApproved ? "bg-orange-50 text-orange-600" : customer.createdAtTimestamp > 0 ? "bg-emerald-50 text-emerald-700" : "bg-indigo-50 text-indigo-700"}`}>
+                                {customer.profilePicData ? <img src={customer.profilePicData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, customer.profilePicData.fallback, "flex")} /> : null}
+                                <span className={customer.profilePicData ? "hidden" : "flex items-center justify-center w-full h-full"}>{String(customer.computedName || "U")[0]}</span>
                              </div>
-                         </div>
-                         <div className="pt-3 border-t border-gray-50 flex justify-between items-center pl-2 mt-auto">
+                             <div className="flex-1 min-w-0">
+                                <h4 className="font-black text-gray-900 text-sm truncate flex items-center gap-1.5 flex-wrap">
+                                    <span className="truncate">{customer.computedName}</span>
+                                    {customer.computedNickname && (
+                                        <span className="text-xs font-black text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.5 rounded-md shrink-0">
+                                            ({customer.computedNickname})
+                                        </span>
+                                    )}
+                                    {customer.lineUid && (
+                                        <span className="text-[#06C755] shrink-0" title="เชื่อมต่อ LINE แล้ว">
+                                            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.036 9.608.391.084.922.258 1.057.592.122.295.079.756.039 1.066l-.172 1.028c-.05.293-.239 1.168 1.026.634 1.265-.534 6.817-4.01 9.324-6.883 1.83-2.096 2.69-4.041 2.69-6.045z"/></svg>
+                                        </span>
+                                    )}
+                                </h4>
+                                <p className="text-[10px] text-gray-500 font-mono flex items-center mt-1"><Phone size={10} className="mr-1 shrink-0"/>{customer.computedPhone || "-"}</p>
+                                {customer.createdAtTimestamp > 0 && (
+                                    <p className="text-[9px] text-emerald-600 font-medium mt-0.5">
+                                        ลงทะเบียน: {new Date(customer.createdAtTimestamp).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" })}
+                                    </p>
+                                )}
+                             </div>
+                          </div>
+                          <div className="pl-2 flex-1">
+                              {/* สถานะสมาชิก & Badges */}
+                              <div className="flex flex-wrap items-center gap-1.5 mb-2.5">
+                                  <span className="text-[10px] font-bold text-gray-400">สถานะ:</span>
+                                  {customer.isEmployee ? (
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-purple-50 text-purple-700 border border-purple-200 flex items-center shadow-2xs">
+                                          <UserCheck size={10} className="mr-1 text-purple-600" /> พนักงาน (VIP)
+                                      </div>
+                                  ) : customer.isApproved || customer.computedMemberStatus === "สมาชิกระดับ VIP" ? (
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-black bg-gradient-to-r from-amber-50 to-orange-50 text-orange-700 border border-orange-200 flex items-center shadow-2xs">
+                                          <Award size={10} className="mr-1 text-amber-500" /> VIP Member
+                                      </div>
+                                  ) : (
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-gray-100 text-gray-600 border border-gray-200 shadow-2xs">
+                                          {customer.computedMemberStatus || "ทั่วไป"}
+                                      </div>
+                                  )}
+                                  {customer.createdAtTimestamp > 0 && (
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center">
+                                          ✨ สมาชิกใหม่
+                                      </div>
+                                  )}
+                                  {customer.membershipCardNo && (
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-700 border border-amber-200 flex items-center font-mono" title={`หมายเลขใบสะสม: ${customer.membershipCardNo}`}>
+                                          <Award size={10} className="mr-1 text-amber-500" />
+                                          {customer.membershipCardNo}
+                                      </div>
+                                  )}
+                                  {customer.hasMoleHistory && (
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-teal-50 text-teal-600 border border-teal-100 flex items-center">
+                                          <Sparkles size={10} className="mr-1" /> จี้ไฝ
+                                      </div>
+                                  )}
+                              </div>
+
+                              {/* 📦 รายการคอร์สคงเหลือ */}
+                              <div className="my-2.5 pt-2 border-t border-dashed border-gray-100">
+                                  <div className="flex items-center justify-between text-[11px] mb-1.5">
+                                      <span className="font-bold text-gray-600 flex items-center gap-1">
+                                          <Package size={12} className="text-indigo-500" /> คอร์สคงเหลือ
+                                      </span>
+                                      <span className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${activeCourses.length > 0 ? "bg-indigo-50 text-indigo-600 border border-indigo-100" : "bg-gray-100 text-gray-400"}`}>
+                                          {activeCourses.length} รายการ
+                                      </span>
+                                  </div>
+                                  {activeCourses.length > 0 ? (
+                                      <div className="space-y-1 max-h-24 overflow-y-auto custom-scrollbar pr-0.5">
+                                          {activeCourses.slice(0, 3).map((c, cIdx) => {
+                                              const cName = c.computedCourseName || String(getFuzzyKey(c, ["ชื่อคอส", "ชื่อคอร์ส", "col_8"]) || "คอร์ส");
+                                              const remainQty = Number(c.computedRemainQty || 0);
+                                              const remainCredit = Number(c.computedRemainCredit || 0);
+                                              return (
+                                                  <div key={c.id || cIdx} className="flex items-center justify-between bg-slate-50 hover:bg-indigo-50/50 px-2 py-1 rounded-lg text-[10px] transition-colors border border-gray-100 gap-1.5">
+                                                      <span className="font-semibold text-gray-800 truncate" title={cName}>
+                                                          {cName}
+                                                      </span>
+                                                      <span className="font-black text-indigo-600 whitespace-nowrap bg-white px-1.5 py-0.5 rounded border border-indigo-100 shadow-2xs text-[10px] shrink-0">
+                                                          {remainQty > 0 ? `เหลือ ${remainQty} ครั้ง` : `เครดิต ฿${remainCredit.toLocaleString()}`}
+                                                      </span>
+                                                  </div>
+                                              );
+                                          })}
+                                          {activeCourses.length > 3 && (
+                                              <p className="text-[9px] text-indigo-500 text-center font-bold mt-1 bg-indigo-50/50 py-0.5 rounded">
+                                                  + มีอีก {activeCourses.length - 3} รายการ (แตะเพื่อดูทั้งหมด)
+                                              </p>
+                                          )}
+                                      </div>
+                                  ) : (
+                                      <p className="text-[10px] text-gray-400 italic bg-gray-50/70 px-2 py-1 rounded-lg text-center border border-gray-100/60">
+                                          ไม่มีคอร์สคงเหลือ
+                                      </p>
+                                  )}
+                              </div>
+                          </div>
+                          <div className="pt-3 border-t border-gray-50 flex justify-between items-center pl-2 mt-auto">
                             <div>
                               <p className="text-[10px] text-gray-400 font-bold uppercase">ยอดสะสมสุทธิ</p>
                               <p className={`font-black text-lg ${customer.isApproved ? 'text-orange-600' : 'text-indigo-700'}`}>฿{customer.realAccumulatedAmount?.toLocaleString() || '0'}</p>
@@ -9616,7 +9664,8 @@ const flexMessage = {
                             </button>
                          </div>
                       </div>
-                    ))}
+                      );
+                    })}
                     {filteredCustomers.length === 0 && <div className="col-span-full text-center py-20"><Users size={64} className="mx-auto text-gray-200 mb-4"/><p className="text-base font-black text-gray-800 mb-1">ไม่พบข้อมูลลูกค้า</p></div>}
                   </div>
 
