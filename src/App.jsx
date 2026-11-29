@@ -48,7 +48,7 @@ import { getFuzzyKey } from './utils/fuzzy';
 import { 
   isUsageType, isAddType, isFreeUsageApp as isFreeUsage, extractHistoryQty, 
   isMoleHistoryRecord, checkWarranty, getHistoryDateKey, getHistorySortTime, 
-  getHistoryBranch, isHistoryUsageRecord, isLegacyHistory, isRealProductRequisition
+  getHistoryBranch, isHistoryUsageRecord, isLegacyHistory, isLegacyCustomer, isRealProductRequisition
 } from './utils/courseUtils';
 import { handleProfileImgError, parseImageUrl, getProfilePicData } from './utils/imageUtils';
 import { getSafeDateTime, getBookingStatus, getOrderStatus } from './utils/dateUtils';
@@ -3226,6 +3226,8 @@ export default function App() {
       let matchStatus = true;
       if (filterCustomerStatus === 'all') {
         matchStatus = true;
+      } else if (filterCustomerStatus === 'legacy') {
+        matchStatus = isLegacyCustomer(c);
       } else if (filterCustomerStatus === 'อนุมัติแล้ว (Member)') {
         matchStatus = c.isApproved;
       } else if (filterCustomerStatus === 'บัตรสะสมยอด' || filterCustomerStatus === 'has_card') {
@@ -3235,10 +3237,11 @@ export default function App() {
       }
       return matchSearch && matchStatus;
     }).sort((a, b) => {
-      if (customerSortMode === 'cardNo') {
-        const cardB = parseNumber(String(b.membershipCardNo || getFuzzyKey(b, ["หมายเลขใบสะสม", "col_11"]) || '').replace(new RegExp('[^0-9]', 'g'), ''));
-        const cardA = parseNumber(String(a.membershipCardNo || getFuzzyKey(a, ["หมายเลขใบสะสม", "col_11"]) || '').replace(new RegExp('[^0-9]', 'g'), ''));
-        return cardB - cardA;
+      if (customerSortMode === 'cardNo' || (filterCustomerStatus === 'legacy' && customerSortMode === 'newest')) {
+        const cardB = parseNumber(String(b.membershipCardNo || getFuzzyKey(b, ["หมายเลขใบสะสม", "col_11"]) || '').replace(/\D/g, ''));
+        const cardA = parseNumber(String(a.membershipCardNo || getFuzzyKey(a, ["หมายเลขใบสะสม", "col_11"]) || '').replace(/\D/g, ''));
+        if (cardB !== cardA) return cardB - cardA;
+        return String(a.computedName || '').localeCompare(String(b.computedName || ''), 'th');
       }
       if (customerSortMode === 'accumulated') {
         return (b.realAccumulatedAmount || 0) - (a.realAccumulatedAmount || 0);
@@ -3253,9 +3256,10 @@ export default function App() {
         if (timeA > 0 && timeB > 0) return timeB - timeA;
         return timeB > 0 ? 1 : -1;
       }
-      const cardB = parseNumber(String(b.membershipCardNo || getFuzzyKey(b, ["หมายเลขใบสะสม", "col_11"]) || '').replace(new RegExp('[^0-9]', 'g'), ''));
-      const cardA = parseNumber(String(a.membershipCardNo || getFuzzyKey(a, ["หมายเลขใบสะสม", "col_11"]) || '').replace(new RegExp('[^0-9]', 'g'), ''));
-      return cardB - cardA;
+      const cardB = parseNumber(String(b.membershipCardNo || getFuzzyKey(b, ["หมายเลขใบสะสม", "col_11"]) || '').replace(/\D/g, ''));
+      const cardA = parseNumber(String(a.membershipCardNo || getFuzzyKey(a, ["หมายเลขใบสะสม", "col_11"]) || '').replace(/\D/g, ''));
+      if (cardB !== cardA) return cardB - cardA;
+      return String(a.computedName || '').localeCompare(String(b.computedName || ''), 'th');
     });
   }, [customers, searchTerm, filterCustomerStatus, customerSortMode]);
 
@@ -3264,10 +3268,11 @@ export default function App() {
     const validCustomers = customers.filter(c => !c.isWalkIn);
     const vipCount = validCustomers.filter(c => c.isApproved).length;
     const cardCount = validCustomers.filter(c => c.hasAccumCard).length;
+    const legacyCount = validCustomers.filter(isLegacyCustomer).length;
     const avgAccumulated = validCustomers.length > 0 ? Math.round(validCustomers.reduce((sum, c) => sum + (c.realAccumulatedAmount || 0), 0) / validCustomers.length) : 0;
     const totalCourses = processedCourses.reduce((sum, c) => sum + c.computedRemainQty, 0);
     const topSpender = validCustomers.length > 0 ? validCustomers.reduce((max, c) => (c.realAccumulatedAmount || 0) > (max.realAccumulatedAmount || 0) ? c : max, validCustomers[0]) : null;
-    return { total: validCustomers.length, vipCount, cardCount, avgAccumulated, totalCourses, topSpender };
+    return { total: validCustomers.length, vipCount, cardCount, legacyCount, avgAccumulated, totalCourses, topSpender };
   }, [customers, processedCourses]);
 
   // 🌟 จัดอันดับลูกค้า (Rankings) 🌟
@@ -3279,6 +3284,8 @@ export default function App() {
       let matchStatus = true;
       if (filterCustomerStatus === 'all') {
         matchStatus = true;
+      } else if (filterCustomerStatus === 'legacy') {
+        matchStatus = isLegacyCustomer(c);
       } else if (filterCustomerStatus === 'อนุมัติแล้ว (Member)') {
         matchStatus = c.isApproved;
       } else if (filterCustomerStatus === 'บัตรสะสมยอด' || filterCustomerStatus === 'has_card') {
@@ -9465,7 +9472,7 @@ const flexMessage = {
           {activeTab === 'customers' && (
             <div className="flex flex-col h-full space-y-4 max-w-7xl mx-auto">
               {/* 🌟 Summary Cards 🌟 */}
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
                 <div 
                   onClick={() => setFilterCustomerStatus('all')}
                   className={`p-3 sm:p-4 rounded-2xl shadow-md cursor-pointer hover:shadow-xl hover:-translate-y-1 transition-all ${
@@ -9476,6 +9483,46 @@ const flexMessage = {
                 >
                   <p className="text-[9px] sm:text-[10px] font-bold text-indigo-100 uppercase tracking-wider mb-0.5">ลูกค้าทั้งหมด</p>
                   <p className="text-xl sm:text-2xl font-black">{customerSummaryStats.total}</p>
+                </div>
+
+                <div 
+                  onClick={() => {
+                    if (filterCustomerStatus === 'legacy') {
+                      setFilterCustomerStatus('all');
+                    } else {
+                      setFilterCustomerStatus('legacy');
+                      setCustomerSortMode('cardNo');
+                    }
+                  }} 
+                  className={`p-3 sm:p-4 rounded-2xl shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all cursor-pointer border ${
+                    filterCustomerStatus === 'legacy'
+                      ? 'bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-500 shadow-md ring-2 ring-purple-300'
+                      : 'bg-white border-gray-200 text-gray-800 hover:border-purple-400'
+                  }`}
+                  title="คลิกเพื่อกรองเฉพาะลูกค้าระบบเก่า (เรียงตามหมายเลขสะสมยอดล่าสุด)"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider mb-0.5 ${
+                      filterCustomerStatus === 'legacy' ? 'text-purple-100' : 'text-gray-400'
+                    }`}>
+                      🏛️ ลูกค้าระบบเก่า
+                    </p>
+                    {filterCustomerStatus === 'legacy' && (
+                      <span className="text-[9px] bg-white/20 px-1.5 py-0.2 rounded-full text-white font-bold">กำลังดู</span>
+                    )}
+                  </div>
+                  <div className="flex items-baseline justify-between">
+                    <p className={`text-xl sm:text-2xl font-black ${
+                      filterCustomerStatus === 'legacy' ? 'text-white' : 'text-purple-600'
+                    }`}>
+                      {customerSummaryStats.legacyCount?.toLocaleString() || '0'}
+                    </p>
+                    <span className={`text-[10px] font-bold ${
+                      filterCustomerStatus === 'legacy' ? 'text-purple-100' : 'text-gray-400'
+                    }`}>
+                      คน
+                    </span>
+                  </div>
                 </div>
 
                 <div 
@@ -9546,16 +9593,31 @@ const flexMessage = {
                        <button onClick={() => setCustomerViewMode('grid')} className={`px-3 py-1.5 flex items-center text-xs font-bold rounded-lg transition-colors ${customerViewMode === 'grid' ? 'bg-white shadow-sm text-indigo-600' : 'text-gray-500 hover:text-gray-700'}`}><LayoutGrid size={14} className="mr-1"/> การ์ด</button>
                        <button onClick={() => setCustomerViewMode('ranking')} className={`px-3 py-1.5 flex items-center text-xs font-bold rounded-lg transition-colors ${customerViewMode === 'ranking' ? 'bg-white shadow-sm text-amber-600' : 'text-gray-500 hover:text-gray-700'}`}><Award size={14} className="mr-1"/> อันดับ</button>
                     </div>
-                    <select value={filterCustomerStatus} onChange={(e) => setFilterCustomerStatus(e.target.value)} className="bg-gray-50 rounded-xl px-3 py-2 text-sm font-bold flex-1 sm:w-auto outline-none border border-gray-200">
+                    <select 
+                      value={filterCustomerStatus} 
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFilterCustomerStatus(val);
+                        if (val === 'legacy') {
+                          setCustomerSortMode('cardNo');
+                        }
+                      }} 
+                      className="bg-gray-50 rounded-xl px-3 py-2 text-sm font-bold flex-1 sm:w-auto outline-none border border-gray-200 cursor-pointer"
+                    >
                       <option value="all">ลูกค้าทั้งหมด</option>
+                      <option value="legacy">🏛️ ลูกค้าระบบเก่า ({customerSummaryStats.legacyCount || 0})</option>
                       <option value="บัตรสะสมยอด">📇 บัตรสะสมยอดทั้งหมด ({customerSummaryStats.cardCount})</option>
                       <option value="อนุมัติแล้ว (Member)">⭐ VIP Member ({customerSummaryStats.vipCount})</option>
                       <option value="สะสมยอด">สะสมยอด</option>
                       <option value="ทั่วไป">ทั่วไป</option>
                     </select>
-                    <select value={customerSortMode} onChange={(e) => setCustomerSortMode(e.target.value)} className="bg-gray-50 rounded-xl px-3 py-2 text-sm font-bold flex-1 sm:w-auto outline-none border border-gray-200">
+                    <select 
+                      value={customerSortMode} 
+                      onChange={(e) => setCustomerSortMode(e.target.value)} 
+                      className="bg-gray-50 rounded-xl px-3 py-2 text-sm font-bold flex-1 sm:w-auto outline-none border border-gray-200 cursor-pointer"
+                    >
                       <option value="newest">🕒 ลงทะเบียนล่าสุด</option>
-                      <option value="cardNo">🏷️ หมายเลขใบสะสม</option>
+                      <option value="cardNo">🏷️ หมายเลขสะสมยอดล่าสุด</option>
                       <option value="accumulated">💰 ยอดสะสมสูงสุด</option>
                       <option value="name">🔤 ชื่อ (ก-ฮ)</option>
                     </select>
@@ -9617,13 +9679,17 @@ const flexMessage = {
                                           {customer.computedMemberStatus || "ทั่วไป"}
                                       </div>
                                   )}
-                                  {customer.createdAtTimestamp > 0 && (
+                                  {customer.createdAtTimestamp > 0 ? (
                                       <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center">
                                           ✨ สมาชิกใหม่
                                       </div>
-                                  )}
+                                  ) : isLegacyCustomer(customer) ? (
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-purple-50 text-purple-700 border border-purple-200 flex items-center">
+                                          🏛️ ระบบเก่า
+                                      </div>
+                                  ) : null}
                                   {customer.membershipCardNo && (
-                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-700 border border-amber-200 flex items-center font-mono" title={`หมายเลขใบสะสม: ${customer.membershipCardNo}`}>
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-amber-50 text-amber-700 border border-amber-200 flex items-center font-mono" title={`หมายเลขสะสมยอด: ${customer.membershipCardNo}`}>
                                           <Award size={10} className="mr-1 text-amber-500" />
                                           {customer.membershipCardNo}
                                       </div>

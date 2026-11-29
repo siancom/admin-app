@@ -325,6 +325,23 @@ export function isLegacyHistory(h) {
 }
 
 /**
+ * 🔍 ตรวจสอบว่าลูกค้ารายนี้มาจากระบบเก่า (AppSheet Migration) หรือไม่
+ * ลูกค้าระบบเก่าจะมี col_1, col_2, col_11, col_13, col_7, col_8 จากการย้ายข้อมูล AppSheet
+ * หรือไม่มี createdAt timestamp ของระบบใหม่
+ */
+export function isLegacyCustomer(c) {
+  if (!c || c.isWalkIn) return false;
+  // 1. ตรวจสอบฟิลด์คอลัมน์เดิมของ AppSheet
+  if (c.col_1 || c.col_11 || c.col_13 || c.col_7 || c.col_8 || c.col_2) return true;
+  // 2. แหล่งที่มาระบุชัดเจน
+  const src = String(c.source || '').toUpperCase();
+  if (src === 'APPSHEET' || src === 'LEGACY' || c.isLegacy) return true;
+  // 3. ตรวจสอบว่าไม่มี createdAt ของระบบใหม่
+  if (!c.createdAt && (!c.createdAtTimestamp || c.createdAtTimestamp <= 0)) return true;
+  return false;
+}
+
+/**
  * 🏷️ คำนวณแยกยอดคอร์สและยอดสินค้าสำหรับคอร์สที่รวมเซตผลิตภัณฑ์
  * กรณีคอร์สที่รวมเซตผลิตภัณฑ์ (เช่น ACTIVESKIN SET.B 1,999.- ซึ่งมีคอร์ส 899.- และเซตผลิตภัณฑ์)
  * - พนักงานจะได้ค่าคอมแยกตามเรท: ยอดคอร์สคิดตาม commissionRate, ยอดสินค้าคิดตาม productCommissionRate
