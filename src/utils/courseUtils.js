@@ -26,6 +26,8 @@ export function isRealProductRequisition(prod) {
   const p = String(prod).trim();
   if (p === '' || p === '0' || p === '-' || p === 'ไม่มี' || p === 'null' || p === 'undefined') return false;
   if (p.toLowerCase().includes('_images/') || /\.(jpg|jpeg|png|webp)$/i.test(p)) return false;
+  const lower = p.toLowerCase();
+  if (['เตรียมจัดส่ง', 'จัดส่งแล้ว', 'กำลังจัดส่ง', 'รอจัดส่ง', 'ส่งแล้ว', 'รับหน้าร้าน', 'สำเร็จ', 'เรียบร้อย', 'ยกเลิก'].includes(lower)) return false;
   return true;
 }
 

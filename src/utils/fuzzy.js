@@ -39,6 +39,7 @@ export function getFuzzyKey(obj, targetKeys) {
 
         if (['เครดิต', 'วงเงิน', 'เครดิตที่ได้รับ', 'เครดิตที่ได้', 'ยอดเครดิต', 'เครดิตทั้งหมด'].includes(cleanTarget) && (cleanMK.includes('หัก') || cleanMK.includes('ใช้') || cleanMK.includes('เหลือ') || cleanMK.includes('เบิก') || cleanMK.includes('เก่า'))) continue;
         if (['ยอดเบิกดิบ', 'เบิกไปแล้ว', 'ยอดเบิก', 'ใช้เครดิต', 'ยอดสะสมดิบ', 'หักเครดิต'].includes(cleanTarget) && (cleanMK.includes('ได้รับ') || cleanMK.includes('ทั้งหมด') || cleanMK.includes('เหลือ'))) continue;
+        if (['สินค้า', 'รายการสินค้า', 'รายการเบิก', 'ชื่อสินค้า', 'ผลิตภัณฑ์'].includes(cleanTarget) && (cleanMK.includes('สถานะ') || cleanMK.includes('รูป') || cleanMK.includes('ยอด') || cleanMK.includes('มีบัตร') || cleanMK.includes('จำนวน') || cleanMK.includes('ราคา'))) continue;
         if (obj[mk] !== '') { result = obj[mk]; break; }
       }
       if (result !== undefined) break;

@@ -11152,58 +11152,6 @@ const flexMessage = {
                        );
                    })()}
                 </div>
-
-                {/* 📦 รายการสินค้า/เวชสำอางที่ลูกค้ารับหรือสั่งซื้อเพิ่มเติม */}
-                {(() => {
-                    const courseCustPhone = String(getFuzzyKey(selectedCourse, ["เบอร์โทร", "col_1"]) || '').replace(/\D/g, '');
-                    const courseCustName = String(getFuzzyKey(selectedCourse, ["ผู้ซื้อคอส", "ชื่อลูกค้า", "col_9", "col_10"]) || '').replace(/\s+/g, '').toLowerCase();
-
-                    const additionalProducts = (histories || []).filter(h => {
-                        if (h.isCancelled || String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9"]) || '').trim() === 'ยกเลิก') return false;
-                        if (selectedCourse.myHistories?.some(ch => ch.id === h.id)) return false;
-
-                        const hPhone = String(getFuzzyKey(h, ["เบอร์โทร", "col_3", "phone"]) || '').replace(/\D/g, '');
-                        const hName = String(getFuzzyKey(h, ["ชื่อลูกค้า", "ลูกค้า", "col_2"]) || '').replace(/\s+/g, '').toLowerCase();
-
-                        const isCust = (courseCustPhone && hPhone && (courseCustPhone === hPhone || courseCustPhone.endsWith(hPhone) || hPhone.endsWith(courseCustPhone))) ||
-                                       (courseCustName && hName && (courseCustName === hName || courseCustName.includes(hName) || hName.includes(courseCustName)));
-                        if (!isCust) return false;
-
-                        const amt = parseNumber(getFuzzyKey(h, ["ยอดสินค้า", "ยอดจัดซื้อ", "ยอดเงิน", "ยอดเบิก", "ยอด", "col_19"]));
-                        const prod = String(getFuzzyKey(h, ["สินค้า", "col_18"]) || '').trim();
-                        const type = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '');
-                        const hasRealProd = isRealProductRequisition(prod);
-                        if (amt <= 0 && !hasRealProd) return false;
-                        return amt > 0 || hasRealProd;
-                    }).sort((a, b) => {
-                        const d1 = parseThaiDate(getFuzzyKey(a, ["วันที่", "col_1"]));
-                        const d2 = parseThaiDate(getFuzzyKey(b, ["วันที่", "col_1"]));
-                        if (d1 && d2) return d2.getTime() - d1.getTime();
-                        return 0;
-                    });
-
-                    if (additionalProducts.length === 0) return null;
-
-                    const totalAddVal = additionalProducts.reduce((sum, h) => sum + parseNumber(getFuzzyKey(h, ["ยอดสินค้า", "ยอดจัดซื้อ", "ยอดเงิน", "ยอดเบิก", "ยอด", "col_19"])), 0);
-
-                    return (
-                        <div className="mt-8">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                                <h3 className="font-black text-gray-800 flex items-center">
-                                    <Package size={18} className="mr-2 text-amber-500" /> รายการสินค้า/เวชสำอางที่ลูกค้ารับหรือสั่งซื้อเพิ่มเติม ({additionalProducts.length} รายการ)
-                                </h3>
-                                <span className="text-xs font-black text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded-xl">
-                                    ยอดรวมเพิ่มเติม: ฿{totalAddVal.toLocaleString()}
-                                </span>
-                            </div>
-                            <div className="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm overflow-hidden">
-                                <div className="-mx-6 -my-6">
-                                    <HistoryTable histories={additionalProducts} showActions={false} />
-                                </div>
-                            </div>
-                        </div>
-                    );
-                })()}
              </div>
           </div>
         </div>
