@@ -2188,6 +2188,11 @@ export default function EmployeePortal({
                                                          เซตผลิตภัณฑ์คู่คอร์ส
                                                       </span>
                                                    )}
+                                                   {item.isCreditDeducted && (
+                                                      <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full border border-amber-200">
+                                                         หักยอดชำระด้วยเครดิต (คิดเฉพาะยอดชำระเพิ่ม ฿{Math.round(item.price).toLocaleString()})
+                                                      </span>
+                                                   )}
                                                 </div>
                                                 <p className="text-xs text-slate-500 mt-0.5">
                                                    {item.date} {item.time && `• ${item.time}`} • ลูกค้า: <span className="font-bold text-slate-700">{item.customerName}</span> {item.customerPhone ? `(${item.customerPhone})` : ''}

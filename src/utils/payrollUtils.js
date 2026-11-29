@@ -78,6 +78,29 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
   const rateCourse = parseFloat(emp.commissionRate) || 0;
   const rateProduct = parseFloat(emp.productCommissionRate) || 0;
 
+  // 🌟 รวบรวมข้อมูลยอดเครดิตที่ใช้ไปในแต่ละ orderNo จากประวัติ 'เบิกใช้เครดิต' และ orders
+  // กฎ: ค่าคอมสินค้าจะไม่ถูกคิดให้อีก หากเป็นการใช้เครดิต (เพราะคิดค่าคอมตอนซื้อคอร์สไปแล้ว)
+  // จะคิดให้เฉพาะยอดสินค้าที่ซื้อเพิ่มเกินจากวงเงินเครดิตเท่านั้น
+  const orderCreditMap = new Map();
+  (histories || []).forEach(h => {
+    const typeStr = String(getFuzzyKey(h, ['ประเภท', 'col_4']) || '');
+    if (typeStr.includes('เบิกใช้เครดิต') || typeStr.includes('ใช้เครดิต')) {
+      const ord = String(getFuzzyKey(h, ['หมายเลขคำสั่งซื้อ', 'orderNo', 'refNo', 'col_5', 'col_6']) || '').trim();
+      const amt = parseNumber(getFuzzyKey(h, ['ราคา', 'price', 'จำนวนเงิน', 'ยอดเงิน']) || 0);
+      if (ord && amt > 0) {
+        orderCreditMap.set(ord, (orderCreditMap.get(ord) || 0) + amt);
+      }
+    }
+  });
+
+  (orders || []).forEach(o => {
+    const ord = String(o.orderNo || o.id || '').trim();
+    const credAmt = parseNumber(o.splitPayment?.credit || o.appCreditPaidAmount || 0);
+    if (ord && credAmt > 0) {
+      orderCreditMap.set(ord, Math.max(orderCreditMap.get(ord) || 0, credAmt));
+    }
+  });
+
   const empNameLower = String(emp.name || '').trim().toLowerCase();
   const empNicknameLower = String(emp.nickname || '').trim().toLowerCase();
 
@@ -131,8 +154,25 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
     processedKeys.add(itemKey);
 
     if (typeStr.includes('ซื้อสินค้า')) {
-      const salesShare = price / shareCount;
-      const comm = (price * (rateProduct / 100)) / shareCount;
+      // 🌟 กฎ: ค่าคอมสินค้าจะไม่ถูกคิดให้อีก หากเป็นการใช้เครดิต (เพราะคิดค่าคอมตอนซื้อคอร์สไปแล้ว)
+      // จะคิดให้เฉพาะยอดสินค้าที่ซื้อเพิ่มเกินจากวงเงินเครดิตเท่านั้น
+      if (h.noProductCommission || h.isCreditPaid) {
+        return;
+      }
+
+      let commBase = price;
+      if (h.productCommissionBase !== undefined && h.productCommissionBase !== null) {
+        commBase = parseNumber(h.productCommissionBase);
+      } else if (orderNo && orderCreditMap.has(orderNo)) {
+        // ประวัติในอดีตที่มีการใช้เครดิต แต่ยังไม่ได้บันทึกฟิลด์ productCommissionBase
+        const creditAmt = orderCreditMap.get(orderNo) || 0;
+        commBase = Math.max(0, price - creditAmt);
+      }
+
+      if (commBase <= 0) return;
+
+      const salesShare = commBase / shareCount;
+      const comm = (commBase * (rateProduct / 100)) / shareCount;
       totalProductCommission += comm;
       totalProductSales += salesShare;
       productItems.push({
@@ -143,7 +183,9 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
         itemName: itemStr || 'สินค้า',
         customerName: custName,
         customerPhone: custPhone,
-        price,
+        price: commBase,
+        originalPrice: price,
+        isCreditDeducted: commBase < price,
         salesShare,
         shareCount,
         staffNames,
@@ -284,8 +326,21 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
         if (itPrice <= 0) return;
 
         if (it.type === 'product') {
-          const salesShare = itPrice / shareCount;
-          const comm = (itPrice * (rateProduct / 100)) / shareCount;
+          // 🌟 กฎ: ค่าคอมสินค้าจะไม่ถูกคิดให้อีก หากเป็นการใช้เครดิต
+          if (it.noProductCommission || it.isCreditPaid) return;
+
+          let commBase = itPrice;
+          if (it.productCommissionBase !== undefined && it.productCommissionBase !== null) {
+            commBase = parseNumber(it.productCommissionBase);
+          } else if (orderNo && orderCreditMap.has(orderNo)) {
+            const creditAmt = orderCreditMap.get(orderNo) || 0;
+            commBase = Math.max(0, itPrice - creditAmt);
+          }
+
+          if (commBase <= 0) return;
+
+          const salesShare = commBase / shareCount;
+          const comm = (commBase * (rateProduct / 100)) / shareCount;
           totalProductCommission += comm;
           totalProductSales += salesShare;
           productItems.push({
@@ -296,7 +351,9 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
             itemName: it.name || 'สินค้า',
             customerName: custName,
             customerPhone: custPhone,
-            price: itPrice,
+            price: commBase,
+            originalPrice: itPrice,
+            isCreditDeducted: commBase < itPrice,
             salesShare,
             shareCount,
             staffNames: staffList,

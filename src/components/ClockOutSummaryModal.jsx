@@ -161,7 +161,18 @@ export default function ClockOutSummaryModal({
         if (isCourseDeduction) {
           // 🌟 ตัดคอร์ส / รับบริการ / เบิกของแถม: พนักงานไม่ได้ค่าขายคอร์ส (คิดเฉพาะค่ามือ DF)
         } else if (typeStr.includes('ซื้อสินค้า')) {
-          comm += (price * ((parseFloat(employee.productCommissionRate) || 0) / 100)) / shareCount;
+          // 🌟 ไม่คิดค่าคอมสินค้า หากเป็นการใช้เครดิต (คิดเฉพาะยอดที่ซื้อเพิ่มเกินจากวงเงิน)
+          if (h.noProductCommission || h.isCreditPaid) {
+            // ข้าม ไม่คิดค่าคอม
+          } else {
+            let commBase = price;
+            if (h.productCommissionBase !== undefined && h.productCommissionBase !== null) {
+              commBase = parseNumber(h.productCommissionBase);
+            }
+            if (commBase > 0) {
+              comm += (commBase * ((parseFloat(employee.productCommissionRate) || 0) / 100)) / shareCount;
+            }
+          }
         } else if (typeStr.includes('บริการ') || typeStr.includes('จี้') || itemStr.includes('จี้') || h.isService || h.noCourseCommission || h.type === 'service') {
           // 🌟 รายการจี้ / หัตถการรายครั้ง: คิดเป็นค่ามือ (DF) ตามบิล ไม่คำนวณเป็นค่าคอมคอร์ส
         } else if (typeStr.includes('ซื้อคอส') || typeStr.includes('ซื้อคอร์ส') || typeStr.includes('ซื้อเพิ่ม') || typeStr.includes('อัพคอร์ส') || typeStr.includes('เปิดคอร์ส') || (!typeStr && price > 0)) {

@@ -2005,13 +2005,18 @@ export default function POSSystem({
           const staffNames = paymentStaff.split('/').map(s => s.trim()).filter(Boolean);
           const bundleDetails = [];
 
+          // 🌟 คำนวณยอดชำระด้วยเครดิตในบิลนี้
+          // กฎ: ค่าคอมสินค้าจะไม่ถูกคิดให้อีก หากเป็นการใช้เครดิต (เพราะคิดค่าคอมให้ตอนซื้อคอร์สไปแล้ว)
+          // จะคิดให้ก็ต่อเมื่อซื้อคอร์สหรือสินค้าเพิ่มที่เกินจากวงเงินเครดิตที่ใช้ไปเท่านั้น
+          const creditUsedInBill = (Number(splitPayment?.credit) || 0) + (Number(appCreditPaidAmount) || 0);
+
           const staffIncomes = staffNames.map(staffName => {
              const emp = employees.find(e => e.name === staffName);
              const courseRate = parseFloat(emp?.commissionRate) || 0;
              const prodRate = parseFloat(emp?.productCommissionRate) || 0;
              
-             let prodGross = 0;
-             let courseGross = 0;
+             let rawProdGross = 0;
+             let rawCourseGross = 0;
 
              cart.forEach(item => {
                if (item.type === 'usage' || item.type === 'claim_item' || item.isUsage || item.actionType === 'usage' || item.noCourseCommission) {
@@ -2020,8 +2025,8 @@ export default function POSSystem({
                if (isServiceStep && (Number(item.price) <= 0 || item.isUsage)) return;
 
                const split = splitCourseAndProductPrice(item, masterCourses);
-               courseGross += split.courseGross;
-               prodGross += split.prodGross;
+               rawCourseGross += split.courseGross;
+               rawProdGross += split.prodGross;
 
                if (split.hasProductSet && !bundleDetails.some(b => b.cartId === (item.id || item.name))) {
                  bundleDetails.push({
@@ -2035,8 +2040,17 @@ export default function POSSystem({
                }
              });
 
-             const courseComm = (courseGross * (courseRate / 100)) / staffNames.length;
-             const prodComm = (prodGross * (prodRate / 100)) / staffNames.length;
+             // หักเครดิตออกจากยอดสินค้าก่อน (เพราะเครดิตใช้ชำระสินค้า)
+             const prodCreditDeduction = Math.min(rawProdGross, creditUsedInBill);
+             const eligibleProdGross = Math.max(0, rawProdGross - prodCreditDeduction);
+
+             // เครดิตส่วนที่เหลือ (ถ้ามี) นำไปหักออกจากยอดคอร์ส
+             const remainingCreditAfterProd = Math.max(0, creditUsedInBill - rawProdGross);
+             const courseCreditDeduction = Math.min(rawCourseGross, remainingCreditAfterProd);
+             const eligibleCourseGross = Math.max(0, rawCourseGross - courseCreditDeduction);
+
+             const courseComm = (eligibleCourseGross * (courseRate / 100)) / staffNames.length;
+             const prodComm = (eligibleProdGross * (prodRate / 100)) / staffNames.length;
              const totalComm = courseComm + prodComm;
              const staffHandFee = Math.round(totalHandFeeFromBill / staffNames.length);
              const totalStaffIncome = totalComm + staffHandFee;
@@ -2044,8 +2058,12 @@ export default function POSSystem({
                staffName, 
                courseRate, 
                prodRate, 
-               courseGross: courseGross / staffNames.length, 
-               prodGross: prodGross / staffNames.length, 
+               rawProdGross: rawProdGross / staffNames.length,
+               rawCourseGross: rawCourseGross / staffNames.length,
+               prodCreditDeduction: prodCreditDeduction / staffNames.length,
+               courseCreditDeduction: courseCreditDeduction / staffNames.length,
+               courseGross: eligibleCourseGross / staffNames.length, 
+               prodGross: eligibleProdGross / staffNames.length, 
                courseComm, 
                prodComm, 
                totalComm, 
@@ -2056,7 +2074,20 @@ export default function POSSystem({
 
           // 🌟 HIDE completely if no income is earned (0 Baht bill with no DF)!
           const hasAnyIncome = staffIncomes.some(s => s.totalStaffIncome > 0);
-          if (!hasAnyIncome) return null;
+          if (!hasAnyIncome) {
+            if (creditUsedInBill > 0 && cart.some(i => i.type === 'product' || i.type === 'course' || i.type === 'single_course')) {
+              return (
+                <div className="mt-2.5 p-2.5 bg-amber-50/80 border border-amber-200 rounded-xl text-amber-900 text-[11px] flex items-center gap-2">
+                  <Sparkles size={14} className="text-amber-600 shrink-0" />
+                  <div>
+                    <span className="font-bold">ชำระด้วยวงเงินเครดิต ฿{creditUsedInBill.toLocaleString()}:</span>{' '}
+                    <span className="text-[10.5px]">ระบบไม่คิดค่าคอมซ้ำ เนื่องจากได้รับค่าคอมไปแล้วตอนเปิดคอร์ส (จะคิดค่าคอมเฉพาะยอดที่ชำระเพิ่มเกินจากวงเงิน)</span>
+                  </div>
+                </div>
+              );
+            }
+            return null;
+          }
 
           return (
             <div className="mt-2.5 p-3 bg-indigo-50/70 border border-indigo-200/80 rounded-2xl space-y-2">
@@ -2123,6 +2154,13 @@ export default function POSSystem({
                             (ยอด ฿{Math.round(item.courseGross).toLocaleString()})
                           </span>
                         </div>
+                        {item.courseCreditDeduction > 0 && (
+                          <div className="text-[8.5px] font-bold text-amber-700 mt-1 leading-tight">
+                            {item.courseGross <= 0 
+                              ? '⚡ จ่ายด้วยเครดิต (ไม่คิดค่าคอมซ้ำ)' 
+                              : `⚡ หักเครดิต ฿${Math.round(item.courseCreditDeduction).toLocaleString()} (คิดคอมเฉพาะยอดเกิน ฿${Math.round(item.courseGross).toLocaleString()})`}
+                          </div>
+                        )}
                       </div>
                       <div className="bg-pink-50/60 p-1.5 rounded-lg border border-pink-100/60">
                         <div className="text-slate-500 text-[9px] font-bold">คอมสินค้า ({item.prodRate}%)</div>
@@ -2132,6 +2170,13 @@ export default function POSSystem({
                             (ยอด ฿{Math.round(item.prodGross).toLocaleString()})
                           </span>
                         </div>
+                        {creditUsedInBill > 0 && item.rawProdGross > 0 && (
+                          <div className="text-[8.5px] font-bold text-amber-700 mt-1 leading-tight">
+                            {item.prodGross <= 0 
+                              ? '⚡ จ่ายด้วยเครดิต (ไม่คิดค่าคอมซ้ำ)' 
+                              : `⚡ หักเครดิต ฿${Math.round(item.prodCreditDeduction).toLocaleString()} (คิดคอมเฉพาะยอดเกิน ฿${Math.round(item.prodGross).toLocaleString()})`}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -4426,6 +4471,12 @@ export default function POSSystem({
         return { ...ci, qty: finalQty };
       });
 
+      // 🌟 คำนวณเครดิตที่ใช้ในบิลนี้ เพื่อหักออกจากฐานคำนวณค่าคอมสินค้า
+      // กฎ: ค่าคอมสินค้าจะไม่ถูกคิดให้อีก หากเป็นการใช้เครดิต (เพราะคิดค่าคอมตอนซื้อคอร์สไปแล้ว)
+      // จะคิดให้เฉพาะยอดสินค้าที่ซื้อเพิ่มเกินจากวงเงินเครดิตเท่านั้น
+      const totalCreditUsedInBill = (Number(splitPayment.credit) || 0) + (Number(appCreditPaidAmount) || 0);
+      let remainingCreditForProductComm = totalCreditUsedInBill;
+
       for (const item of effectiveCart) {
         itemsStr.push(`${item.name} x${item.qty}`);
 
@@ -4453,6 +4504,23 @@ export default function POSSystem({
               }
           }
 
+          const itemTotalVal = (item.actionType === 'store_use' || isStoreUseTransaction) ? 0 : (item.price * item.qty);
+
+          // คำนวณยอดเครดิตที่นำมาหักกับสินค้าชิ้นนี้
+          const itemCreditDeducted = Math.min(itemTotalVal, remainingCreditForProductComm);
+          remainingCreditForProductComm = Math.max(0, remainingCreditForProductComm - itemCreditDeducted);
+          const itemCommissionBase = Math.max(0, itemTotalVal - itemCreditDeducted);
+
+          const isFullyCreditPaid = itemCreditDeducted >= itemTotalVal && itemTotalVal > 0;
+          const isPartiallyCreditPaid = itemCreditDeducted > 0 && itemCommissionBase > 0;
+
+          let creditNote = "";
+          if (isFullyCreditPaid) {
+            creditNote = `ชำระด้วยเครดิต ฿${itemCreditDeducted.toLocaleString()} (ไม่คิดค่าคอมซ้ำ)`;
+          } else if (isPartiallyCreditPaid) {
+            creditNote = `ชำระด้วยเครดิต ฿${itemCreditDeducted.toLocaleString()} (คิดค่าคอมเฉพาะยอดเกิน ฿${itemCommissionBase.toLocaleString()})`;
+          }
+
           // History for product
           const historyRef = doc(getCol('histories'));
           let historyType = "ซื้อสินค้า";
@@ -4461,6 +4529,10 @@ export default function POSSystem({
           else if (item.actionType === 'store_use' || isStoreUseTransaction) historyType = "เบิกใช้ภายในร้าน";
 
           const isInternalRequisition = item.actionType === 'owner_purchase' || item.actionType === 'branch_requisition' || item.actionType === 'store_use' || isStoreUseTransaction;
+
+          const historyNote = isInternalRequisition 
+            ? (storeUseReason || "เบิกใช้ภายในคลินิก (POS)") 
+            : (creditNote || "");
 
           batch.set(historyRef, {
             "วันที่": customDateObj.toLocaleDateString('th-TH'),
@@ -4472,9 +4544,13 @@ export default function POSSystem({
             "สถานะ": "เรียบร้อย",
             "สินค้า": item.name,
             "จำนวน": String(item.qty),
-            "ยอดเงิน": (item.actionType === 'store_use' || isStoreUseTransaction) ? "0" : String(item.price * item.qty),
+            "ยอดเงิน": (item.actionType === 'store_use' || isStoreUseTransaction) ? "0" : String(itemTotalVal),
+            "productCommissionBase": String(itemCommissionBase),
+            "creditPaidAmount": String(itemCreditDeducted),
+            "isCreditPaid": isFullyCreditPaid,
+            "noProductCommission": isInternalRequisition || itemCommissionBase <= 0,
             "สาขา": item.actionType === 'owner_purchase' ? 'เฉวง' : String(globalBranch || "เฉวง"),
-            "หมายเหตุ": (item.actionType === 'store_use' || isStoreUseTransaction) ? (storeUseReason || "เบิกใช้ภายในคลินิก (POS)") : "",
+            "หมายเหตุ": historyNote,
             "พนักงาน": effectiveStaff || paymentStaff || activeStaff?.name || 'พนักงาน'
           });
 
@@ -5056,19 +5132,35 @@ export default function POSSystem({
         totalCost: String(totalCost),
         courseCost: String(courseCost),
         productCost: String(productCost),
-        cartItems: effectiveCart.map(i => ({
-          id: i.id,
-          name: i.name,
-          qty: i.qty,
-          price: i.price,
-          type: i.type,
-          itemName: i.itemName || null,
-          courseId: i.courseId || null,
-          linkedProductId: i.linkedProductId || null,
-          linkedProductCode: i.linkedProductCode || '',
-          linkedProductName: i.linkedProductName || '',
-          skipStockDeduction: Boolean(i.skipStockDeduction)
-        }))
+        cartItems: (() => {
+          let remCreditForCart = totalCreditUsedInBill;
+          return effectiveCart.map(i => {
+            const itemVal = (i.actionType === 'store_use' || isStoreUseTransaction) ? 0 : (i.price * i.qty);
+            let itemCreditDeducted = 0;
+            let itemCommissionBase = itemVal;
+            if (i.type === 'product') {
+              itemCreditDeducted = Math.min(itemVal, remCreditForCart);
+              remCreditForCart = Math.max(0, remCreditForCart - itemCreditDeducted);
+              itemCommissionBase = Math.max(0, itemVal - itemCreditDeducted);
+            }
+            return {
+              id: i.id,
+              name: i.name,
+              qty: i.qty,
+              price: i.price,
+              type: i.type,
+              itemName: i.itemName || null,
+              courseId: i.courseId || null,
+              linkedProductId: i.linkedProductId || null,
+              linkedProductCode: i.linkedProductCode || '',
+              linkedProductName: i.linkedProductName || '',
+              skipStockDeduction: Boolean(i.skipStockDeduction),
+              productCommissionBase: i.type === 'product' ? itemCommissionBase : undefined,
+              isCreditPaid: i.type === 'product' ? (itemCreditDeducted >= itemVal && itemVal > 0) : undefined,
+              noProductCommission: i.type === 'product' ? (isStoreUseTransaction || itemCommissionBase <= 0) : undefined
+            };
+          });
+        })()
       });
 
       if (activeCustomerAppOrderIds.length > 0) {
@@ -8931,7 +9023,9 @@ export default function POSSystem({
                     handleSelectWalkIn();
                   }
                   if (!splitPayment.cash && !splitPayment.transfer && !splitPayment.cod && !splitPayment.credit) {
-                    setSplitPayment({ cash: 0, transfer: total, cod: 0, credit: 0 });
+                    const defaultCredit = Math.min(customerCreditBalance || 0, total);
+                    const defaultTransfer = Math.max(0, total - defaultCredit);
+                    setSplitPayment({ cash: 0, transfer: defaultTransfer, cod: 0, credit: defaultCredit });
                   }
                   setCheckoutStep(1);
                   setShowPaymentModal(true);
@@ -9000,7 +9094,9 @@ export default function POSSystem({
                     setIsOwnerDirectUsage(false);
                   }
                   if (!splitPayment.cash && !splitPayment.transfer && !splitPayment.cod && !splitPayment.credit) {
-                    setSplitPayment({ cash: 0, transfer: total, cod: 0, credit: 0 });
+                    const defaultCredit = Math.min(customerCreditBalance || 0, total);
+                    const defaultTransfer = Math.max(0, total - defaultCredit);
+                    setSplitPayment({ cash: 0, transfer: defaultTransfer, cod: 0, credit: defaultCredit });
                   }
                   setCheckoutStep(1);
                   setShowPaymentModal(true);
