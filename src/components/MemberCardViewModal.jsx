@@ -360,11 +360,11 @@ export default function MemberCardViewModal({
                 <span>
                   {remainingToVip > 0 ? (
                     <span className="text-amber-700 font-bold">
-                      ขาดอีก ฿{remainingToVip.toLocaleString()} ครบ ฿5,000 อัปเกรด VIP สิทธิประโยชน์ส่วนลด 10%
+                      ขาดอีก ฿{remainingToVip.toLocaleString()} ครบ ฿5,000 อัปเกรด VIP สิทธิประโยชน์ส่วนลดสูงสุด 25%
                     </span>
                   ) : (
                     <span className="text-emerald-700 font-bold flex items-center gap-1">
-                      <Sparkles size={13} className="text-amber-500" /> ผ่านเกณฑ์สมาชิก VIP เรียบร้อยแล้ว (ส่วนลด 10% ตลอดชีพ)
+                      <Sparkles size={13} className="text-amber-500" /> ผ่านเกณฑ์สมาชิก VIP เรียบร้อยแล้ว (ส่วนลดสูงสุด 25% ตลอดชีพ)
                     </span>
                   )}
                 </span>
@@ -488,7 +488,7 @@ function BackCardView({ displayItems = [], activeTotal = 0, vipTarget = 5000 }) 
       {/* Card Footer: Terms & Total */}
       <div className="pt-3 border-t border-slate-100 mt-2 flex justify-between items-center text-[10px] sm:text-xs text-slate-500 leading-snug">
         <p className="truncate max-w-[70%] text-slate-600 font-medium">
-          สะสมยอดซื้อสินค้าครบ 5,000 บาท รับสิทธิ์อัปเกรดสมาชิก VIP ส่วนลด 10% ตลอดชีพ
+          สะสมยอดซื้อสินค้าครบ 5,000 บาท รับสิทธิ์อัปเกรดสมาชิก VIP ส่วนลดสูงสุด 25% ตลอดชีพ
         </p>
         <p className="font-black text-slate-900 shrink-0 text-xs sm:text-sm">
           รวม: ฿{activeTotal.toLocaleString()}

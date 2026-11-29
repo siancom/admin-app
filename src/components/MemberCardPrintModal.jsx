@@ -30,7 +30,7 @@ export default function MemberCardPrintModal({
   // Customization fields
   const [expiryText, setExpiryText] = useState('ไม่มีวันหมดอายุ');
   const [issueDate, setIssueDate] = useState(() => new Date().toLocaleDateString('th-TH'));
-  const [noteText, setNoteText] = useState('สะสมยอดซื้อสินค้าครบ 5,000 บาท รับสิทธิ์อัปเกรดสมาชิก VIP ส่วนลด 10% ตลอดชีพ');
+  const [noteText, setNoteText] = useState('สะสมยอดซื้อสินค้าครบ 5,000 บาท รับสิทธิ์อัปเกรดสมาชิก VIP ส่วนลดสูงสุด 25% ตลอดชีพ');
   const [branchText, setBranchText] = useState(globalBranch || 'สาขาเฉวง');
   const [blankRowsCount, setBlankRowsCount] = useState(4); // 0, 2, 4, 6, 8
 
