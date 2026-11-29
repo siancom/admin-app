@@ -4443,7 +4443,27 @@ const flexMessage = {
     const validProducts = productSelections.filter(p => p.productId && p.qty > 0);
     
     if (selectedCourseIds.length === 0 && validProducts.length === 0) return showToast('กรุณาเลือกคอร์สหรือสินค้า อย่างน้อย 1 รายการเพื่อดำเนินการ');
-    if (custSigRef.current?.dataset?.isSigned !== "true" || staffSigRef.current?.dataset?.isSigned !== "true") return showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนยืนยัน');
+    
+    // 1. Mandatory Customer Service Photo (1 รูป) if cutting courses
+    if (selectedCourseIds.length > 0 && !useCourseData.photoUrl) {
+      return showToast('กรุณาถ่ายรูปลูกค้าในการให้บริการ 1 รูป (จำเป็น)');
+    }
+
+    const activeCourses = getCustomerCourses(customer.computedPhone); 
+    const isAllSingleCourse = selectedCourseIds.length > 0 && selectedCourseIds.every(id => {
+      const c = activeCourses.find(item => item.id === id);
+      if (!c) return false;
+      const cName = String(getFuzzyKey(c, ["ชื่อคอส", "col_8"]) || c.name || '').toLowerCase();
+      const cTotal = Number(getFuzzyKey(c, ["จำนวนครั้ง", "col_6"]) || c.totalQty || 0);
+      return cName.includes('รายครั้ง') || cName.includes('single') || cTotal === 1;
+    });
+
+    // 2. Signatures (Mandatory for standard courses, bypassed for single courses)
+    if (!isAllSingleCourse) {
+      if (custSigRef.current?.dataset?.isSigned !== "true" || staffSigRef.current?.dataset?.isSigned !== "true") {
+        return showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนยืนยัน');
+      }
+    }
     
     try {
         const custSignatureUrl = custSigRef.current?.toDataURL() || null; 
@@ -13452,14 +13472,31 @@ const flexMessage = {
 
                 {/* Photo Upload */}
                 <div>
-                  <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1.5">รูปถ่ายลูกค้า (ถ้ามี)</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                      รูปลูกค้าในการให้บริการ (จำเป็น 1 รูป) <span className="text-red-500">*</span>
+                    </label>
+                    <span className="text-[10px] text-gray-400">รูปก่อน-หลัง (ตัวเลือก)</span>
+                  </div>
                   <input type="file" accept="image/*" capture="environment" onChange={handleCapturePhoto} className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-sm file:font-bold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100" />
+                  {useCourseData.photoUrl && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <img src={useCourseData.photoUrl} alt="Service Proof" className="w-16 h-16 object-cover rounded-xl border border-teal-300 shadow-xs" />
+                      <span className="text-xs text-teal-700 font-bold">✓ บันทึกรูปบริการเรียบร้อย</span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Signatures */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <SignaturePad canvasRef={custSigRef} label="ลายเซ็นลูกค้า" />
-                  <SignaturePad canvasRef={staffSigRef} label="ลายเซ็นพนักงาน" />
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-bold text-gray-700">ลายเซ็นยืนยันรับบริการ:</span>
+                    <span className="text-[10px] text-gray-400">คอร์สรายครั้งไม่ต้องเซ็นชื่อ</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <SignaturePad canvasRef={custSigRef} label="ลายเซ็นลูกค้า" />
+                    <SignaturePad canvasRef={staffSigRef} label="ลายเซ็นพนักงาน" />
+                  </div>
                 </div>
 
                 <button type="submit" className="w-full bg-teal-500 hover:bg-teal-600 text-white font-black py-3 rounded-xl mt-4 shadow-lg active:scale-95 transition-all text-lg flex items-center justify-center">

@@ -718,6 +718,32 @@ export default function POSSystem({
   const hasCourseUsage = useMemo(() => cart.some(i => i.type === 'usage'), [cart]);
   const hasCourseClaim = useMemo(() => cart.some(i => i.type === 'claim_item'), [cart]);
   const hasUsageOrClaim = hasCourseUsage || hasCourseClaim;
+
+  // 🌟 ตรวจสอบคอร์สรายครั้ง / หัตถการรายครั้ง (ไม่ต้องเซ็นชื่อ ใช้แค่รูปถ่ายการให้บริการ 1 รูป)
+  const isSingleSessionItem = (item) => {
+    if (!item) return false;
+    if (item.isSingleCourse || item.type === 'single_course' || item.type === 'service') return true;
+    if (item.category === 'single_session') return true;
+    const itemName = String(item.name || item.itemName || '').toLowerCase();
+    if (itemName.includes('รายครั้ง') || itemName.includes('single')) return true;
+    const totalSessions = Number(
+      item.sessions || 
+      item.totalSessions || 
+      item.totalQty || 
+      item.originalItem?.totalQty || 
+      item.originalItem?.computedTotalQty || 
+      getFuzzyKey(item.originalItem, ["จำนวนครั้ง", "col_7", "col_6", "total"]) || 
+      0
+    );
+    if (totalSessions === 1) return true;
+    return false;
+  };
+
+  const isSingleCourseOnly = useMemo(() => {
+    const relevantItems = cart.filter(i => i.type === 'usage' || i.type === 'service' || i.type === 'single_course' || i.isSingleCourse);
+    if (relevantItems.length === 0) return false;
+    return relevantItems.every(isSingleSessionItem);
+  }, [cart]);
   const [activeCustomerAppOrderIds, setActiveCustomerAppOrderIds] = useState([]);
   // 🌟 ยอดที่ลูกค้า "จ่ายเครดิตไปแล้วในแอป" ของออเดอร์ที่โหลดเข้าตะกร้า — ใช้กัน POS ตัดเครดิตซ้ำ 2 ครั้ง
   const [appCreditPaidAmount, setAppCreditPaidAmount] = useState(0);
@@ -1335,9 +1361,27 @@ export default function POSSystem({
     return selectedHandFees.reduce((sum, item) => sum + (Number(item.fee || 0) * Number(item.qty || 1)), 0);
   }, [selectedHandFees]);
   const [paymentPhotos, setPaymentPhotos] = useState({
+    service: [],
     before: [],
     after: []
   });
+
+  const hasServicePhoto = useMemo(() => {
+    return Boolean(
+      (paymentPhotos?.service && paymentPhotos.service.length > 0) ||
+      (paymentPhotos?.before && paymentPhotos.before.length > 0) ||
+      (paymentPhotos?.after && paymentPhotos.after.length > 0)
+    );
+  }, [paymentPhotos]);
+
+  const primaryServicePhoto = useMemo(() => {
+    return (
+      (paymentPhotos?.service && paymentPhotos.service[0]) ||
+      (paymentPhotos?.before && paymentPhotos.before[0]) ||
+      (paymentPhotos?.after && paymentPhotos.after[0]) ||
+      null
+    );
+  }, [paymentPhotos]);
   const [usedServices, setUsedServices] = useState([]);
   const [singleCourseTabModal, setSingleCourseTabModal] = useState('machine');
   const [modalServiceSearch, setModalServiceSearch] = useState('');
@@ -1455,6 +1499,58 @@ export default function POSSystem({
       showToast(`นำคอร์สออกจากการตัดยอดแล้ว`, 'info');
     } else {
       addCourseToDeduction(c, 1);
+    }
+  };
+
+  // 📸 อัปโหลดรูปลูกค้าในการให้บริการ 1 รูป (จำเป็น)
+  const handleUploadServicePhoto = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    try {
+      const results = await Promise.all(files.map(async file => {
+        try {
+          const options = { maxSizeMB: 0.25, maxWidthOrHeight: 1200, useWebWorker: true };
+          const comp = await imageCompression(file, options);
+          return new Promise(res => {
+            const reader = new FileReader();
+            reader.onload = ev => res(ev.target.result);
+            reader.readAsDataURL(comp);
+          });
+        } catch {
+          return new Promise(res => {
+            const reader = new FileReader();
+            reader.onload = ev => res(ev.target.result);
+            reader.readAsDataURL(file);
+          });
+        }
+      }));
+
+      const startTime = Date.now();
+      setPaymentPhotos(prev => ({
+        ...prev,
+        service: [...(prev.service || []), ...results]
+      }));
+
+      // Mark all usage courses currently in cart as "กำลังให้บริการ"
+      const usageCourses = cart.filter(i => i.type === 'usage');
+      const updated = { ...activeServiceCourses };
+      usageCourses.forEach(ci => {
+        if (!updated[ci.id]) {
+          updated[ci.id] = {
+            status: 'กำลังให้บริการ',
+            startTime: startTime,
+            beforePhoto: results[0],
+            courseName: ci.name
+          };
+        }
+      });
+      saveActiveServiceCourses(updated);
+      showToast('📸 บันทึกรูปลูกค้าในการให้บริการเรียบร้อย!', 'success');
+    } catch (err) {
+      console.error('Service photo error:', err);
+      showToast('ไม่สามารถอัปโหลดรูปภาพได้', 'error');
+    } finally {
+      if (e.target) e.target.value = '';
     }
   };
 
@@ -4424,7 +4520,11 @@ export default function POSSystem({
             "สาขา": String(globalBranch || "สำนักงานใหญ่"),
             "พนักงาน": paymentStaff,
             "isService": true,
-            "noCourseCommission": true
+            "noCourseCommission": true,
+            "customerPhoto": primaryServicePhoto,
+            "customerPhotos": paymentPhotos,
+            "customerSignature": custSigRef.current?.toDataURL() || customerSignature || null,
+            "staffSignature": staffSigRef.current?.toDataURL() || staffSignature || null
           });
 
           // Find employee IDs for service_logs
@@ -4490,11 +4590,11 @@ export default function POSSystem({
           });
 
           // Defer heavy image uploads to background so UI is not blocked
-          if (paymentPhotos.before.length > 0 || paymentPhotos.after.length > 0 || custSignatureUrl || staffSignatureUrl) {
+          if (hasServicePhoto || custSignatureUrl || staffSignatureUrl) {
               delayedHistoryUpdates.push({
                   ref: historyRef,
                   data: {
-                      "customerPhoto": paymentPhotos.before[0] || paymentPhotos.after[0] || null,
+                      "customerPhoto": primaryServicePhoto,
                       "customerPhotos": paymentPhotos,
                       "customerSignature": custSignatureUrl,
                       "staffSignature": staffSignatureUrl
@@ -4660,11 +4760,11 @@ export default function POSSystem({
             "courseUpdatedDirectly": true
           });
 
-          if (paymentPhotos.before.length > 0 || paymentPhotos.after.length > 0 || custSignatureUrl || staffSignatureUrl) {
+          if (hasServicePhoto || custSignatureUrl || staffSignatureUrl) {
               delayedHistoryUpdates.push({
                   ref: historyRef,
                   data: {
-                      "customerPhoto": paymentPhotos.before[0] || paymentPhotos.after[0] || null,
+                      "customerPhoto": primaryServicePhoto,
                       "customerPhotos": paymentPhotos,
                       "customerSignature": custSignatureUrl,
                       "staffSignature": staffSignatureUrl
@@ -4699,7 +4799,7 @@ export default function POSSystem({
               "พนักงาน": paymentStaff || 'เจ้าของร้าน',
               "isService": true,
               "isOwnerDirectUsage": true,
-              "customerPhoto": paymentPhotos.before[0] || paymentPhotos.after[0] || null,
+              "customerPhoto": primaryServicePhoto,
               "customerPhotos": paymentPhotos,
               "customerSignature": custSignatureUrl,
               "staffSignature": staffSignatureUrl
@@ -5148,7 +5248,7 @@ export default function POSSystem({
       setSelectedHandFees([]);
       setShowCustomHandFeeInput(false);
       setCustomHandFeeForm({ name: '', fee: '' });
-      setPaymentPhotos({ before: [], after: [] });
+      setPaymentPhotos({ service: [], before: [], after: [] });
       setOmiseChargeData(null);
       setIsPollingOmise(false);
       setShowOmiseQrModal(false);
@@ -9436,30 +9536,37 @@ export default function POSSystem({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs sm:text-sm font-black tracking-wide">
-                            {paymentPhotos.before.length > 0 ? '🟢 เริ่มให้บริการแล้ว' : '📸 รูปถ่าย & ลายเซ็นรับบริการ'}
+                            {isSingleCourseOnly ? '⚡ บันทึกรูปบริการ (คอร์สรายครั้ง)' : '📸 รูปถ่าย & ลายเซ็นรับบริการ'}
                           </span>
-                          {paymentPhotos.before.length > 0 && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-400 text-emerald-950 shadow-xs">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-950 animate-ping" />
-                              {(() => {
-                                const firstUsage = cart.find(i => i.type === 'usage');
-                                const cInfo = firstUsage ? activeServiceCourses[firstUsage.id] : null;
-                                return cInfo?.startTime ? getServiceElapsedStr(cInfo.startTime) : 'กำลังให้บริการ';
-                              })()}
-                            </span>
-                          )}
-                          {(custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature) && (staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature) ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white border border-white/30">
-                              ✓ เซ็นชื่อครบแล้ว
+                          {hasServicePhoto ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-400 text-emerald-950 shadow-xs">
+                              ✓ มีรูปบริการแล้ว
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-amber-950">
-                              ✍️ ยังไม่ได้เซ็น
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-300 text-amber-950 animate-pulse">
+                              📸 ต้องถ่ายรูปลูกค้า 1 รูป
                             </span>
+                          )}
+                          {isSingleCourseOnly ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white border border-white/30">
+                              ไม่ต้องเซ็นชื่อ
+                            </span>
+                          ) : (
+                            (custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature) && (staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature) ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white border border-white/30">
+                                ✓ เซ็นชื่อครบแล้ว
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-amber-950">
+                                ✍️ ยังไม่ได้เซ็น
+                              </span>
+                            )
                           )}
                         </div>
                         <p className="text-[11px] text-white/80 mt-0.5 leading-snug truncate">
-                          Before: {paymentPhotos.before.length} รูป • After: {paymentPhotos.after.length} รูป • แตะปุ่มเพื่อถ่ายรูปและเซ็นชื่อ
+                          {isSingleCourseOnly 
+                            ? 'คอร์สรายครั้ง: ถ่ายรูปลูกค้าในการให้บริการ 1 รูป ก็เพียงพอ (ไม่ต้องเซ็นชื่อ)' 
+                            : `รูปลูกค้า: ${hasServicePhoto ? '✓ มีแล้ว 1 รูป' : 'จำเป็น 1 รูป'} • รูปก่อน/หลัง (ตัวเลือก)`}
                         </p>
                       </div>
                     </div>
@@ -9469,8 +9576,8 @@ export default function POSSystem({
                       onClick={() => setShowServiceProofModal(true)}
                       className="px-3.5 py-2 rounded-xl text-xs font-black bg-white text-indigo-700 hover:bg-indigo-50 shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                     >
-                      <PenTool size={14} />
-                      <span>{paymentPhotos.before.length > 0 || customerSignature ? 'จัดการรูป / ลายเซ็น' : 'แตะถ่ายรูป & เซ็นชื่อ'}</span>
+                      <Camera size={14} />
+                      <span>{hasServicePhoto ? 'จัดการรูป / ลายเซ็น' : 'แตะถ่ายรูปลูกค้า 1 รูป'}</span>
                     </button>
                   </div>
 
@@ -10738,10 +10845,12 @@ export default function POSSystem({
                     <div className="min-w-0">
                       <span className="font-bold text-violet-950 block truncate">หลักฐานรูปถ่ายและลายเซ็น</span>
                       <span className="text-[10px] text-violet-600 font-medium truncate block">
-                        Before: {paymentPhotos.before.length} รูป • After: {paymentPhotos.after.length} รูป • {
-                          (custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature) && (staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature)
-                            ? 'เซ็นชื่อครบแล้ว'
-                            : 'ยังไม่ได้เซ็น'
+                        {hasServicePhoto ? '✓ มีรูปลูกค้า 1 รูป' : '❌ ยังไม่มีรูปลูกค้า (จำเป็น)'} • {
+                          isSingleCourseOnly
+                            ? 'คอร์สรายครั้ง (ไม่ต้องเซ็น)'
+                            : ((custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature) && (staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature)
+                                ? 'เซ็นชื่อครบแล้ว'
+                                : 'ยังไม่ได้เซ็น')
                         }
                       </span>
                     </div>
@@ -10808,11 +10917,21 @@ export default function POSSystem({
                         if (staffToUse) setPaymentStaff(staffToUse);
                       }
                       if (!staffToUse) return showToast('กรุณาเลือกพนักงานผู้ทำรายการ / ให้บริการ', 'error');
-                      const isCustSigned = custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature;
-                      const isStaffSigned = staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature;
-                      if (!isCustSigned || !isStaffSigned) {
+                      
+                      // 1. Mandatory Customer Service Photo (1 รูป)
+                      if (!hasServicePhoto) {
                         setShowServiceProofModal(true);
-                        return showToast('กรุณาบันทึกรูปและให้ลูกค้ากับพนักงานเซ็นชื่อก่อนตัดยอด', 'warning');
+                        return showToast('กรุณาถ่ายรูปลูกค้าในการให้บริการ 1 รูป (จำเป็น)', 'warning');
+                      }
+
+                      // 2. Signatures (Mandatory for standard courses, bypassed for single courses)
+                      if (!isSingleCourseOnly) {
+                        const isCustSigned = custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature;
+                        const isStaffSigned = staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature;
+                        if (!isCustSigned || !isStaffSigned) {
+                          setShowServiceProofModal(true);
+                          return showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อก่อนตัดยอด', 'warning');
+                        }
                       }
                       handleCheckout();
                     }}
@@ -10874,12 +10993,20 @@ export default function POSSystem({
                         if (staffToUse) setPaymentStaff(staffToUse);
                       }
                       if (!staffToUse) return showToast('กรุณาเลือกพนักงานผู้ทำรายการ / ให้บริการ', 'error');
-                      if (hasUsageOrClaim) {
-                          const isCustSigned = custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature;
-                          const isStaffSigned = staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature;
-                          if (!isCustSigned || !isStaffSigned) {
+                      if (hasUsageOrClaim || cart.some(i => i.type === 'service')) {
+                          // 1. Mandatory Customer Service Photo (1 รูป)
+                          if (!hasServicePhoto) {
                               setShowServiceProofModal(true);
-                              return showToast('กรุณาบันทึกรูปและให้ลูกค้ากับพนักงานเซ็นชื่อก่อนตัดยอด', 'warning');
+                              return showToast('กรุณาถ่ายรูปลูกค้าในการให้บริการ 1 รูป (จำเป็น)', 'warning');
+                          }
+                          // 2. Signatures (Mandatory for standard courses, bypassed for single courses)
+                          if (!isSingleCourseOnly) {
+                              const isCustSigned = custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature;
+                              const isStaffSigned = staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature;
+                              if (!isCustSigned || !isStaffSigned) {
+                                  setShowServiceProofModal(true);
+                                  return showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อก่อนตัดยอด', 'warning');
+                              }
                           }
                       }
                       if (isOwnerDirectUsage && totalCovered === 0 && total > 0) {
@@ -10930,7 +11057,9 @@ export default function POSSystem({
                 จัดการรูปถ่ายและลายเซ็นรับบริการ
               </h3>
               <p className="text-[11px] text-slate-500 font-medium">
-                บันทึกภาพ Before/After สองฝั่งชัดเจน พร้อมกรอบรีวิวผลการรักษา
+                {isSingleCourseOnly 
+                  ? '⚡ คอร์สรายครั้ง: ถ่ายรูปลูกค้าในการให้บริการ 1 รูป (ไม่ต้องเซ็นชื่อ)' 
+                  : '📸 รูปลูกค้าในการให้บริการ 1 รูป + ลายเซ็น (รูปก่อน/หลังเป็นตัวเลือก)'}
               </p>
             </div>
           </div>
@@ -10945,277 +11074,342 @@ export default function POSSystem({
 
         {/* Modal Body */}
         <div className="space-y-4">
-          {/* Status & Timer Card */}
-          <div className="bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 rounded-2xl p-3.5 sm:p-4 text-white shadow-sm relative overflow-hidden">
-            <div className="absolute right-0 top-0 w-32 h-32 bg-white/10 rounded-full blur-xl -mr-8 -mt-8 pointer-events-none" />
-            <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs sm:text-sm font-black tracking-wide">
-                    {paymentPhotos.before.length > 0 ? '🟢 เริ่มให้บริการแล้ว (กำลังทำทรีตเมนต์)' : '📸 เช็คอินและถ่ายรูปผลลัพธ์การให้บริการ'}
-                  </span>
-                  {paymentPhotos.before.length > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-400 text-emerald-950 shadow-xs animate-pulse">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-950 animate-ping" />
-                      {(() => {
-                        const firstUsage = cart.find(i => i.type === 'usage');
-                        const cInfo = firstUsage ? activeServiceCourses[firstUsage.id] : null;
-                        return cInfo?.startTime ? getServiceElapsedStr(cInfo.startTime) : 'กำลังให้บริการ';
-                      })()}
+          {/* Status & Helper Card */}
+          {isSingleCourseOnly ? (
+            <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-pink-500 rounded-2xl p-3.5 sm:p-4 text-white shadow-sm relative overflow-hidden">
+              <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles size={16} className="text-amber-200" />
+                    <span className="text-xs sm:text-sm font-black tracking-wide">
+                      คอร์สรายครั้ง (Single Session)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-white/90 mt-1 leading-snug">
+                    ใช้เพียงรูปถ่ายลูกค้าในการให้บริการ 1 รูปก็สามารถตัดยอดได้ทันที ไม่ต้องใช้ลายเซ็น
+                  </p>
+                </div>
+                <div className="shrink-0">
+                  {hasServicePhoto ? (
+                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black bg-emerald-400 text-emerald-950 shadow-xs">
+                      ✓ บันทึกรูปบริการแล้ว
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-black bg-white/20 text-white border border-white/30 animate-pulse">
+                      📸 รอถ่ายรูปลูกค้า 1 รูป
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-white/80 mt-1 leading-snug">
-                  ถ่ายรูป Before ก่อนทำ และรูป After หลังทำ เพื่อดูผลลัพธ์และเก็บเป็นกรอบรีวิวผลการรักษา
-                </p>
-              </div>
-
-              {/* Summary Pill */}
-              <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-bold bg-white/15 px-3 py-1.5 rounded-xl border border-white/20">
-                <span>Before: {paymentPhotos.before.length}</span>
-                <span>•</span>
-                <span>After: {paymentPhotos.after.length}</span>
               </div>
             </div>
-          </div>
-
-          {/* 🌟 2-COLUMN PHOTO SECTION: จัดรูปสองฝั่งให้ชัดเป็นระเบียบ (Left: Before, Right: After) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            {/* ฝั่งซ้าย: รูปก่อนทำ (BEFORE) */}
-            <div className="bg-slate-50/90 border-2 border-indigo-200/90 rounded-2xl p-3.5 flex flex-col justify-between shadow-2xs">
-              <div>
-                <div className="flex items-center justify-between mb-2.5">
-                  <div className="flex items-center gap-2">
-                    <div className="w-6 h-6 rounded-lg bg-indigo-600 text-white flex items-center justify-center text-xs font-black shadow-xs">
-                      B
-                    </div>
-                    <div>
-                      <div className="text-xs font-black text-slate-800">รูปก่อนทำ (Before)</div>
-                      <div className="text-[10px] text-indigo-700 font-semibold">
-                        {paymentPhotos.before.length > 0 ? `บันทึกแล้ว ${paymentPhotos.before.length} รูป` : 'ควรถ่ายก่อนเริ่มทำบริการ'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <input 
-                    type="file" 
-                    accept="image/*" 
-                    capture="environment" 
-                    multiple 
-                    className="hidden" 
-                    id="modal-upload-before" 
-                    onChange={handleUploadBeforePhoto} 
-                  />
-                  <label 
-                    htmlFor="modal-upload-before" 
-                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 transition-all"
-                  >
-                    <Camera size={13} />
-                    <span>{paymentPhotos.before.length > 0 ? '+ เพิ่มรูป' : 'ถ่ายรูป Before'}</span>
-                  </label>
-                </div>
-
-                {/* Before Preview Frame */}
-                {paymentPhotos.before.length === 0 ? (
-                  <label 
-                    htmlFor="modal-upload-before" 
-                    className="w-full h-40 rounded-xl border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-white hover:bg-indigo-50/40 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all group"
-                  >
-                    <div className="w-10 h-10 rounded-full bg-indigo-50 group-hover:bg-indigo-100 text-indigo-600 flex items-center justify-center transition-colors">
-                      <Camera size={20} />
-                    </div>
-                    <span className="text-xs font-bold text-indigo-900">แตะเพื่อถ่ายรูป Before</span>
-                    <span className="text-[10px] text-slate-400">ถ่ายรูปผิวก่อนเริ่มทำทรีตเมนต์</span>
-                  </label>
-                ) : (
-                  <div className="space-y-2">
-                    {/* Main big preview (first image) */}
-                    <div className="relative rounded-xl overflow-hidden border-2 border-indigo-300 shadow-xs bg-slate-900 aspect-4/3 group">
-                      <img src={paymentPhotos.before[0]} alt="Before" className="w-full h-full object-cover" />
-                      <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-indigo-950/90 backdrop-blur-xs text-[10px] font-black text-white shadow-xs border border-white/20">
-                        BEFORE (ก่อนทำ)
-                      </div>
-                      <button 
-                        type="button" 
-                        onClick={() => setPaymentPhotos(p => ({ ...p, before: p.before.filter((_, i) => i !== 0) }))}
-                        className="absolute top-2 right-2 w-6 h-6 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center text-xs font-black shadow-md cursor-pointer transition-transform active:scale-90"
-                        title="ลบรูป"
-                      >
-                        ×
-                      </button>
-                    </div>
-
-                    {/* Additional thumbnails if more than 1 */}
-                    {paymentPhotos.before.length > 1 && (
-                      <div className="flex gap-1.5 overflow-x-auto pb-1">
-                        {paymentPhotos.before.slice(1).map((img, idx) => (
-                          <div key={`b-sub-${idx}`} className="relative shrink-0 w-12 h-12 rounded-lg overflow-hidden border border-indigo-200 group">
-                            <img src={img} alt="Before" className="w-full h-full object-cover" />
-                            <button 
-                              type="button" 
-                              onClick={() => setPaymentPhotos(p => ({ ...p, before: p.before.filter((_, i) => i !== idx + 1) }))}
-                              className="absolute -top-1 -right-1 w-4 h-4 bg-rose-600 text-white rounded-full flex items-center justify-center text-[10px] font-black shadow-xs cursor-pointer"
-                            >
-                              ×
-                            </button>
-                          </div>
-                        ))}
-                      </div>
+          ) : (
+            <div className="bg-gradient-to-r from-violet-600 via-indigo-600 to-purple-600 rounded-2xl p-3.5 sm:p-4 text-white shadow-sm relative overflow-hidden">
+              <div className="absolute right-0 top-0 w-32 h-32 bg-white/10 rounded-full blur-xl -mr-8 -mt-8 pointer-events-none" />
+              <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-black tracking-wide">
+                      📸 หลักฐานการตัดคอร์สรับบริการ
+                    </span>
+                    {hasServicePhoto && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-400 text-emerald-950 shadow-xs">
+                        ✓ มีรูปลูกค้าแล้ว
+                      </span>
                     )}
                   </div>
-                )}
-              </div>
-            </div>
-
-            {/* ฝั่งขวา: รูปหลังทำ (AFTER) */}
-            <div className="bg-slate-50/90 border-2 border-emerald-200/90 rounded-2xl p-3.5 flex flex-col justify-between shadow-2xs">
-              <div>
-                <div className="flex items-center justify-between mb-2.5">
-                  <div className="flex items-center gap-2">
-                    <div className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-black shadow-xs">
-                      A
-                    </div>
-                    <div>
-                      <div className="text-xs font-black text-slate-800">รูปหลังทำ (After)</div>
-                      <div className="text-[10px] text-emerald-700 font-semibold">
-                        {paymentPhotos.after.length > 0 ? `บันทึกแล้ว ${paymentPhotos.after.length} รูป` : 'ถ่ายเมื่อทำทรีตเมนต์เสร็จ'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <input 
-                    type="file" 
-                    accept="image/*" 
-                    capture="environment" 
-                    multiple 
-                    className="hidden" 
-                    id="modal-upload-after" 
-                    onChange={handleUploadAfterPhoto} 
-                  />
-                  <label 
-                    htmlFor="modal-upload-after" 
-                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 transition-all"
-                  >
-                    <Camera size={13} />
-                    <span>{paymentPhotos.after.length > 0 ? '+ เพิ่มรูป' : 'ถ่ายรูป After'}</span>
-                  </label>
+                  <p className="text-[11px] text-white/80 mt-1 leading-snug">
+                    ส่วนที่ขาดไม่ได้คือรูปลูกค้า 1 รูป และลายเซ็นลูกค้า+เจ้าหน้าที่ (รูปก่อน/หลังเป็นตัวเลือก)
+                  </p>
                 </div>
 
-                {/* After Preview Frame */}
-                {paymentPhotos.after.length === 0 ? (
-                  <label 
-                    htmlFor="modal-upload-after" 
-                    className="w-full h-40 rounded-xl border-2 border-dashed border-emerald-200 hover:border-emerald-400 bg-white hover:bg-emerald-50/40 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all group"
-                  >
-                    <div className="w-10 h-10 rounded-full bg-emerald-50 group-hover:bg-emerald-100 text-emerald-600 flex items-center justify-center transition-colors">
-                      <Sparkles size={20} />
-                    </div>
-                    <span className="text-xs font-bold text-emerald-900">แตะเพื่อถ่ายรูป After</span>
-                    <span className="text-[10px] text-slate-400">ถ่ายรูปหลังทำเพื่อเปรียบเทียบผลลัพธ์</span>
-                  </label>
-                ) : (
-                  <div className="space-y-2">
-                    {/* Main big preview (first image) */}
-                    <div className="relative rounded-xl overflow-hidden border-2 border-emerald-300 shadow-xs bg-slate-900 aspect-4/3 group">
-                      <img src={paymentPhotos.after[0]} alt="After" className="w-full h-full object-cover" />
-                      <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-emerald-950/90 backdrop-blur-xs text-[10px] font-black text-white shadow-xs border border-white/20">
-                        AFTER (หลังทำ)
-                      </div>
-                      <button 
-                        type="button" 
-                        onClick={() => setPaymentPhotos(p => ({ ...p, after: p.after.filter((_, i) => i !== 0) }))}
-                        className="absolute top-2 right-2 w-6 h-6 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center text-xs font-black shadow-md cursor-pointer transition-transform active:scale-90"
-                        title="ลบรูป"
-                      >
-                        ×
-                      </button>
-                    </div>
-
-                    {/* Additional thumbnails if more than 1 */}
-                    {paymentPhotos.after.length > 1 && (
-                      <div className="flex gap-1.5 overflow-x-auto pb-1">
-                        {paymentPhotos.after.slice(1).map((img, idx) => (
-                          <div key={`a-sub-${idx}`} className="relative shrink-0 w-12 h-12 rounded-lg overflow-hidden border border-emerald-200 group">
-                            <img src={img} alt="After" className="w-full h-full object-cover" />
-                            <button 
-                              type="button" 
-                              onClick={() => setPaymentPhotos(p => ({ ...p, after: p.after.filter((_, i) => i !== idx + 1) }))}
-                              className="absolute -top-1 -right-1 w-4 h-4 bg-rose-600 text-white rounded-full flex items-center justify-center text-[10px] font-black shadow-xs cursor-pointer"
-                            >
-                              ×
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* 🌟 3. กรอบรีวิวผลการรักษา (Before & After Clinic Review Frame) */}
-          {paymentPhotos.before.length > 0 && paymentPhotos.after.length > 0 && (
-            <div className="p-3.5 bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950 rounded-2xl text-white shadow-lg border border-purple-400/40 relative overflow-hidden animate-in fade-in duration-300">
-              <div className="flex items-center justify-between mb-2.5">
-                <div className="flex items-center gap-1.5">
-                  <Sparkles size={14} className="text-amber-300 animate-spin" />
-                  <span className="text-xs font-black tracking-wide text-amber-200">
-                    กรอบรีวิวเปรียบเทียบผลลัพธ์ (Before & After Review Card)
-                  </span>
-                </div>
-                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white/10 text-white/90 border border-white/20">
-                  Iris Clinic
-                </span>
-              </div>
-
-              {/* Side-by-side Review Frame */}
-              <div className="grid grid-cols-2 gap-2 relative rounded-xl overflow-hidden p-1 bg-black/40 border border-white/10">
-                <div className="relative aspect-4/3 rounded-lg overflow-hidden">
-                  <img src={paymentPhotos.before[0]} alt="Review Before" className="w-full h-full object-cover" />
-                  <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded bg-black/80 backdrop-blur-xs text-[9px] font-black tracking-wider text-amber-200 border border-amber-300/30">
-                    BEFORE
-                  </div>
-                </div>
-
-                <div className="relative aspect-4/3 rounded-lg overflow-hidden">
-                  <img src={paymentPhotos.after[0]} alt="Review After" className="w-full h-full object-cover" />
-                  <div className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded bg-emerald-950/85 backdrop-blur-xs text-[9px] font-black tracking-wider text-emerald-200 border border-emerald-300/30">
-                    AFTER
-                  </div>
-                </div>
-
-                {/* Center comparison badge */}
-                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white text-slate-900 font-black text-[10px] flex items-center justify-center shadow-lg border-2 border-purple-500">
-                  VS
-                </div>
-              </div>
-
-              <div className="mt-2 flex items-center justify-between text-[10px] text-white/70">
-                <div className="truncate font-medium">
-                  {selectedCustomer?.computedName || selectedCustomer?.name || 'ลูกค้าผู้รับบริการ'} • {String(cart.find(i => i.type === 'usage')?.name || 'คอร์สทรีตเมนต์').replace(/เบิกใช้:\s*/g, '')}
-                </div>
-                <div className="shrink-0 font-mono">
-                  {new Date().toLocaleDateString('th-TH')}
+                {/* Summary Pill */}
+                <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-bold bg-white/15 px-3 py-1.5 rounded-xl border border-white/20">
+                  <span>รูปลูกค้า: {hasServicePhoto ? '1 รูป' : '0 รูป'}</span>
+                  <span>•</span>
+                  <span>{(custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature) && (staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature) ? 'เซ็นครบ' : 'รอเซ็น'}</span>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Signature Pads */}
+          {/* 🌟 1. SECTION: รูปลูกค้าในการให้บริการ (จำเป็นต้องมี 1 รูป) */}
+          <div className="bg-violet-50/70 border-2 border-violet-200 rounded-2xl p-3.5 sm:p-4 shadow-2xs">
+            <div className="flex items-center justify-between mb-2.5">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-violet-600 text-white flex items-center justify-center text-xs font-black shadow-xs">
+                  1
+                </div>
+                <div>
+                  <div className="text-xs sm:text-sm font-black text-slate-800 flex items-center gap-1">
+                    <span>รูปลูกค้าในการให้บริการ (Service Photo)</span>
+                    <span className="text-rose-500 font-bold">* จำเป็น 1 รูป</span>
+                  </div>
+                  <p className="text-[10px] text-slate-500 font-medium">
+                    ถ่ายรูปภาพขณะลูกค้าเข้ารับบริการ หรือใช้รูป Before/After แทนได้
+                  </p>
+                </div>
+              </div>
+
+              <input 
+                type="file" 
+                accept="image/*" 
+                capture="environment" 
+                multiple 
+                className="hidden" 
+                id="modal-upload-service" 
+                onChange={handleUploadServicePhoto} 
+              />
+              <label 
+                htmlFor="modal-upload-service" 
+                className="px-3 py-1.5 rounded-xl text-xs font-black bg-violet-600 hover:bg-violet-700 text-white flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95 transition-all shrink-0"
+              >
+                <Camera size={14} />
+                <span>{hasServicePhoto ? '+ ถ่ายรูปใหม่ / เพิ่ม' : 'ถ่ายรูปลูกค้า (1 รูป)'}</span>
+              </label>
+            </div>
+
+            {/* Service Photo Preview Frame */}
+            {!hasServicePhoto ? (
+              <label 
+                htmlFor="modal-upload-service" 
+                className="w-full h-36 rounded-xl border-2 border-dashed border-violet-300 hover:border-violet-500 bg-white hover:bg-violet-50/50 flex flex-col items-center justify-center gap-1.5 cursor-pointer transition-all group"
+              >
+                <div className="w-12 h-12 rounded-full bg-violet-100 group-hover:bg-violet-200 text-violet-700 flex items-center justify-center transition-colors shadow-xs">
+                  <Camera size={24} />
+                </div>
+                <span className="text-xs sm:text-sm font-black text-violet-900">แตะเพื่อถ่ายรูปหรืออัปโหลดรูปลูกค้า</span>
+                <span className="text-[10px] text-rose-500 font-bold bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
+                  * ขาดไม่ได้ ต้องมีอย่างน้อย 1 รูป
+                </span>
+              </label>
+            ) : (
+              <div className="space-y-2">
+                <div className="relative rounded-xl overflow-hidden border-2 border-violet-300 shadow-xs bg-slate-900 max-h-56 aspect-16/9 sm:aspect-21/9 group flex items-center justify-center">
+                  <img src={primaryServicePhoto} alt="Customer Service" className="w-full h-full object-cover" />
+                  <div className="absolute top-2 left-2 px-2.5 py-1 rounded-md bg-violet-950/90 backdrop-blur-xs text-[10px] font-black text-white shadow-xs border border-white/20 flex items-center gap-1">
+                    <CheckCircle size={12} className="text-emerald-400" />
+                    <span>รูปลูกค้าในการให้บริการ (เรียบร้อย)</span>
+                  </div>
+                  <button 
+                    type="button" 
+                    onClick={() => {
+                      if (paymentPhotos.service?.length > 0) {
+                        setPaymentPhotos(p => ({ ...p, service: p.service.filter((_, i) => i !== 0) }));
+                      } else if (paymentPhotos.before?.length > 0) {
+                        setPaymentPhotos(p => ({ ...p, before: p.before.filter((_, i) => i !== 0) }));
+                      } else if (paymentPhotos.after?.length > 0) {
+                        setPaymentPhotos(p => ({ ...p, after: p.after.filter((_, i) => i !== 0) }));
+                      }
+                    }}
+                    className="absolute top-2 right-2 w-7 h-7 bg-rose-600 hover:bg-rose-700 text-white rounded-full flex items-center justify-center text-sm font-black shadow-md cursor-pointer transition-transform active:scale-90"
+                    title="ลบรูป"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                {/* Additional Service Photo Thumbnails if any */}
+                {(paymentPhotos.service?.length > 1 || (paymentPhotos.service?.length > 0 && (paymentPhotos.before?.length > 0 || paymentPhotos.after?.length > 0))) && (
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {[...(paymentPhotos.service || []), ...(paymentPhotos.before || []), ...(paymentPhotos.after || [])].slice(1).map((img, idx) => (
+                      <div key={`srv-thumb-${idx}`} className="relative shrink-0 w-12 h-12 rounded-lg overflow-hidden border border-violet-200">
+                        <img src={img} alt="Service Thumb" className="w-full h-full object-cover" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 🌟 2. SECTION: รูปก่อนทำ - หลังทำ (Before & After) — (ตัวเลือก / ไม่บังคับ) */}
+          <div className="border border-slate-200 rounded-2xl p-3 sm:p-3.5 bg-slate-50/60">
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <span className="text-xs font-black text-slate-700 flex items-center gap-1.5">
+                  <span>🖼️ 2. รูปก่อนทำ - หลังทำ (Before & After)</span>
+                  <span className="text-[10px] font-bold text-slate-500 bg-slate-200/80 px-2 py-0.5 rounded-full">
+                    ตัวเลือก (ไม่บังคับ)
+                  </span>
+                </span>
+                <p className="text-[10px] text-slate-400 mt-0.5">
+                  สามารถถ่ายเพื่อเปรียบเทียบผลลัพธ์ แต่ไม่บังคับต่อการตัดยอด
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
+              {/* ฝั่งซ้าย: รูปก่อนทำ (BEFORE) */}
+              <div className="bg-white border border-indigo-200 rounded-xl p-3 flex flex-col justify-between shadow-2xs">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-5 h-5 rounded-md bg-indigo-600 text-white flex items-center justify-center text-[10px] font-black">
+                        B
+                      </div>
+                      <span className="text-xs font-bold text-slate-800">รูปก่อนทำ (Before)</span>
+                    </div>
+
+                    <input 
+                      type="file" 
+                      accept="image/*" 
+                      capture="environment" 
+                      multiple 
+                      className="hidden" 
+                      id="modal-upload-before" 
+                      onChange={handleUploadBeforePhoto} 
+                    />
+                    <label 
+                      htmlFor="modal-upload-before" 
+                      className="px-2 py-1 rounded-lg text-[10px] font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 cursor-pointer active:scale-95 transition-all"
+                    >
+                      {paymentPhotos.before.length > 0 ? '+ เพิ่มรูป' : 'ถ่าย Before'}
+                    </label>
+                  </div>
+
+                  {paymentPhotos.before.length === 0 ? (
+                    <label 
+                      htmlFor="modal-upload-before" 
+                      className="w-full h-24 rounded-lg border border-dashed border-indigo-200 hover:border-indigo-400 bg-slate-50/60 hover:bg-indigo-50/30 flex flex-col items-center justify-center gap-1 cursor-pointer transition-all"
+                    >
+                      <Camera size={16} className="text-indigo-400" />
+                      <span className="text-[11px] font-semibold text-slate-500">แตะถ่าย Before (ตัวเลือก)</span>
+                    </label>
+                  ) : (
+                    <div className="relative rounded-lg overflow-hidden border border-indigo-200 aspect-4/3">
+                      <img src={paymentPhotos.before[0]} alt="Before" className="w-full h-full object-cover" />
+                      <div className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-[9px] font-bold text-white">
+                        BEFORE
+                      </div>
+                      <button 
+                        type="button" 
+                        onClick={() => setPaymentPhotos(p => ({ ...p, before: p.before.filter((_, i) => i !== 0) }))}
+                        className="absolute top-1 right-1 w-5 h-5 bg-rose-600 text-white rounded-full flex items-center justify-center text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* ฝั่งขวา: รูปหลังทำ (AFTER) */}
+              <div className="bg-white border border-emerald-200 rounded-xl p-3 flex flex-col justify-between shadow-2xs">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-5 h-5 rounded-md bg-emerald-600 text-white flex items-center justify-center text-[10px] font-black">
+                        A
+                      </div>
+                      <span className="text-xs font-bold text-slate-800">รูปหลังทำ (After)</span>
+                    </div>
+
+                    <input 
+                      type="file" 
+                      accept="image/*" 
+                      capture="environment" 
+                      multiple 
+                      className="hidden" 
+                      id="modal-upload-after" 
+                      onChange={handleUploadAfterPhoto} 
+                    />
+                    <label 
+                      htmlFor="modal-upload-after" 
+                      className="px-2 py-1 rounded-lg text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 cursor-pointer active:scale-95 transition-all"
+                    >
+                      {paymentPhotos.after.length > 0 ? '+ เพิ่มรูป' : 'ถ่าย After'}
+                    </label>
+                  </div>
+
+                  {paymentPhotos.after.length === 0 ? (
+                    <label 
+                      htmlFor="modal-upload-after" 
+                      className="w-full h-24 rounded-lg border border-dashed border-emerald-200 hover:border-emerald-400 bg-slate-50/60 hover:bg-emerald-50/30 flex flex-col items-center justify-center gap-1 cursor-pointer transition-all"
+                    >
+                      <Sparkles size={16} className="text-emerald-400" />
+                      <span className="text-[11px] font-semibold text-slate-500">แตะถ่าย After (ตัวเลือก)</span>
+                    </label>
+                  ) : (
+                    <div className="relative rounded-lg overflow-hidden border border-emerald-200 aspect-4/3">
+                      <img src={paymentPhotos.after[0]} alt="After" className="w-full h-full object-cover" />
+                      <div className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-[9px] font-bold text-white">
+                        AFTER
+                      </div>
+                      <button 
+                        type="button" 
+                        onClick={() => setPaymentPhotos(p => ({ ...p, after: p.after.filter((_, i) => i !== 0) }))}
+                        className="absolute top-1 right-1 w-5 h-5 bg-rose-600 text-white rounded-full flex items-center justify-center text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 🌟 กรอบรีวิวเปรียบเทียบผลลัพธ์ (ถ้ามีทั้ง Before และ After) */}
+            {paymentPhotos.before.length > 0 && paymentPhotos.after.length > 0 && (
+              <div className="mt-3 p-3 bg-gradient-to-br from-indigo-950 via-slate-900 to-purple-950 rounded-xl text-white shadow-sm border border-purple-400/40">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-black text-amber-200 flex items-center gap-1">
+                    <Sparkles size={13} className="text-amber-300" />
+                    <span>กรอบรีวิวเปรียบเทียบ Before & After</span>
+                  </span>
+                  <span className="text-[9px] px-2 py-0.5 rounded-full bg-white/10 text-white border border-white/20">
+                    Iris Clinic
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 relative rounded-lg overflow-hidden p-1 bg-black/40">
+                  <div className="relative aspect-4/3 rounded overflow-hidden">
+                    <img src={paymentPhotos.before[0]} alt="Before Review" className="w-full h-full object-cover" />
+                    <div className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-[8px] font-bold text-amber-200">
+                      BEFORE
+                    </div>
+                  </div>
+                  <div className="relative aspect-4/3 rounded overflow-hidden">
+                    <img src={paymentPhotos.after[0]} alt="After Review" className="w-full h-full object-cover" />
+                    <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-emerald-950/85 text-[8px] font-bold text-emerald-200">
+                      AFTER
+                    </div>
+                  </div>
+                  <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-white text-slate-900 font-black text-[9px] flex items-center justify-center shadow-lg border border-purple-500">
+                    VS
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 🌟 3. SECTION: ลายเซ็นรับบริการ & ผู้ให้บริการ */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
                 <PenTool size={14} className="text-violet-600" />
-                <span>ลายเซ็นยืนยันรับบริการ & ผู้ให้บริการ:</span>
+                <span>
+                  {isSingleCourseOnly ? '✍️ ลายเซ็นยืนยันรับบริการ:' : '✍️ ลายเซ็นลูกค้า และ ลายเซ็นเจ้าหน้าที่:'}
+                </span>
+                {!isSingleCourseOnly && (
+                  <span className="text-rose-500 font-bold">* จำเป็น</span>
+                )}
               </span>
-              <span className="text-[10px] text-slate-400">กรุณาเซ็นชื่อเพื่อยืนยันการรับบริการ</span>
+              <span className="text-[10px] text-slate-400">
+                {isSingleCourseOnly ? 'คอร์สรายครั้ง ไม่ต้องเซ็นชื่อ' : 'กรุณาเซ็นชื่อเพื่อยืนยันการตัดคอร์ส'}
+              </span>
             </div>
+
+            {isSingleCourseOnly && (
+              <div className="p-2.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
+                <CheckCircle size={16} className="text-emerald-600 shrink-0" />
+                <span><strong>คอร์สรายครั้ง:</strong> ระบบยกเว้นการเซ็นชื่อ สามารถบันทึกด้วยรูปถ่ายการให้บริการ 1 รูปได้ทันที</span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
                 <SignaturePad 
                   canvasRef={custSigRef} 
-                  label="✍️ ลายเซ็นลูกค้า (ผู้รับบริการ)" 
+                  label={`✍️ ลายเซ็นลูกค้า${isSingleCourseOnly ? ' (ตัวเลือก)' : ' *'}`} 
                   height={110}
                   onSigned={(dataUrl) => setCustomerSignature(dataUrl)}
                 />
@@ -11223,7 +11417,7 @@ export default function POSSystem({
               <div className="bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
                 <SignaturePad 
                   canvasRef={staffSigRef} 
-                  label={`✍️ ลายเซ็นพนักงาน${paymentStaff ? ` (${paymentStaff})` : ''}`} 
+                  label={`✍️ ลายเซ็นพนักงาน${paymentStaff ? ` (${paymentStaff})` : ''}${isSingleCourseOnly ? ' (ตัวเลือก)' : ' *'}`} 
                   height={110}
                   onSigned={(dataUrl) => setStaffSignature(dataUrl)}
                 />
@@ -11234,7 +11428,7 @@ export default function POSSystem({
 
         {/* Modal Footer */}
         <div className="mt-5 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-          {paymentPhotos.before.length > 0 && (
+          {hasServicePhoto && (
             <button
               type="button"
               onClick={() => {
@@ -11260,6 +11454,16 @@ export default function POSSystem({
             <button
               type="button"
               onClick={() => {
+                if (!hasServicePhoto) {
+                  return showToast('กรุณาถ่ายรูปลูกค้าในการให้บริการอย่างน้อย 1 รูป (จำเป็น)', 'warning');
+                }
+                if (!isSingleCourseOnly) {
+                  const isCustSigned = custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature;
+                  const isStaffSigned = staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature;
+                  if (!isCustSigned || !isStaffSigned) {
+                    return showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนบันทึก', 'warning');
+                  }
+                }
                 setShowServiceProofModal(false);
                 showToast('บันทึกรูปและลายเซ็นเรียบร้อย', 'success');
               }}

@@ -279,11 +279,27 @@ export default function CourseDeductionSystem({
     return String(getFuzzyKey(course, ['ชื่อคอส', 'ชื่อคอร์ส', 'รายการ', 'col_8', 'col_4']) || '-');
   };
 
+  const isCourseSingleSession = useMemo(() => {
+    if (!courseToDeduct) return false;
+    const cName = String(getCourseTitleLabel(courseToDeduct) || courseToDeduct.name || getFuzzyKey(courseToDeduct, ['ชื่อคอส', 'col_4', 'col_8', 'courseName']) || '').toLowerCase();
+    const total = Number(courseToDeduct.computedTotalQty ?? courseToDeduct.totalQty ?? parseQty(getFuzzyKey(courseToDeduct, ['จำนวนครั้งที่ได้', 'จำนวนรวม', 'จำนวนครั้ง', 'col_10', 'col_6', 'col_7']))) || 0;
+    return cName.includes('รายครั้ง') || cName.includes('single') || total === 1;
+  }, [courseToDeduct]);
+
   const handleDeduct = async () => {
     if (!courseToDeduct || !selectedCustomer) return;
     if (!paymentStaff) return notify('กรุณาเลือกพนักงานผู้ให้บริการ', 'error');
-    if (custSigRef.current?.dataset?.isSigned !== "true" || staffSigRef.current?.dataset?.isSigned !== "true") {
-      return notify('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนยืนยัน', 'error');
+
+    // 1. Mandatory Customer Service Photo (1 รูป)
+    if (!paymentPhotoUrl) {
+      return notify('กรุณาถ่ายหรืออัปโหลดรูปลูกค้าในการให้บริการ 1 รูป (จำเป็น)', 'error');
+    }
+
+    // 2. Signatures (Mandatory for standard courses, bypassed for single courses)
+    if (!isCourseSingleSession) {
+      if (custSigRef.current?.dataset?.isSigned !== "true" || staffSigRef.current?.dataset?.isSigned !== "true") {
+        return notify('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนยืนยัน', 'error');
+      }
     }
     if (selectedServices.length === 0) {
       return notify('กรุณาเลือกบริการที่ใช้ในครั้งนี้', 'error');
@@ -729,9 +745,17 @@ export default function CourseDeductionSystem({
                   </div>
 
                   <div>
-                     <label className="block text-sm font-bold text-slate-600 mb-2">อัปโหลดรูปภาพ Before/After (ถ้ามี)</label>
-                     <div className="border-2 border-dashed border-slate-200 rounded-xl p-4 flex items-center justify-center bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer relative overflow-hidden">
-                       <input type="file" accept="image/*" ref={fileInputRef} onChange={(e) => {
+                     <div className="flex items-center justify-between mb-2">
+                       <label className="text-sm font-bold text-slate-700 flex items-center gap-1.5">
+                         <Camera size={16} className="text-violet-600" />
+                         <span>รูปลูกค้าในการให้บริการ (จำเป็น 1 รูป) <span className="text-rose-500">*</span></span>
+                       </label>
+                       <span className="text-[11px] text-slate-400 font-medium">
+                         รูปก่อน-หลัง (ตัวเลือก)
+                       </span>
+                     </div>
+                     <div className={`border-2 border-dashed rounded-xl p-4 flex items-center justify-center transition-colors cursor-pointer relative overflow-hidden ${paymentPhotoUrl ? 'border-emerald-300 bg-emerald-50/50' : 'border-violet-200 bg-violet-50/30 hover:bg-violet-50'}`}>
+                       <input type="file" accept="image/*" capture="environment" ref={fileInputRef} onChange={(e) => {
                           const file = e.target.files[0];
                           if (file) {
                               const reader = new FileReader();
@@ -742,13 +766,16 @@ export default function CourseDeductionSystem({
                        
                        {paymentPhotoUrl ? (
                          <div className="text-center text-emerald-600 font-bold flex flex-col items-center">
-                           <CheckCircle size={32} className="mb-2" />
-                           อัปโหลดรูปภาพเรียบร้อยแล้ว
+                           <img src={paymentPhotoUrl} alt="Service Photo" className="w-24 h-24 object-cover rounded-xl mb-2 border border-emerald-300 shadow-sm" />
+                           <div className="flex items-center gap-1 text-xs text-emerald-700">
+                             <CheckCircle size={16} /> บันทึกรูปลูกค้าในการให้บริการเรียบร้อย (แตะเพื่อเปลี่ยนรูป)
+                           </div>
                          </div>
                        ) : (
-                         <div className="text-center text-slate-500 font-medium flex flex-col items-center">
-                           <Upload size={32} className="mb-2 text-slate-400" />
-                           คลิกเพื่อเลือกไฟล์รูปภาพ
+                         <div className="text-center text-violet-600 font-medium flex flex-col items-center py-2">
+                           <Camera size={32} className="mb-2 text-violet-500" />
+                           <span className="font-bold text-sm text-violet-900">แตะเพื่อถ่ายรูปหรืออัปโหลดรูปลูกค้าขณะให้บริการ</span>
+                           <span className="text-xs text-rose-500 font-bold mt-1">* จำเป็นต้องมี 1 รูป ก่อนตัดยอด</span>
                          </div>
                        )}
                      </div>
@@ -764,9 +791,21 @@ export default function CourseDeductionSystem({
                      ></textarea>
                   </div>
                   
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                     <SignaturePad canvasRef={custSigRef} label="ลายเซ็นลูกค้า" onSigned={() => {}} />
-                     <SignaturePad canvasRef={staffSigRef} label="ลายเซ็นพนักงาน" onSigned={() => {}} />
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-sm font-bold text-slate-700">
+                        {isCourseSingleSession ? '✍️ ลายเซ็นยืนยันรับบริการ (ตัวเลือก):' : '✍️ ลายเซ็นลูกค้า และ ลายเซ็นพนักงาน (จำเป็น) *:'}
+                      </span>
+                      {isCourseSingleSession && (
+                        <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/90 px-2.5 py-0.5 rounded-full border border-emerald-300">
+                          คอร์สรายครั้ง ไม่ต้องเซ็นชื่อ
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                       <SignaturePad canvasRef={custSigRef} label={`ลายเซ็นลูกค้า${isCourseSingleSession ? ' (ตัวเลือก)' : ' *'}`} onSigned={() => {}} />
+                       <SignaturePad canvasRef={staffSigRef} label={`ลายเซ็นพนักงาน${isCourseSingleSession ? ' (ตัวเลือก)' : ' *'}`} onSigned={() => {}} />
+                    </div>
                   </div>
                 </div>
               </div>

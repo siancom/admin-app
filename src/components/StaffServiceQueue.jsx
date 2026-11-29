@@ -464,9 +464,44 @@ export default function StaffServiceQueue({
     setSelectedStaffNames(initialStaff);
     setSelectedHandFees([]);
     setFinishPhotos({
+      service: [],
       before: service.beforePhotos || [],
       after: service.afterPhotos || []
     });
+  };
+
+  const handleUploadFinishServicePhoto = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    try {
+      const results = await Promise.all(files.map(async file => {
+        try {
+          const comp = await imageCompression(file, { maxSizeMB: 0.25, maxWidthOrHeight: 1200, useWebWorker: true });
+          return new Promise(res => {
+            const reader = new FileReader();
+            reader.onload = ev => res(ev.target.result);
+            reader.readAsDataURL(comp);
+          });
+        } catch {
+          return new Promise(res => {
+            const reader = new FileReader();
+            reader.onload = ev => res(ev.target.result);
+            reader.readAsDataURL(file);
+          });
+        }
+      }));
+
+      setFinishPhotos(prev => ({
+        ...prev,
+        service: [...(prev.service || []), ...results]
+      }));
+      showToast('📸 บันทึกรูปลูกค้าในการให้บริการเรียบร้อย', 'success');
+    } catch (err) {
+      console.error('Service photo error:', err);
+      showToast('ไม่สามารถอัปโหลดรูปภาพได้', 'error');
+    } finally {
+      if (e.target) e.target.value = '';
+    }
   };
 
   const toggleHandFee = (preset) => {
@@ -480,8 +515,6 @@ export default function StaffServiceQueue({
     });
   };
 
-
-
   const totalHandFee = selectedHandFees.reduce((sum, h) => sum + ((Number(h.fee) || 50) * (Number(h.qty) || 1)), 0);
 
   const handleConfirmFinishService = async () => {
@@ -491,11 +524,30 @@ export default function StaffServiceQueue({
       return;
     }
 
-    const custSigned = custSigRef.current?.dataset?.isSigned === "true";
-    const staffSigned = staffSigRef.current?.dataset?.isSigned === "true";
-    if (!custSigned || !staffSigned) {
-      showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนยืนยัน', 'error');
+    const hasPhoto = Boolean(
+      (finishPhotos.service && finishPhotos.service.length > 0) ||
+      (finishPhotos.before && finishPhotos.before.length > 0) ||
+      (finishPhotos.after && finishPhotos.after.length > 0)
+    );
+
+    if (!hasPhoto) {
+      showToast('กรุณาถ่ายรูปลูกค้าในการให้บริการอย่างน้อย 1 รูป (จำเป็น)', 'error');
       return;
+    }
+
+    const targetCourseId = finishModalService.courseDocId || finishModalService.courseId;
+    const courseDoc = courses.find(c => c.id === targetCourseId);
+    const serviceName = String(finishModalService.courseName || '').toLowerCase();
+    const totalSessions = Number(getFuzzyKey(courseDoc, ["จำนวนครั้ง", "col_6", "total"]) || 0);
+    const isSingleCourse = serviceName.includes('รายครั้ง') || serviceName.includes('single') || totalSessions === 1 || finishModalService.isSingleCourse;
+
+    if (!isSingleCourse) {
+      const custSigned = custSigRef.current?.dataset?.isSigned === "true";
+      const staffSigned = staffSigRef.current?.dataset?.isSigned === "true";
+      if (!custSigned || !staffSigned) {
+        showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนยืนยัน', 'error');
+        return;
+      }
     }
 
     try {
@@ -551,7 +603,7 @@ export default function StaffServiceQueue({
         createdAt: now.toISOString(),
         customerSignature: custSigUrl,
         staffSignature: staffSigUrl,
-        customerPhoto: finishPhotos.before[0] || finishPhotos.after[0] || null,
+        customerPhoto: finishPhotos.service?.[0] || finishPhotos.before[0] || finishPhotos.after[0] || null,
         customerPhotos: finishPhotos,
         handFees: selectedHandFees,
         totalHandFee: totalHandFee
@@ -1422,15 +1474,63 @@ export default function StaffServiceQueue({
               </div>
             </div>
 
-            {/* Signature Pads */}
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-[11px] font-black text-slate-700 block mb-1">ลายเซ็นลูกค้า:</label>
-                <SignaturePad ref={custSigRef} height={90} className="rounded-xl border border-slate-200" />
+            {/* Service Photo Section */}
+            <div className="p-3 bg-violet-50/70 border border-violet-200 rounded-2xl space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                  <Camera size={14} className="text-violet-600" />
+                  <span>รูปลูกค้าในการให้บริการ (จำเป็น 1 รูป) <span className="text-rose-500">*</span></span>
+                </label>
+                <span className="text-[10px] text-slate-400">รูปก่อน-หลัง (ตัวเลือก)</span>
               </div>
-              <div>
-                <label className="text-[11px] font-black text-slate-700 block mb-1">ลายเซ็นพนักงาน:</label>
-                <SignaturePad ref={staffSigRef} height={90} className="rounded-xl border border-slate-200" />
+
+              {((finishPhotos.service && finishPhotos.service.length > 0) || (finishPhotos.before && finishPhotos.before.length > 0) || (finishPhotos.after && finishPhotos.after.length > 0)) ? (
+                <div className="flex items-center gap-2">
+                  <img 
+                    src={finishPhotos.service?.[0] || finishPhotos.before?.[0] || finishPhotos.after?.[0]} 
+                    alt="Service" 
+                    className="w-14 h-14 rounded-xl object-cover border border-violet-300"
+                  />
+                  <div className="text-xs">
+                    <span className="text-emerald-700 font-bold block">✓ มีรูปหลักฐานการให้บริการแล้ว</span>
+                    <label className="text-[10px] text-violet-600 underline cursor-pointer">
+                      เปลี่ยนรูป
+                      <input type="file" accept="image/*" capture="environment" onChange={handleUploadFinishServicePhoto} className="hidden" />
+                    </label>
+                  </div>
+                </div>
+              ) : (
+                <label className="w-full py-3 border-2 border-dashed border-violet-300 rounded-xl bg-white hover:bg-violet-50/50 flex flex-col items-center justify-center cursor-pointer transition-colors">
+                  <Camera size={20} className="text-violet-600 mb-1" />
+                  <span className="text-xs font-bold text-violet-900">แตะเพื่อถ่ายรูปบริการลูกค้า (1 รูป)</span>
+                  <input type="file" accept="image/*" capture="environment" onChange={handleUploadFinishServicePhoto} className="hidden" />
+                </label>
+              )}
+            </div>
+
+            {/* Signature Pads */}
+            <div className="space-y-1">
+              {(() => {
+                const targetCourseId = finishModalService.courseDocId || finishModalService.courseId;
+                const courseDoc = courses.find(c => c.id === targetCourseId);
+                const sName = String(finishModalService.courseName || '').toLowerCase();
+                const totalSessions = Number(getFuzzyKey(courseDoc, ["จำนวนครั้ง", "col_6", "total"]) || 0);
+                const isSingle = sName.includes('รายครั้ง') || sName.includes('single') || totalSessions === 1 || finishModalService.isSingleCourse;
+                return isSingle ? (
+                  <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-800 text-[11px] font-bold">
+                    ✨ คอร์สรายครั้ง: ไม่จำเป็นต้องเซ็นชื่อ (ข้ามได้ทันที)
+                  </div>
+                ) : null;
+              })()}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] font-black text-slate-700 block mb-1">ลายเซ็นลูกค้า:</label>
+                  <SignaturePad ref={custSigRef} height={90} className="rounded-xl border border-slate-200" />
+                </div>
+                <div>
+                  <label className="text-[11px] font-black text-slate-700 block mb-1">ลายเซ็นพนักงาน:</label>
+                  <SignaturePad ref={staffSigRef} height={90} className="rounded-xl border border-slate-200" />
+                </div>
               </div>
             </div>
 
