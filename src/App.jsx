@@ -4404,6 +4404,47 @@ const flexMessage = {
     }
   };
 
+  // 🌟 เปิดหน้าต่างแก้ไขข้อมูลลูกค้า & สิทธิประโยชน์ 🌟
+  const handleOpenEditCustomer = (customer) => {
+    if (!customer) return;
+    setEditCustomerData({ 
+      id: customer.id, 
+      name: customer.computedName || customer.name || "",
+      firstName: customer.firstName || (customer.computedName ? customer.computedName.split(" ")[0] : ""),
+      lastName: customer.lastName || (customer.computedName ? customer.computedName.split(" ").slice(1).join(" ") : ""),
+      nickname: customer.nickname || customer.computedNickname || "",
+      phone: customer.computedPhone || customer.phone || customer.เบอร์โทร || "",
+      gender: customer.gender || "หญิง",
+      dob: customer.dob || "",
+      age: customer.age || "",
+      citizenId: customer.citizenId || customer.เลขประจำตัวประชาชน || customer.idCard || "",
+      issue: customer.computedIssue || customer.ปัญหาผิวหน้า || customer.issue || "",
+      photoFile: null,
+      photoPreview: customer.profilePicData?.primary || customer.imageUrl || customer.photoUrl || customer.customerPhoto || null,
+      photoBase64: null,
+      aiSkinScanResult: customer.aiSkinScanResult || null,
+      idCardPhotoFile: null,
+      idCardPhotoPreview: customer.idCardUrl || customer.idCardPhotoUrl || null,
+      idCardPhotoBase64: null,
+      addressNo: customer.addressNo || "",
+      subDistrict: customer.subDistrict || "",
+      district: customer.district || "",
+      province: customer.province || "",
+      zipcode: customer.zipcode || "",
+      isVipUpgrade: customer.isApproved || customer.computedMemberStatus === "สมาชิกระดับ VIP",
+      isEmployee: Boolean(customer.isEmployee || customer.isStaff || (customer.computedMemberStatus && String(customer.computedMemberStatus).includes("พนักงาน"))),
+      employeeId: customer.employeeId || "",
+      employeeName: customer.employeeName || "",
+      employeeBranch: customer.employeeBranch || "",
+      hasMemberCard: customer.hasMemberCard || !!customer.membershipCardNo,
+      memberCardNo: customer.membershipCardNo || customer.memberCardNo || "",
+      memberCardPhotoFile: null,
+      memberCardPhotoPreview: customer.memberCardPhotoUrl || null,
+      memberCardPhotoBase64: null,
+    }); 
+    setIsEditCustomerOpen(true); 
+  };
+
   const handleOpenSelectPrint = () => {
     if (!selectedCustomer) return;
     const custCourses = getCustomerCourses(selectedCustomer.computedPhone);
@@ -9645,9 +9686,19 @@ const flexMessage = {
                        <div key={customer.id || idx} className={`bg-white border border-gray-100 rounded-[24px] p-5 shadow-sm hover:shadow-lg transition-all cursor-pointer flex flex-col relative overflow-hidden group ${customer.isApproved ? "ring-2 ring-orange-100" : ""}`} onClick={() => setSelectedCustomer(customer)}>
                           <div className={`absolute top-0 left-0 w-1.5 h-full ${customer.isApproved ? "bg-gradient-to-b from-amber-400 to-orange-500" : customer.createdAtTimestamp > 0 ? "bg-gradient-to-b from-emerald-400 to-teal-500" : "bg-gradient-to-b from-indigo-400 to-purple-500"}`}></div>
                           <div className="flex items-center space-x-3 mb-3.5 pl-2">
-                             <div className={`w-12 h-12 rounded-full flex items-center justify-center font-black text-lg shadow-inner shrink-0 overflow-hidden border border-gray-100 ${customer.isApproved ? "bg-orange-50 text-orange-600" : customer.createdAtTimestamp > 0 ? "bg-emerald-50 text-emerald-700" : "bg-indigo-50 text-indigo-700"}`}>
+                             <div 
+                               onClick={(e) => {
+                                 e.stopPropagation();
+                                 handleOpenEditCustomer(customer);
+                               }}
+                               className={`w-12 h-12 rounded-full flex items-center justify-center font-black text-lg shadow-inner shrink-0 overflow-hidden border border-gray-100 relative group/avatar cursor-pointer hover:ring-2 hover:ring-indigo-400 hover:scale-105 active:scale-95 transition-all ${customer.isApproved ? "bg-orange-50 text-orange-600" : customer.createdAtTimestamp > 0 ? "bg-emerald-50 text-emerald-700" : "bg-indigo-50 text-indigo-700"}`}
+                               title="คลิกรูปเพื่อแก้ไขข้อมูลลงทะเบียนลูกค้า"
+                             >
                                 {customer.profilePicData ? <img src={customer.profilePicData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, customer.profilePicData.fallback, "flex")} /> : null}
                                 <span className={customer.profilePicData ? "hidden" : "flex items-center justify-center w-full h-full"}>{String(customer.computedName || "U")[0]}</span>
+                                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/avatar:opacity-100 transition-opacity flex items-center justify-center rounded-full text-white">
+                                  <PenTool size={16} />
+                                </div>
                              </div>
                              <div className="flex-1 min-w-0">
                                 <h4 className="font-black text-gray-900 text-sm truncate flex items-center gap-1.5 flex-wrap">
@@ -9882,9 +9933,19 @@ const flexMessage = {
                               </td>
                               <td className="py-4 px-5 align-middle">
                                 <div className="flex items-center gap-3">
-                                  <div className={`w-10 h-10 rounded-full flex items-center justify-center font-black text-sm shadow-inner shrink-0 overflow-hidden border ${customer.isApproved ? 'bg-orange-50 text-orange-600 border-orange-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'}`}>
+                                  <div 
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleOpenEditCustomer(customer);
+                                    }}
+                                    className={`w-10 h-10 rounded-full flex items-center justify-center font-black text-sm shadow-inner shrink-0 overflow-hidden border relative group/avatar cursor-pointer hover:ring-2 hover:ring-indigo-400 hover:scale-105 active:scale-95 transition-all ${customer.isApproved ? 'bg-orange-50 text-orange-600 border-orange-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'}`}
+                                    title="คลิกรูปเพื่อแก้ไขข้อมูลลงทะเบียนลูกค้า"
+                                  >
                                     {customer.profilePicData ? <img src={customer.profilePicData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, customer.profilePicData.fallback, 'flex')} /> : null}
                                     <span className={customer.profilePicData ? "hidden" : "flex items-center justify-center w-full h-full"}>{String(customer.computedName || 'U')[0]}</span>
+                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/avatar:opacity-100 transition-opacity flex items-center justify-center rounded-full text-white">
+                                      <PenTool size={13} />
+                                    </div>
                                   </div>
                                   <div>
                                     <div className="flex items-center gap-2">
@@ -11204,44 +11265,7 @@ const flexMessage = {
                         }} className="p-1.5 sm:p-2.5 bg-blue-500 hover:bg-blue-600 transition-colors text-white shadow-sm flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-full cursor-pointer" title="จัดการวงเงินเครดิต">
                             <Wallet size={14} className="sm:w-4 sm:h-4"/><span className="text-[10px] sm:text-[11px] font-bold tracking-wider hidden sm:inline">จัดการวงเงินเครดิต</span>
                         </button>
-                        <button onClick={() => { 
-                          setEditCustomerData({ 
-                            id: selectedCustomer.id, 
-                            name: selectedCustomer.computedName || "",
-                            firstName: selectedCustomer.firstName || (selectedCustomer.computedName ? selectedCustomer.computedName.split(" ")[0] : ""),
-                            lastName: selectedCustomer.lastName || (selectedCustomer.computedName ? selectedCustomer.computedName.split(" ").slice(1).join(" ") : ""),
-                            nickname: selectedCustomer.nickname || "",
-                            phone: selectedCustomer.computedPhone || selectedCustomer.เบอร์โทร || "",
-                            gender: selectedCustomer.gender || "หญิง",
-                            dob: selectedCustomer.dob || "",
-                            age: selectedCustomer.age || "",
-                            citizenId: selectedCustomer.citizenId || selectedCustomer.เลขประจำตัวประชาชน || selectedCustomer.idCard || "",
-                            issue: selectedCustomer.computedIssue || selectedCustomer.ปัญหาผิวหน้า || selectedCustomer.issue || "",
-                            photoFile: null,
-                            photoPreview: selectedCustomer.imageUrl || selectedCustomer.photoUrl || selectedCustomer.customerPhoto || null,
-                            photoBase64: null,
-                            aiSkinScanResult: selectedCustomer.aiSkinScanResult || null,
-                            idCardPhotoFile: null,
-                            idCardPhotoPreview: selectedCustomer.idCardUrl || selectedCustomer.idCardPhotoUrl || null,
-                            idCardPhotoBase64: null,
-                            addressNo: selectedCustomer.addressNo || "",
-                            subDistrict: selectedCustomer.subDistrict || "",
-                            district: selectedCustomer.district || "",
-                            province: selectedCustomer.province || "",
-                            zipcode: selectedCustomer.zipcode || "",
-                            isVipUpgrade: selectedCustomer.isApproved || selectedCustomer.computedMemberStatus === "สมาชิกระดับ VIP",
-                            isEmployee: Boolean(selectedCustomer.isEmployee || selectedCustomer.isStaff || (selectedCustomer.computedMemberStatus && String(selectedCustomer.computedMemberStatus).includes("พนักงาน"))),
-                            employeeId: selectedCustomer.employeeId || "",
-                            employeeName: selectedCustomer.employeeName || "",
-                            employeeBranch: selectedCustomer.employeeBranch || "",
-                            hasMemberCard: selectedCustomer.hasMemberCard || !!selectedCustomer.membershipCardNo,
-                            memberCardNo: selectedCustomer.membershipCardNo || selectedCustomer.memberCardNo || "",
-                            memberCardPhotoFile: null,
-                            memberCardPhotoPreview: selectedCustomer.memberCardPhotoUrl || null,
-                            memberCardPhotoBase64: null,
-                          }); 
-                          setIsEditCustomerOpen(true); 
-                        }} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="แก้ไขข้อมูลลูกค้า"><PenTool size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
+                        <button onClick={() => handleOpenEditCustomer(selectedCustomer)} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="แก้ไขข้อมูลลูกค้า"><PenTool size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
                         <button onClick={handleOpenSelectPrint} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="พิมพ์ใบคอร์สหลายใบ"><Printer size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
                         <button onClick={handlePrintView} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="พิมพ์ประวัติ/บัตรสมาชิก"><FileText size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
                         <button onClick={() => setActionConfirmModal({ isOpen: true, title: "ลบข้อมูลลูกค้า", message: "ยืนยันการลบข้อมูลลูกค้านี้ทิ้งถาวร ใช่หรือไม่?", action: () => executeDeleteCustomer(selectedCustomer.id), confirmText: "ลบทิ้ง", confirmColor: "bg-red-600 hover:bg-red-700" })} className="w-8 h-8 sm:w-9 sm:h-9 bg-red-500/80 rounded-full hover:bg-red-500 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 ml-0.5 sm:ml-1.5 cursor-pointer" title="ลบข้อมูลลูกค้า"><Trash2 size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
@@ -11253,9 +11277,16 @@ const flexMessage = {
                 <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 sm:gap-4 relative z-10 w-full">
                     {/* ซ้าย: Avatar + ข้อมูลและ Badges */}
                     <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1 w-full">
-                        <div className="w-13 h-13 sm:w-16 sm:h-16 lg:w-18 lg:h-18 bg-white/20 backdrop-blur-md rounded-full flex items-center justify-center text-white shadow-inner border-2 border-white/40 text-xl sm:text-2xl lg:text-3xl font-black overflow-hidden shrink-0">
+                        <div 
+                            onClick={() => handleOpenEditCustomer(selectedCustomer)}
+                            className="w-13 h-13 sm:w-16 sm:h-16 lg:w-18 lg:h-18 bg-white/20 backdrop-blur-md rounded-full flex items-center justify-center text-white shadow-inner border-2 border-white/40 text-xl sm:text-2xl lg:text-3xl font-black overflow-hidden shrink-0 cursor-pointer hover:ring-2 hover:ring-white/80 hover:scale-105 active:scale-95 transition-all relative group/avatar"
+                            title="คลิกรูปเพื่อแก้ไขข้อมูลลงทะเบียนลูกค้า"
+                        >
                             {selectedCustomer.profilePicData ? <img src={selectedCustomer.profilePicData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, selectedCustomer.profilePicData.fallback, "flex")} /> : null}
                             <span className={selectedCustomer.profilePicData ? "hidden" : "flex items-center justify-center w-full h-full"}>{String(selectedCustomer.computedName || "U")[0]}</span>
+                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/avatar:opacity-100 transition-opacity flex items-center justify-center rounded-full text-white">
+                                <PenTool size={22} />
+                            </div>
                         </div>
                         
                         <div className="flex-1 min-w-0">
