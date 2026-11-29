@@ -204,10 +204,11 @@ const computeCourseStats = (c, allHistories = [], isParsed = false) => {
         totalCredit = coursePrice;
     }
 
-    let baseUsedCredit = parseNum(getVal(c, ['ยอดเบิกดิบ', 'เบิกไปแล้ว', 'col_15', 'col_16'])) + parseNum(getVal(c, ['ยอดสะสมเดิม', 'col_16', 'col_17']));
-    let totalUsedCredit = baseUsedCredit + historyUsedCredit;
-
-    if (totalCredit > 0) totalUsedCredit = Math.min(totalCredit, totalUsedCredit);
+    let totalUsedCredit = 0;
+    if (totalCredit > 0) {
+      let baseUsedCredit = parseNum(getVal(c, ['ยอดเบิกดิบ', 'เบิกไปแล้ว', 'col_28']));
+      totalUsedCredit = Math.min(totalCredit, baseUsedCredit + historyUsedCredit);
+    }
     let remainCredit = Math.max(0, totalCredit - totalUsedCredit);
 
     let currentStatus = getVal(c, ['สถานะ', 'col_11']);

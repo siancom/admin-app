@@ -1840,7 +1840,7 @@ export default function App() {
     courses.forEach(crs => {
       if (crs.isCancelled || String(getFuzzyKey(crs, ["สถานะ", "col_7", "col_8"]) || '') === 'ยกเลิก') return;
 
-      const rawExplicitCredit = getFuzzyKey(crs, ["เครดิตที่ได้รับ", "เครดิตที่ได้", "เครดิตทั้งหมด", "ยอดเครดิต", "วงเงินคอร์ส", "เครดิต", "วงเงิน", "วงเงินที่ได้รับ", "มูลค่าเครดิต"]);
+      const rawExplicitCredit = getFuzzyKey(crs, ["เครดิตที่ได้รับ", "เครดิตที่ได้", "เครดิตทั้งหมด", "ยอดเครดิต", "วงเงินคอร์ส", "เครดิต", "วงเงิน", "วงเงินที่ได้รับ", "มูลค่าเครดิต", "col_27"]);
       const coursePrice = parseNumber(getFuzzyKey(crs, ["ราคา", "ราคาคอร์ส", "ยอดเต็ม", "ยอดเงิน", "จำนวนเงิน", "ยอดสุทธิ", "ราคาขาย", "col_13"]));
       let initialCredit = rawExplicitCredit !== undefined && rawExplicitCredit !== '' ? parseNumber(rawExplicitCredit) : 0;
       
@@ -1866,19 +1866,22 @@ export default function App() {
         initialCredit = 0;
       }
 
-      const courseOldBerq = parseNumber(getFuzzyKey(crs, ["ยอดเบิกดิบ", "เบิกไปแล้ว", "ยอดเบิก", "ใช้เครดิต", "หักเครดิต", "ใช้เครดิตแล้ว", "col_28"]));
-      const courseOldAccum = parseNumber(getFuzzyKey(crs, ["ยอดสะสมดิบ", "ยอดสะสม", "col_16"]));
-
-      let creditUsed = courseOldBerq + courseOldAccum;
+      // 🌟 คำนวณเครดิตที่ใช้ไป: เฉพาะคอร์สที่มีวงเงินเครดิตจริงเท่านั้น (initialCredit > 0)
+      // ห้ามดึงคอร์สรายครั้งทั่วไป (initialCredit = 0) และห้ามดึง col_16 (ชำระงวด2) มาคิดเป็นเครดิต
+      let creditUsed = 0;
       if (initialCredit > 0) {
+        const courseOldBerq = parseNumber(getFuzzyKey(crs, ["ยอดเบิกดิบ", "เบิกไปแล้ว", "ยอดเบิก", "ใช้เครดิต", "หักเครดิต", "ใช้เครดิตแล้ว", "col_28"]));
+        creditUsed = courseOldBerq;
         if (creditUsed === 0) {
-          const remainRaw = getFuzzyKey(crs, ["วงเงินคงเหลือ", "เครดิตคงเหลือ", "คงเหลือ", "col_17"]);
+          const remainRaw = getFuzzyKey(crs, ["วงเงินคงเหลือ", "เครดิตคงเหลือ", "col_29"]);
           const hasExplicitZeroRemain = remainRaw !== undefined && remainRaw !== null && String(remainRaw).trim() !== '' && parseNumber(remainRaw) === 0;
           if (hasExplicitZeroRemain) {
             creditUsed = initialCredit;
+          } else if (remainRaw !== undefined && remainRaw !== null && String(remainRaw).trim() !== '') {
+            creditUsed = Math.max(0, initialCredit - parseNumber(remainRaw));
           }
         }
-        creditUsed = Math.min(initialCredit, creditUsed);
+        creditUsed = Math.min(initialCredit, Math.max(0, creditUsed));
       }
 
       if (creditUsed > 0) {
@@ -2465,7 +2468,7 @@ export default function App() {
 
       if (String(getFuzzyKey(course, "สถานะ") || '') === 'หมดอายุ') status = "หมดอายุ";
 
-      const rawExplicitCredit = getFuzzyKey(course, ["เครดิตที่ได้รับ", "เครดิตที่ได้", "เครดิตทั้งหมด", "ยอดเครดิต", "วงเงินคอร์ส", "เครดิต", "วงเงิน", "วงเงินที่ได้รับ", "มูลค่าเครดิต"]);
+      const rawExplicitCredit = getFuzzyKey(course, ["เครดิตที่ได้รับ", "เครดิตที่ได้", "เครดิตทั้งหมด", "ยอดเครดิต", "วงเงินคอร์ส", "เครดิต", "วงเงิน", "วงเงินที่ได้รับ", "มูลค่าเครดิต", "col_27"]);
       const coursePrice = parseNumber(getFuzzyKey(course, ["ราคา", "ราคาคอร์ส", "ยอดเต็ม", "ยอดเงิน", "จำนวนเงิน", "ยอดสุทธิ", "ราคาขาย", "col_13"]));
       
       let initialCredit = rawExplicitCredit !== undefined && rawExplicitCredit !== '' ? parseNumber(rawExplicitCredit) : 0;
@@ -2494,13 +2497,13 @@ export default function App() {
         initialCredit = 0;
       }
       
-      const courseOldBerq = parseNumber(getFuzzyKey(course, ["ยอดเบิกดิบ", "เบิกไปแล้ว", "ยอดเบิก", "ใช้เครดิต", "หักเครดิต", "ใช้เครดิตแล้ว", "col_28"]));
-      const courseOldAccum = parseNumber(getFuzzyKey(course, ["ยอดสะสมดิบ", "ยอดสะสม", "col_16"]));
-      
-      const effectiveLegacyBerq = Math.max(courseOldBerq + courseOldAccum, legacyDrawnAmount);
-      let finalBerqAmount = effectiveLegacyBerq + modernDrawnAmount;
+      // 🌟 ยอดเบิกเครดิต: เฉพาะคอร์สที่มีวงเงินเครดิตจริงเท่านั้น (initialCredit > 0)
+      // ห้ามดึง col_16 (ชำระงวด2) จากคอร์สทั่วไปมาเป็นยอดเบิกเครดิตเด็ดขาด
+      let finalBerqAmount = 0;
       if (initialCredit > 0) {
-        finalBerqAmount = Math.min(initialCredit, finalBerqAmount);
+        const courseOldBerq = parseNumber(getFuzzyKey(course, ["ยอดเบิกดิบ", "เบิกไปแล้ว", "ยอดเบิก", "ใช้เครดิต", "หักเครดิต", "ใช้เครดิตแล้ว", "col_28"]));
+        const effectiveLegacyBerq = Math.max(courseOldBerq, legacyDrawnAmount);
+        finalBerqAmount = Math.min(initialCredit, effectiveLegacyBerq + modernDrawnAmount);
       }
 
       const remainingCredit = Math.max(0, initialCredit - finalBerqAmount); 
