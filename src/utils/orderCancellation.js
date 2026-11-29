@@ -1,0 +1,518 @@
+/**
+ * 🔄 Order & Course Deduction Cancellation Utility
+ * ยกเลิกบิลและคืนทุกอย่างกลับสู่สถานะเดิม (สต๊อกสินค้า, สิทธิ์คอร์ส, เครดิต, ของแถม, ค่ามือ DF, ทิป)
+ */
+
+import { 
+  query, where, getDocs, doc, writeBatch, getDoc, collection 
+} from 'firebase/firestore';
+import { db, getCol, getDocRef } from '../config/firebase';
+import { getBranchStock, normalizeBranchName, parseNumber, parseQty } from './parse';
+import { findAutoMatchedProduct, extractHistoryQty } from './courseUtils';
+import { sendOrderLineNotification } from './lineUtils';
+import { getFuzzyKey } from './fuzzy';
+
+/**
+ * ยกเลิกบิลคำสั่งซื้อและคืนทุกสิทธิ์/สต๊อกกลับคืนทั้งหมด
+ * @param {Object} params
+ * @param {Object} params.order - ข้อมูลออเดอร์ที่ต้องการยกเลิก
+ * @param {Array} params.products - รายการสินค้าทั้งหมดในระบบ (ใช้สำหรับคำนวณสต็อก)
+ * @param {string} params.globalBranch - สาขาปัจจุบัน
+ * @param {string} params.activeStaffName - ชื่อพนักงานผู้กดยกเลิก
+ * @returns {Promise<{success: boolean, orderNo: string, restoredCourses: number, restoredStockCount: number}>}
+ */
+export async function cancelOrderAndRevertAll({
+  order,
+  products = [],
+  globalBranch = 'เฉวง',
+  activeStaffName = ''
+}) {
+  if (!order || !order.id) {
+    throw new Error('ไม่พบข้อมูลคำสั่งซื้อที่ต้องการยกเลิก');
+  }
+
+  const isAlreadyCancelled = 
+    order.status === 'ยกเลิก' || 
+    order.status === 'cancelled' || 
+    order['สถานะ'] === 'ยกเลิก' || 
+    order.isCancelled === true;
+
+  if (isAlreadyCancelled) {
+    throw new Error(`บิล ${order.orderNo || order.id} ถูกยกเลิกไปแล้วก่อนหน้านี้`);
+  }
+
+  const orderNo = String(order.orderNo || order.id || '').trim();
+  const targetBranch = normalizeBranchName(order.branch || globalBranch || 'เฉวง') || 'เฉวง';
+  const nowIso = new Date().toISOString();
+  const batch = writeBatch(db);
+
+  // ─────────────────────────────────────────────────────────
+  // 1. อัปเดตสถานะบิลใน orders เป็น "ยกเลิก"
+  // ─────────────────────────────────────────────────────────
+  const orderRef = getDocRef('orders', order.id);
+  batch.update(orderRef, {
+    status: 'ยกเลิก',
+    'สถานะ': 'ยกเลิก',
+    isCancelled: true,
+    cancelledAt: nowIso,
+    cancelledBy: activeStaffName || 'พนักงาน'
+  });
+
+  // ─────────────────────────────────────────────────────────
+  // 2. ดึงประวัติ (histories) ทั้งหมดที่ผูกกับ orderNo นี้
+  // ─────────────────────────────────────────────────────────
+  const linkedHistories = [];
+  const seenHistIds = new Set();
+
+  if (orderNo) {
+    const histQuery1 = query(getCol('histories'), where('หมายเลขคำสั่งซื้อ', '==', orderNo));
+    const histQuery2 = query(getCol('histories'), where('อ้างอิง', '==', orderNo));
+    const histQuery3 = query(getCol('histories'), where('orderNo', '==', orderNo));
+    const [histSnap1, histSnap2, histSnap3] = await Promise.all([
+      getDocs(histQuery1),
+      getDocs(histQuery2),
+      getDocs(histQuery3)
+    ]);
+
+    [...histSnap1.docs, ...histSnap2.docs, ...histSnap3.docs].forEach(d => {
+      if (!seenHistIds.has(d.id)) {
+        seenHistIds.add(d.id);
+        linkedHistories.push({ id: d.id, ...d.data() });
+        // บันทึกยกเลิกประวัติทุกใบที่ผูกกับบิลนี้
+        batch.update(getDocRef('histories', d.id), {
+          'สถานะ': 'ยกเลิก',
+          status: 'ยกเลิก',
+          isCancelled: true,
+          cancelledAt: nowIso,
+          cancelledBy: activeStaffName || 'พนักงาน'
+        });
+      }
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 3. รวบรวมและคืนสิทธิ์คอร์สที่ถูกตัด (Course Usage Deltas)
+  // ─────────────────────────────────────────────────────────
+  const courseDeltaMap = new Map(); // courseId/refKey -> { restoreQty, courseRefNo }
+  const addCourseDelta = (courseId, qty, refNo = '') => {
+    if (!courseId) return;
+    const cur = courseDeltaMap.get(courseId) || { restoreQty: 0, courseRefNo: refNo };
+    cur.restoreQty += Number(qty) || 1;
+    if (refNo && !cur.courseRefNo) cur.courseRefNo = refNo;
+    courseDeltaMap.set(courseId, cur);
+  };
+
+  // 3.1 อ่านรายการสินค้า/บริการจาก order.cartItems
+  let cartItemsList = [];
+  if (Array.isArray(order.cartItems)) {
+    cartItemsList = order.cartItems;
+  } else if (typeof order.cartItems === 'string') {
+    try { cartItemsList = JSON.parse(order.cartItems); } catch (e) {}
+  }
+
+  cartItemsList.forEach(item => {
+    if (item.type === 'usage' && (item.id || item.courseId)) {
+      addCourseDelta(item.courseId || item.id, item.qty || 1, item.courseRefNo || '');
+    }
+  });
+
+  // 3.2 อ่านเพิ่มเติมจาก linkedHistories (กรณีคอร์สถูกตัดผ่านหน้าอื่น หรือ cartItems ไม่ระบุ type)
+  linkedHistories.forEach(h => {
+    const hType = String(getFuzzyKey(h, ['ประเภท', 'col_4']) || '');
+    const isUsage = h.actionType === 'usage' || h.isUsage === true || 
+      hType.includes('ใช้คอร์ส') || hType.includes('รับบริการ') || hType.includes('ตัดคอร์ส');
+    if (isUsage && !hType.includes('ซื้อ') && !hType.includes('เปิด')) {
+      const cId = h.courseId;
+      const refNo = String(h['เลขที่ใบคอส'] || h['อ้างอิง'] || h.courseRef || '').trim();
+      const qty = extractHistoryQty(h);
+      if (cId) {
+        addCourseDelta(cId, qty, refNo);
+      } else if (refNo) {
+        addCourseDelta(`ref:${refNo}`, qty, refNo);
+      }
+    }
+  });
+
+  // 3.3 คืนจำนวนครั้งที่ใช้และปลดล็อคสถานะคอร์สให้กลับมาใช้งานได้ทันที
+  let restoredCoursesCount = 0;
+  for (const [courseKey, deltaInfo] of courseDeltaMap.entries()) {
+    let targetCourseSnap = null;
+    let targetCourseRef = null;
+
+    if (!courseKey.startsWith('ref:')) {
+      targetCourseRef = getDocRef('courses', courseKey);
+      try {
+        const snap = await getDoc(targetCourseRef);
+        if (snap.exists()) {
+          targetCourseSnap = snap;
+        }
+      } catch (e) {
+        console.warn('Error fetching course by id:', courseKey, e);
+      }
+    }
+
+    if (!targetCourseSnap && deltaInfo.courseRefNo) {
+      try {
+        const qRef1 = query(getCol('courses'), where('เลขที่ใบคอส', '==', deltaInfo.courseRefNo));
+        const qRef2 = query(getCol('courses'), where('col_2', '==', deltaInfo.courseRefNo));
+        const [res1, res2] = await Promise.all([getDocs(qRef1), getDocs(qRef2)]);
+        const foundDoc = res1.docs[0] || res2.docs[0];
+        if (foundDoc) {
+          targetCourseRef = getDocRef('courses', foundDoc.id);
+          targetCourseSnap = foundDoc;
+        }
+      } catch (e) {
+        console.warn('Error fetching course by refNo:', deltaInfo.courseRefNo, e);
+      }
+    }
+
+    if (targetCourseSnap && targetCourseRef) {
+      const cData = targetCourseSnap.data();
+      const currentUsed = Number(cData['ครั้งที่ใช้'] || cData['col_5'] || 0);
+      const currentRemain = Number(cData['ครั้งที่เหลือดิบ'] || cData['col_33'] || cData['col_4'] || 0);
+      const restoreQty = deltaInfo.restoreQty;
+
+      const newUsed = Math.max(0, currentUsed - restoreQty);
+      const newRemain = Math.max(0, currentRemain + restoreQty);
+
+      batch.update(targetCourseRef, {
+        "ครั้งที่ใช้": String(newUsed),
+        "col_5": String(newUsed),
+        "ครั้งที่เหลือดิบ": String(newRemain),
+        "col_33": String(newRemain),
+        "col_4": String(newRemain),
+        "สถานะ": "ยังคงเหลือ",
+        "col_6": "ยังคงเหลือ",
+        isClosed: false,
+        closeReason: null,
+        closedAt: null,
+        closedBy: null
+      });
+      restoredCoursesCount++;
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 4. คืนสิทธิ์การเบิกของแถม / สินค้าจากคอร์ส (claimedItems)
+  // ─────────────────────────────────────────────────────────
+  for (const item of cartItemsList) {
+    if (item.type === 'claim_item' && item.courseId) {
+      const cleanClaimName = String(item.itemName || item.name || '').replace('[เบิกของแถม]', '').trim();
+      const qty = Number(item.qty) || 1;
+      try {
+        const courseRef = getDocRef('courses', item.courseId);
+        const courseSnap = await getDoc(courseRef);
+        if (courseSnap.exists()) {
+          const cData = courseSnap.data();
+          let curClaimed = [...(cData.claimedItems || [])];
+          for (let i = 0; i < qty; i++) {
+            const idx = curClaimed.lastIndexOf(cleanClaimName) !== -1
+              ? curClaimed.lastIndexOf(cleanClaimName)
+              : curClaimed.findIndex(c => c && (c.includes(cleanClaimName) || cleanClaimName.includes(c)));
+            if (idx !== -1) curClaimed.splice(idx, 1);
+          }
+          batch.update(courseRef, { claimedItems: curClaimed });
+        }
+      } catch (e) {
+        console.warn('Error reverting claimed item:', e);
+      }
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 5. คืนเครดิตที่ใช้ไปในบิลนี้
+  // ─────────────────────────────────────────────────────────
+  const creditPaidInBill = Number(order.splitPayment?.credit || order.creditPaidAmount || 0);
+  if (creditPaidInBill > 0) {
+    for (const h of linkedHistories) {
+      const hType = String(getFuzzyKey(h, ['ประเภท', 'col_4']) || '');
+      if (hType.includes('เครดิต') || hType === 'เบิกสินค้า (ใช้เครดิต)' || hType === 'เบิกใช้เครดิต') {
+        const hAmt = parseNumber(getFuzzyKey(h, ['ยอดเงิน', 'ยอดเบิก', 'col_19']));
+        const cRefNo = String(h['เลขที่ใบคอส'] || h['อ้างอิง'] || '').trim();
+        if (cRefNo) {
+          try {
+            const qC = query(getCol('courses'), where('เลขที่ใบคอส', '==', cRefNo));
+            const snapC = await getDocs(qC);
+            if (!snapC.empty) {
+              const cDoc = snapC.docs[0];
+              const cData = cDoc.data();
+              const currentOldBerq = parseNumber(cData['ยอดเบิกดิบ'] || cData['เบิกไปแล้ว'] || 0);
+              if (currentOldBerq > 0) {
+                const newOldBerq = Math.max(0, currentOldBerq - hAmt);
+                batch.update(getDocRef('courses', cDoc.id), {
+                  'ยอดเบิกดิบ': String(newOldBerq),
+                  'เบิกไปแล้ว': String(newOldBerq)
+                });
+              }
+            }
+          } catch (e) {
+            console.warn('Error reverting course credit balance:', e);
+          }
+        }
+      }
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 6. ยกเลิกใบคอร์สใหม่ที่ถูกสร้างขึ้นในบิลนี้ (กรณียกเลิกบิลซื้อคอร์ส)
+  // ─────────────────────────────────────────────────────────
+  if (orderNo) {
+    const qCourses1 = query(getCol('courses'), where('หมายเลขคำสั่งซื้อ', '==', orderNo));
+    const qCourses2 = query(getCol('courses'), where('orderNo', '==', orderNo));
+    const qCourses3 = query(getCol('courses'), where('refOrderNo', '==', orderNo));
+    const [cSnap1, cSnap2, cSnap3] = await Promise.all([
+      getDocs(qCourses1),
+      getDocs(qCourses2),
+      getDocs(qCourses3)
+    ]);
+
+    const seenCourseIds = new Set();
+    [...cSnap1.docs, ...cSnap2.docs, ...cSnap3.docs].forEach(docSnap => {
+      if (!seenCourseIds.has(docSnap.id)) {
+        seenCourseIds.add(docSnap.id);
+        batch.update(getDocRef('courses', docSnap.id), {
+          status: 'ยกเลิก',
+          "สถานะ": 'ยกเลิก',
+          "col_6": 'ยกเลิก',
+          isCancelled: true,
+          cancelledAt: nowIso,
+          cancelledBy: activeStaffName || 'พนักงาน'
+        });
+      }
+    });
+
+    // ค้นหาเพิ่มเติมจากประวัติซื้อคอร์ส
+    for (const h of linkedHistories) {
+      const hType = String(getFuzzyKey(h, ['ประเภท', 'col_4']) || '');
+      if (hType.includes('ซื้อคอร์ส') || hType.includes('เปิดคอร์ส') || hType.includes('ซื้อคอส')) {
+        const courseNo = String(h['เลขที่ใบคอส'] || h['อ้างอิง'] || '').trim();
+        if (courseNo) {
+          try {
+            const qC1 = query(getCol('courses'), where('เลขที่ใบคอส', '==', courseNo));
+            const qC2 = query(getCol('courses'), where('col_2', '==', courseNo));
+            const [r1, r2] = await Promise.all([getDocs(qC1), getDocs(qC2)]);
+            [...r1.docs, ...r2.docs].forEach(docSnap => {
+              if (!seenCourseIds.has(docSnap.id)) {
+                seenCourseIds.add(docSnap.id);
+                batch.update(getDocRef('courses', docSnap.id), {
+                  status: 'ยกเลิก',
+                  "สถานะ": 'ยกเลิก',
+                  "col_6": 'ยกเลิก',
+                  isCancelled: true,
+                  cancelledAt: nowIso,
+                  cancelledBy: activeStaffName || 'พนักงาน'
+                });
+              }
+            });
+          } catch (e) {
+            console.warn('Error cancelling new purchased course:', e);
+          }
+        }
+      }
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 7. คืนยอดค้างชำระ (กรณียกเลิกบิลชำระยอดค้าง / debt_payment)
+  // ─────────────────────────────────────────────────────────
+  for (const item of cartItemsList) {
+    if (item.type === 'debt_payment') {
+      const cId = item.originalItem?.id || item.courseId || item.id;
+      if (cId) {
+        try {
+          const cRef = getDocRef('courses', cId);
+          const cSnap = await getDoc(cRef);
+          if (cSnap.exists()) {
+            const cData = cSnap.data();
+            const curPending = parseNumber(cData['ยอดค้างชำระ'] || 0);
+            const curPaid = parseNumber(cData['ยอดชำระแล้วทั้งหมด'] || 0);
+            const amt = Number(item.price) || 0;
+            batch.update(cRef, {
+              "ยอดค้างชำระ": String(curPending + amt),
+              "ยอดชำระแล้วทั้งหมด": String(Math.max(0, curPaid - amt))
+            });
+          }
+        } catch (e) {
+          console.warn('Error reverting debt payment:', e);
+        }
+      }
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 8. คืนสต็อกสินค้า (Product Stock Restoration)
+  // ─────────────────────────────────────────────────────────
+  const isOwnerPurchase = order.transactionType === 'owner_purchase' || (order.courseName || '').includes('[ซื้อเข้า');
+  const isBranchReq = order.transactionType === 'branch_requisition' || (order.courseName || '').includes('[เบิกจาก');
+  const prodStockCache = new Map();
+  let restoredStockCount = 0;
+
+  // รวบรวมสินค้าจาก cartItems
+  for (const item of cartItemsList) {
+    const itemId = String(item.id || item.linkedProductId || '');
+    const isRealProduct = (item.type === 'product' || item.type === 'claim_item' || !item.type) && 
+      itemId && !itemId.startsWith('free-item-') && !itemId.startsWith('unmapped_');
+    
+    if (isRealProduct) {
+      let entry = prodStockCache.get(itemId);
+      if (!entry) {
+        try {
+          const prodRef = getDocRef('products', itemId);
+          const prodSnap = await getDoc(prodRef);
+          if (prodSnap.exists()) {
+            const prodData = prodSnap.data();
+            entry = {
+              ref: prodRef,
+              prodData,
+              stockByBranch: { ...(prodData?.stock_by_branch || {}) }
+            };
+            prodStockCache.set(itemId, entry);
+          }
+        } catch (e) {
+          console.warn('Error fetching product for stock restoration:', itemId, e);
+        }
+      }
+
+      if (entry) {
+        const qty = Number(item.qty) || 1;
+        const curTarget = entry.stockByBranch[targetBranch] !== undefined
+          ? Number(entry.stockByBranch[targetBranch]) || 0
+          : getBranchStock(entry.prodData, targetBranch);
+
+        if (isOwnerPurchase) {
+          // ยกเลิกบิลสั่งซื้อเข้าคลังหลัก -> หักสต๊อกที่เพิ่มเข้าไปออก
+          entry.stockByBranch[targetBranch] = Math.max(0, curTarget - qty);
+        } else if (isBranchReq) {
+          // ยกเลิกบิลเบิกโอนสาขา -> หักจากสาขาปลายทาง และคืนเข้าสาขาเฉวง
+          entry.stockByBranch[targetBranch] = Math.max(0, curTarget - qty);
+          const curMain = entry.stockByBranch['เฉวง'] !== undefined
+            ? Number(entry.stockByBranch['เฉวง']) || 0
+            : getBranchStock(entry.prodData, 'เฉวง');
+          entry.stockByBranch['เฉวง'] = curMain + qty;
+        } else {
+          // ยกเลิกบิลขาย/เบิกปกติ -> คืนสต๊อกสินค้าเข้าสาขา
+          entry.stockByBranch[targetBranch] = curTarget + qty;
+          restoredStockCount += qty;
+        }
+
+        // เพิ่ม log คืนสต็อกใน inventory_logs
+        try {
+          const invLogRef = doc(getCol('inventory_logs'));
+          batch.set(invLogRef, {
+            productId: itemId,
+            productName: item.name || item.itemName || 'สินค้า',
+            type: 'CANCEL_ORDER_RETURN',
+            branch: targetBranch,
+            diff: qty,
+            orderNo: orderNo,
+            reason: `ยกเลิกบิล ${orderNo} คืนสต็อกสินค้าเข้าสาขา`,
+            createdBy: activeStaffName || 'พนักงาน',
+            createdAt: nowIso
+          });
+        } catch (e) {
+          console.warn('Error creating inventory log:', e);
+        }
+      }
+    }
+  }
+
+  // อัปเดตสต็อกสินค้าลง Firestore
+  for (const [, entry] of prodStockCache.entries()) {
+    const nextTotal = Object.values(entry.stockByBranch).reduce((sum, v) => sum + (Number(v) || 0), 0);
+    batch.set(entry.ref, {
+      stock_by_branch: entry.stockByBranch,
+      "จำนวนคงเหลือ": String(nextTotal)
+    }, { merge: true });
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 9. ยกเลิกรายการค่ามือบริการ (DF) และทิปใน service_logs
+  // ─────────────────────────────────────────────────────────
+  if (orderNo) {
+    try {
+      const srvLogsQuery1 = query(getCol('service_logs'), where('note', '==', `POS: ${orderNo}`));
+      const srvLogsQuery2 = query(getCol('service_logs'), where('note', '==', `ทิปโอนจากบิล POS: ${orderNo}`));
+      const [srvSnap1, srvSnap2] = await Promise.all([getDocs(srvLogsQuery1), getDocs(srvLogsQuery2)]);
+      [...srvSnap1.docs, ...srvSnap2.docs].forEach(docSnap => {
+        batch.update(getDocRef('service_logs', docSnap.id), {
+          "สถานะ": "ยกเลิก",
+          status: "ยกเลิก",
+          isCancelled: true,
+          cancelledAt: nowIso
+        });
+      });
+    } catch (srvErr) {
+      console.warn("Could not cancel linked service logs:", srvErr);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 10. ยกเลิกการจองเตียงที่เปิดไว้ในบิลนี้
+  // ─────────────────────────────────────────────────────────
+  try {
+    if (order.customerPhone) {
+      const cleanPhone = String(order.customerPhone).replace(/\D/g, '');
+      const bQuery = query(getCol('bookings'), where('status', '==', 'กำลังใช้บริการ'));
+      const bSnap = await getDocs(bQuery);
+      bSnap.docs.forEach(d => {
+        const bData = d.data();
+        const bPhone = String(bData.customerPhone || bData.phone || '').replace(/\D/g, '');
+        if (bPhone && bPhone === cleanPhone && (bData.isWalkIn || bData.courseId || bData.courseRef)) {
+          batch.update(getDocRef('bookings', d.id), {
+            status: 'ยกเลิก',
+            isCancelled: true,
+            cancelledAt: nowIso
+          });
+        }
+      });
+    }
+  } catch (bErr) {
+    console.warn("Could not cancel linked booking bed:", bErr);
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 11. คืนสิทธิ์คูปอง (ถ้ามีการใช้คูปองในบิลนี้)
+  // ─────────────────────────────────────────────────────────
+  if (order.appliedVoucherId) {
+    try {
+      batch.set(getDocRef('coupons', order.appliedVoucherId), { 
+        isUsed: false, 
+        usedAt: null 
+      }, { merge: true });
+    } catch (e) {
+      console.warn('Error resetting coupon:', e);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // 12. Commit All Changes to Firestore
+  // ─────────────────────────────────────────────────────────
+  await batch.commit();
+
+  // ─────────────────────────────────────────────────────────
+  // 13. ส่งการแจ้งเตือน LINE สำหรับการยกเลิกบิล
+  // ─────────────────────────────────────────────────────────
+  try {
+    const cleanPhone = (p) => String(p || '').replace(/\D/g, '');
+    const targetPhone = cleanPhone(order.customerPhone);
+    if (targetPhone.length > 5) {
+      const custSnap = await getDocs(getCol('customers'));
+      const targetCustomer = custSnap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .find(c => cleanPhone(c.computedPhone || c["เบอร์โทร"] || c.col_3) === targetPhone);
+      
+      if (targetCustomer && targetCustomer.lineUid) {
+        await sendOrderLineNotification(order, 'ยกเลิก', targetCustomer.lineUid);
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to send LINE cancel notification:", err);
+  }
+
+  return {
+    success: true,
+    orderNo,
+    restoredCoursesCount,
+    restoredStockCount
+  };
+}

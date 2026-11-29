@@ -4695,10 +4695,18 @@ const flexMessage = {
                } else {
                   // Revert regular service usage count
                   const currentUsed = parseNumber(getFuzzyKey(course, ["ครั้งที่ใช้", "col_5"]));
+                  const currentRemain = parseNumber(getFuzzyKey(course, ["ครั้งที่เหลือดิบ", "col_33", "col_4"]));
                   const newUsed = Math.max(0, currentUsed - qtyToRevert);
+                  const newRemain = Math.max(0, currentRemain + qtyToRevert);
                   batch.update(getDocRef('courses', course.id), {
                      "ครั้งที่ใช้": String(newUsed),
-                     "สถานะ": "ยังคงเหลือ"
+                     "col_5": String(newUsed),
+                     "ครั้งที่เหลือดิบ": String(newRemain),
+                     "col_33": String(newRemain),
+                     "col_4": String(newRemain),
+                     "สถานะ": "ยังคงเหลือ",
+                     "col_6": "ยังคงเหลือ",
+                     isClosed: false
                   });
                }
             }

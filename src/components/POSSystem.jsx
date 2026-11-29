@@ -4980,6 +4980,9 @@ export default function POSSystem({
             );
 
             const courseData = {
+              orderNo: orderNo,
+              "หมายเลขคำสั่งซื้อ": orderNo,
+              refOrderNo: orderNo,
               "เบอร์โทร": cPhone || '-',
               "col_1": cPhone || '-',
               "cleanPhone": custCleanPhone,
@@ -13800,6 +13803,8 @@ export default function POSSystem({
         onClose={() => setShowSalesHistory(false)}
         showToast={showToast}
         globalBranch={globalBranch}
+        products={products}
+        activeStaff={activeStaff}
         appSettings={appSettings}
         currentMonthSales={currentMonthSales}
         todaySales={todaySales}

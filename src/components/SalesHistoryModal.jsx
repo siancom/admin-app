@@ -7,9 +7,10 @@ import { findAutoMatchedProduct } from '../utils/courseUtils';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import { sendOrderLineNotification } from '../utils/lineUtils';
 import ClearMonthlyPosSalesModal from './ClearMonthlyPosSalesModal';
+import { cancelOrderAndRevertAll } from '../utils/orderCancellation';
 
 export default function SalesHistoryModal({ 
-  isOpen, onClose, showToast, globalBranch,
+  isOpen, onClose, showToast, globalBranch, products = [], activeStaff = null,
   appSettings, currentMonthSales, todaySales, todaySalesBreakdown, setShowEodModal, setShowEodPreviewA4,
   posFilterDate, setPosFilterDate, globalRole, onPrintReceipt, eodData, setEodData,
   onUpdateFloatCash, dailySales = []
@@ -93,197 +94,29 @@ export default function SalesHistoryModal({
   };
 
   const handleCancelBill = async (order) => {
-    if (!window.confirm(`คุณแน่ใจหรือไม่ว่าต้องการยกเลิกบิล ${order.orderNo}?\n(การกระทำนี้จะคืนสต๊อก เครดิต และสิทธิ์คอร์สที่ถูกหักไป)`)) return;
+    if (!window.confirm(`คุณแน่ใจหรือไม่ว่าต้องการยกเลิกบิล ${order.orderNo}?\n(การกระทำนี้จะคืนสต๊อก เครดิต และสิทธิ์คอร์สที่ถูกหักไปทั้งหมด)`)) return;
     
     setCancellingId(order.id);
     try {
-      const batch = writeBatch(db);
-      
-      const orderRef = doc(getCol('orders'), order.id);
-      batch.update(orderRef, { status: 'ยกเลิก', 'สถานะ': 'ยกเลิก' });
+      const res = await cancelOrderAndRevertAll({
+        order,
+        products,
+        globalBranch,
+        activeStaffName: activeStaff?.name || ''
+      });
 
-      const isOwnerPurchase = order.transactionType === 'owner_purchase' || (order.courseName || '').includes('[ซื้อเข้า');
-      const isBranchReq = order.transactionType === 'branch_requisition' || (order.courseName || '').includes('[เบิกจาก');
-      const targetBranch = normalizeBranchName(order.branch || globalBranch || 'เฉวง') || 'เฉวง';
-
-      if (order.cartItems && Array.isArray(order.cartItems)) {
-        const prodStockCache = new Map(); // pid -> { ref, stock_by_branch }
-        const courseDeltaMap = new Map(); // courseId -> totalQtyToRestore
-
-        for (const item of order.cartItems) {
-          const itemId = String(item.id || '');
-          const isRealProduct = (item.type === 'product' || item.type === 'claim_item') && itemId && !itemId.startsWith('free-item-') && !itemId.startsWith('unmapped_');
-          if (isRealProduct) {
-            let entry = prodStockCache.get(itemId);
-            if (!entry) {
-              const prodRef = doc(getCol('products'), itemId);
-              const prodSnap = await getDoc(prodRef);
-              if (prodSnap.exists()) {
-                const prodData = prodSnap.data();
-                entry = {
-                  ref: prodRef,
-                  prodData,
-                  stockByBranch: { ...(prodData?.stock_by_branch || {}) }
-                };
-                prodStockCache.set(itemId, entry);
-              }
-            }
-            if (entry) {
-              const qty = Number(item.qty) || 1;
-              const curTarget = entry.stockByBranch[targetBranch] !== undefined
-                ? Number(entry.stockByBranch[targetBranch]) || 0
-                : getBranchStock(entry.prodData, targetBranch);
-
-              if (isOwnerPurchase) {
-                // ยกเลิกบิลสั่งซื้อเข้าคลังหลัก -> หักสต๊อกที่เพิ่มเข้าไปออก
-                entry.stockByBranch[targetBranch] = Math.max(0, curTarget - qty);
-              } else if (isBranchReq) {
-                // ยกเลิกบิลเบิกโอนสาขา -> หักจากสาขาปลายทาง และคืนเข้าสาขาเฉวง
-                entry.stockByBranch[targetBranch] = Math.max(0, curTarget - qty);
-                const curMain = entry.stockByBranch['เฉวง'] !== undefined
-                  ? Number(entry.stockByBranch['เฉวง']) || 0
-                  : getBranchStock(entry.prodData, 'เฉวง');
-                entry.stockByBranch['เฉวง'] = curMain + qty;
-              } else {
-                // ยกเลิกบิลขายปกติ -> คืนสต๊อกเข้าสาขา
-                entry.stockByBranch[targetBranch] = curTarget + qty;
-              }
-            }
-          } else if (item.type === 'usage' && item.id) {
-            courseDeltaMap.set(item.id, (courseDeltaMap.get(item.id) || 0) + (Number(item.qty) || 1));
-          } else if (item.type === 'claim_item') {
-            const courseId = item.courseId;
-            const cleanClaimName = String(item.itemName || item.name || '').replace('[เบิกของแถม]', '').trim();
-            const qty = Number(item.qty) || 1;
-            
-            // Restore product stock if it was a physical product
-            const prod = (item.linkedProductId && products.find(p => p.id === item.linkedProductId)) ||
-              findAutoMatchedProduct(cleanClaimName, products) ||
-              products.find(p => String(getFuzzyKey(p, ["ชื่อสินค้า", "col_2"]) || '').trim() === cleanClaimName) ||
-              products.find(p => {
-                const pName = String(getFuzzyKey(p, ["ชื่อสินค้า", "col_2"]) || '').trim();
-                return pName.length >= 3 && (cleanClaimName.includes(pName) || pName.includes(cleanClaimName));
-              });
-            if (prod) {
-              const entry = getWorkingStockObj(prod);
-              const curTarget = entry.stockByBranch[targetBranch] !== undefined
-                ? Number(entry.stockByBranch[targetBranch]) || 0
-                : getBranchStock(entry.prodData, targetBranch);
-              entry.stockByBranch[targetBranch] = curTarget + qty;
-            }
-
-            // Restore claimedItems on course
-            if (courseId) {
-              const courseRef = doc(getCol('courses'), courseId);
-              const courseSnap = await getDoc(courseRef);
-              if (courseSnap.exists()) {
-                const cData = courseSnap.data();
-                let curClaimed = [...(cData.claimedItems || [])];
-                for (let i = 0; i < qty; i++) {
-                  const idx = curClaimed.lastIndexOf(cleanClaimName) !== -1
-                    ? curClaimed.lastIndexOf(cleanClaimName)
-                    : curClaimed.findIndex(c => c && (c.includes(cleanClaimName) || cleanClaimName.includes(c)));
-                  if (idx !== -1) curClaimed.splice(idx, 1);
-                }
-                batch.update(courseRef, { claimedItems: curClaimed });
-              }
-            }
-          }
-        }
-
-        for (const [, entry] of prodStockCache.entries()) {
-          batch.set(entry.ref, { stock_by_branch: entry.stockByBranch }, { merge: true });
-        }
-
-        for (const [courseId, restoreQty] of courseDeltaMap.entries()) {
-          const courseRef = doc(getCol('courses'), courseId);
-          const courseSnap = await getDoc(courseRef);
-          if (courseSnap.exists()) {
-            const cData = courseSnap.data();
-            const currentUsed = Number(cData['ครั้งที่ใช้'] || 0);
-            const currentRemain = Number(cData['ครั้งที่เหลือดิบ'] || 0);
-            batch.update(courseRef, {
-              "ครั้งที่ใช้": String(Math.max(0, currentUsed - restoreQty)),
-              "ครั้งที่เหลือดิบ": String(currentRemain + restoreQty)
-            });
-          }
-        }
+      let detailMsg = `ยกเลิกบิล ${order.orderNo} สำเร็จ`;
+      if (res.restoredCoursesCount > 0) {
+        detailMsg += ` (คืนสิทธิ์คอร์สแล้ว ${res.restoredCoursesCount} รายการ)`;
       }
-
-      if (order.appliedVoucherId) {
-        batch.set(doc(getCol('coupons'), order.appliedVoucherId), { isUsed: false, usedAt: null }, { merge: true });
-      }
-
-      if (order.orderNo) {
-        const histQuery1 = query(getCol('histories'), where('หมายเลขคำสั่งซื้อ', '==', order.orderNo));
-        const histQuery2 = query(getCol('histories'), where('อ้างอิง', '==', order.orderNo));
-        const [histSnap1, histSnap2] = await Promise.all([getDocs(histQuery1), getDocs(histQuery2)]);
-        const seenHistIds = new Set();
-        [...histSnap1.docs, ...histSnap2.docs].forEach(docSnap => {
-          if (seenHistIds.has(docSnap.id)) return;
-          seenHistIds.add(docSnap.id);
-          batch.update(doc(getCol('histories'), docSnap.id), { "สถานะ": "ยกเลิก", isCancelled: true });
-        });
-
-        const qCourses1 = query(getCol('courses'), where('หมายเลขคำสั่งซื้อ', '==', order.orderNo));
-        const qCourses2 = query(getCol('courses'), where('orderNo', '==', order.orderNo));
-        const qCourses3 = query(getCol('courses'), where('refOrderNo', '==', order.orderNo));
-        const [cSnap1, cSnap2, cSnap3] = await Promise.all([getDocs(qCourses1), getDocs(qCourses2), getDocs(qCourses3)]);
-        const seenCourseIds = new Set();
-        [...cSnap1.docs, ...cSnap2.docs, ...cSnap3.docs].forEach(docSnap => {
-          if (!seenCourseIds.has(docSnap.id)) {
-            seenCourseIds.add(docSnap.id);
-            batch.update(doc(getCol('courses'), docSnap.id), { "สถานะ": "ยกเลิก" });
-          }
-        });
-
-        // 🌟 ยกเลิกรายการค่ามือใน service_logs ที่ผูกกับบิลนี้ด้วย
-        try {
-          const srvLogsQuery = query(getCol('service_logs'), where('note', '==', `POS: ${order.orderNo}`));
-          const srvLogsSnap = await getDocs(srvLogsQuery);
-          srvLogsSnap.docs.forEach(docSnap => {
-             batch.update(doc(getCol('service_logs'), docSnap.id), { 
-               "สถานะ": "ยกเลิก", 
-               status: "ยกเลิก", 
-               isCancelled: true,
-               cancelledAt: new Date().toISOString()
-             });
-          });
-        } catch (srvErr) {
-          console.warn("Could not cancel linked service logs:", srvErr);
-        }
-      }
-
-      await batch.commit();
-
-      // Send LINE notification for cancellation
-      try {
-        const cleanPhone = (p) => String(p || '').replace(/\D/g, '');
-        const targetPhone = cleanPhone(order.customerPhone);
-        
-        if (targetPhone.length > 5) { // Ensure it's a valid phone
-          const custSnap = await getDocs(getCol('customers'));
-          const targetCustomer = custSnap.docs.map(d => ({id: d.id, ...d.data()}))
-            .find(c => cleanPhone(c.computedPhone || c["เบอร์โทร"] || c.col_3) === targetPhone);
-          
-          if (targetCustomer && targetCustomer.lineUid) {
-             await sendOrderLineNotification(order, 'ยกเลิก', targetCustomer.lineUid);
-             showToast(`ส่งแจ้งเตือนยกเลิกไปที่ LINE ลูกค้าสำเร็จ`);
-          } else {
-             console.warn("No LINE UID found for this customer phone:", targetPhone);
-          }
-        }
-      } catch (err) {
-        console.error("Failed to send cancel notification", err);
-      }
-
-      showToast(`ยกเลิกบิล ${order.orderNo} สำเร็จ`, 'success');
+      showToast(detailMsg, 'success');
       fetchOrders();
     } catch (err) {
       console.error(err);
-      showToast('เกิดข้อผิดพลาดในการยกเลิกบิล', 'error');
+      showToast(err.message || 'เกิดข้อผิดพลาดในการยกเลิกบิล', 'error');
+    } finally {
+      setCancellingId(null);
     }
-    setCancellingId(null);
   };
 
   if (!isOpen) return null;
@@ -632,7 +465,7 @@ export default function SalesHistoryModal({
           ) : (
             <div className="space-y-3">
               {displayedOrders.map(order => {
-                const isCancelled = order.status === 'ยกเลิก';
+                const isCancelled = order.status === 'ยกเลิก' || order['สถานะ'] === 'ยกเลิก' || order.status === 'cancelled' || order.isCancelled === true;
                 const canCancel = !isCancelled;
                 
                 return (

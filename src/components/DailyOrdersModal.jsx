@@ -3,7 +3,7 @@ import {
   X, Search, Receipt, FileText, Printer, ArrowLeft, 
   ExternalLink, CheckCircle, Clock, User, Phone, 
   CreditCard, Banknote, Smartphone, ShoppingBag, Eye,
-  Tag, Download, Sparkles, Filter
+  Tag, Download, Sparkles, Filter, Trash2
 } from 'lucide-react';
 import { 
   extractIsoDate, 
@@ -13,6 +13,7 @@ import {
   parsePaymentBreakdown 
 } from './DailySalesBannerChart';
 import { normalizeBranchName, parseNumber } from '../utils/parse';
+import { cancelOrderAndRevertAll } from '../utils/orderCancellation';
 
 const THAI_MONTHS_FULL = [
   'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
@@ -31,6 +32,26 @@ export default function DailyOrdersModal({
   const [searchTerm, setSearchTerm] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('all');
   const [selectedReceiptOrder, setSelectedReceiptOrder] = useState(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState(null);
+
+  const handleCancelOrder = async (order) => {
+    if (!window.confirm(`คุณแน่ใจหรือไม่ว่าต้องการยกเลิกบิล #${order.orderNo || order.id}?\n(การกระทำนี้จะคืนสต๊อกสินค้า สิทธิ์คอร์ส และเครดิตที่ถูกหักไปทั้งหมด)`)) return;
+    setCancellingOrderId(order.id);
+    try {
+      const res = await cancelOrderAndRevertAll({
+        order,
+        globalBranch: branch || 'เฉวง'
+      });
+      alert(`ยกเลิกบิล #${order.orderNo || order.id} สำเร็จ!\nระบบได้คืนสต๊อกสินค้า สิทธิ์คอร์ส และเครดิตกลับสู่สถานะเดิมเรียบร้อยแล้ว`);
+      order.status = 'ยกเลิก';
+      order.isCancelled = true;
+    } catch (err) {
+      console.error(err);
+      alert(err.message || 'เกิดข้อผิดพลาดในการยกเลิกบิล');
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
 
   // Thai Date Label
   const thaiDateLabel = useMemo(() => {
@@ -486,7 +507,7 @@ export default function DailyOrdersModal({
                       )}
                     </div>
 
-                    {/* Right: Print Receipt Button */}
+                    {/* Right: Print Receipt & Cancel Buttons */}
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -497,6 +518,23 @@ export default function DailyOrdersModal({
                         <Printer size={13} />
                         <span>พิมพ์ใบเสร็จ</span>
                       </button>
+
+                      {!order.isCancelled && order.status !== 'ยกเลิก' && (
+                        <button
+                          type="button"
+                          disabled={cancellingOrderId === order.id}
+                          onClick={() => handleCancelOrder(order)}
+                          className="flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-950/40 hover:bg-rose-600 text-rose-300 hover:text-white rounded-xl text-xs font-bold border border-rose-500/40 hover:border-rose-500 transition-all active:scale-95 cursor-pointer shadow-sm"
+                          title="ยกเลิกบิลนี้ และคืนสต๊อก/สิทธิ์คอร์ส/เครดิตกลับทั้งหมด"
+                        >
+                          {cancellingOrderId === order.id ? (
+                            <span className="animate-spin rounded-full h-3 w-3 border-b-2 border-white"></span>
+                          ) : (
+                            <Trash2 size={13} />
+                          )}
+                          <span>{cancellingOrderId === order.id ? 'กำลังยกเลิก...' : 'ยกเลิกบิล'}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
