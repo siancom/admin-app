@@ -137,6 +137,7 @@ import IShipBookingModal from './components/IShipBookingModal';
 import ShippingLabelModal from './components/ShippingLabelModal';
 import CoursePrintModal from './components/CoursePrintModal';
 import MemberCardPrintModal from './components/MemberCardPrintModal';
+import MemberCardViewModal from './components/MemberCardViewModal';
 import CloseCourseModal from './components/CloseCourseModal';
 import CourseDataInspectorModal from './components/CourseDataInspectorModal';
 import AddressManagerModal from './components/AddressManagerModal';
@@ -571,6 +572,7 @@ export default function App() {
   const [selectedCoursesForPrint, setSelectedCoursesForPrint] = useState([]);
   const [closeCourseModalData, setCloseCourseModalData] = useState({ isOpen: false, course: null });
   const [inspectorCourse, setInspectorCourse] = useState(null);
+  const [selectedAccumCardCustomer, setSelectedAccumCardCustomer] = useState(null);
 
   const [bookingTicket, setBookingTicket] = useState(null);
   const [rescheduleBookingModal, setRescheduleBookingModal] = useState({
@@ -9861,11 +9863,10 @@ const flexMessage = {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setSelectedCustomer(customer);
-                                setIsPrintMode(true);
+                                setSelectedAccumCardCustomer(customer);
                               }}
-                              className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition-all flex items-center gap-1 active:scale-95 shadow-2xs"
-                              title="ดู / พิมพ์บัตรสะสมยอด"
+                              className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition-all flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
+                              title="คลิกเพื่อดูหลังบัตรสะสมยอด (ตารางสะสมยอดสินค้า)"
                             >
                               <FileText size={12} className="text-teal-600" />
                               <span>บัตรสะสมยอด</span>
@@ -11216,6 +11217,9 @@ const flexMessage = {
                         }} className="p-1.5 sm:p-2.5 bg-blue-500 hover:bg-blue-600 transition-colors text-white shadow-sm flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-full cursor-pointer" title="จัดการวงเงินเครดิต">
                             <Wallet size={14} className="sm:w-4 sm:h-4"/><span className="text-[10px] sm:text-[11px] font-bold tracking-wider hidden sm:inline">จัดการวงเงินเครดิต</span>
                         </button>
+                        <button onClick={() => setSelectedAccumCardCustomer(selectedCustomer)} className="p-1.5 sm:p-2.5 bg-teal-600 hover:bg-teal-700 transition-colors text-white shadow-sm flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-full cursor-pointer" title="ดูหลังบัตรสะสมยอด (ตารางสะสมยอดสินค้า)">
+                            <FileText size={14} className="sm:w-4 sm:h-4"/><span className="text-[10px] sm:text-[11px] font-bold tracking-wider hidden sm:inline">บัตรสะสมยอด</span>
+                        </button>
                         <button onClick={() => handleOpenEditCustomer(selectedCustomer)} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="แก้ไขข้อมูลลูกค้า"><PenTool size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
                         <button onClick={handleOpenSelectPrint} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="พิมพ์ใบคอร์สหลายใบ"><Printer size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
                         <button onClick={handlePrintView} className="w-8 h-8 sm:w-9 sm:h-9 bg-white/20 rounded-full hover:bg-white/30 transition-colors text-white shadow-sm flex items-center justify-center shrink-0 cursor-pointer" title="พิมพ์ประวัติ/บัตรสมาชิก"><FileText size={14} className="sm:w-[17px] sm:h-[17px]"/></button>
@@ -11284,12 +11288,26 @@ const flexMessage = {
 
                     {/* ขวา: ยอดสะสม 2 กล่อง แยกฝั่งชัดเจน สวยงาม ไม่ทับข้อความ */}
                     <div className="grid grid-cols-2 gap-2 sm:gap-2.5 shrink-0 w-full lg:w-auto mt-1 lg:mt-0">
-                        <div className="bg-orange-500/25 backdrop-blur-md border border-orange-400/30 rounded-2xl p-2 sm:p-2.5 text-center min-w-[110px] sm:min-w-[130px] shadow-md">
-                            <p className="text-[9px] sm:text-[10px] text-orange-100 uppercase tracking-wider font-bold mb-0.5">สะสมสินค้า (VIP)</p>
+                        <div 
+                          onClick={() => setSelectedAccumCardCustomer(selectedCustomer)}
+                          className="bg-orange-500/25 hover:bg-orange-500/35 transition-all cursor-pointer backdrop-blur-md border border-orange-400/30 rounded-2xl p-2 sm:p-2.5 text-center min-w-[110px] sm:min-w-[130px] shadow-md hover:scale-105 active:scale-95 group/acc"
+                          title="แตะเพื่อดูหลังบัตรสะสมยอด (ตารางสะสมยอดสินค้า)"
+                        >
+                            <p className="text-[9px] sm:text-[10px] text-orange-100 uppercase tracking-wider font-bold mb-0.5 flex items-center justify-center gap-0.5">
+                              <span>สะสมสินค้า (VIP)</span>
+                              <FileText size={10} className="opacity-70 group-hover/acc:opacity-100" />
+                            </p>
                             <p className="text-sm sm:text-lg lg:text-xl font-black text-white drop-shadow-sm">฿{selectedCustomer.productAccumulatedAmount?.toLocaleString() || "0"}</p>
                         </div>
-                        <div className="bg-white/15 backdrop-blur-md border border-white/20 rounded-2xl p-2 sm:p-2.5 text-center min-w-[110px] sm:min-w-[130px] shadow-md">
-                            <p className="text-[9px] sm:text-[10px] text-white/80 uppercase tracking-wider font-bold mb-0.5">สะสมรวม (ทั้งหมด)</p>
+                        <div 
+                          onClick={() => setSelectedAccumCardCustomer(selectedCustomer)}
+                          className="bg-white/15 hover:bg-white/25 transition-all cursor-pointer backdrop-blur-md border border-white/20 rounded-2xl p-2 sm:p-2.5 text-center min-w-[110px] sm:min-w-[130px] shadow-md hover:scale-105 active:scale-95 group/acc"
+                          title="แตะเพื่อดูหลังบัตรสะสมยอด (ตารางสะสมยอดสินค้า)"
+                        >
+                            <p className="text-[9px] sm:text-[10px] text-white/80 uppercase tracking-wider font-bold mb-0.5 flex items-center justify-center gap-0.5">
+                              <span>สะสมรวม (ทั้งหมด)</span>
+                              <FileText size={10} className="opacity-70 group-hover/acc:opacity-100" />
+                            </p>
                             <p className="text-sm sm:text-lg lg:text-xl font-black text-white drop-shadow-sm">฿{selectedCustomer.realAccumulatedAmount?.toLocaleString() || "0"}</p>
                         </div>
                     </div>
@@ -13404,6 +13422,22 @@ const flexMessage = {
         onDeductCredit={handleDeductCredit}
         onSearchCustomer={handleSearchCustomerForTransfer}
       />
+
+      {/* 🌟 หน้าต่างดูบัตรสะสมยอดลูกค้า (ดูหน้าบัตร / หลังบัตร - ตารางสะสมยอดซื้อสินค้า) 🌟 */}
+      {selectedAccumCardCustomer && (
+        <MemberCardViewModal
+          isOpen={Boolean(selectedAccumCardCustomer)}
+          customer={selectedAccumCardCustomer}
+          products={products}
+          shopName={appSettings?.shopName || 'IrisCare Clinic'}
+          globalBranch={globalBranch || 'สาขาเฉวง'}
+          onClose={() => setSelectedAccumCardCustomer(null)}
+          onOpenPrint={(cust) => {
+            setSelectedCustomer(cust);
+            setIsPrintMode(true);
+          }}
+        />
+      )}
 
       {/* Add Product Modal */}
       <ModalWrapper isOpen={isAddProductOpen} onClose={() => setIsAddProductOpen(false)} title="เพิ่มสินค้าใหม่" icon={Package} colorClass="bg-orange-100 text-orange-600">
