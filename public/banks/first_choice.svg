@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <rect width="200" height="200" rx="40" fill="#00519e"/>
+  <path d="M25 40 L175 40 L155 160 L45 160 Z" fill="#ffcb05" opacity="0.15"/>
+  <circle cx="100" cy="70" r="32" fill="#ffcb05"/>
+  <path d="M85 70 L95 80 L118 58" stroke="#00519e" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="100" y="128" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="900" font-size="20" text-anchor="middle" letter-spacing="1">FIRST</text>
+  <text x="100" y="152" fill="#ffcb05" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-weight="900" font-size="19" text-anchor="middle" letter-spacing="1">CHOICE</text>
+</svg>
