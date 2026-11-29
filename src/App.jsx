@@ -9631,7 +9631,16 @@ const flexMessage = {
                 <div className="space-y-6 pb-10">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
                     {filteredCustomers.slice(0, customerLimit).map((customer, idx) => {
-                      const activeCourses = (getCustomerCourses(customer.computedPhone) || []).filter(c => !c.isClosed && (Number(c.computedRemainQty || 0) > 0 || Number(c.computedRemainCredit || 0) > 0));
+                      const allPurchasedCourses = getCustomerCourses(customer.computedPhone) || [];
+                      const totalPendingDebt = allPurchasedCourses.reduce((sum, c) => sum + (Number(c.computedPendingAmount) || 0), 0);
+                      const sortedCustomerCourses = [...allPurchasedCourses].sort((a, b) => {
+                        const pendingA = Number(a.computedPendingAmount) || 0;
+                        const pendingB = Number(b.computedPendingAmount) || 0;
+                        if (pendingB !== pendingA) return pendingB - pendingA;
+                        const remainA = (Number(a.computedRemainQty) || 0) + (Number(a.computedRemainCredit) || 0);
+                        const remainB = (Number(b.computedRemainQty) || 0) + (Number(b.computedRemainCredit) || 0);
+                        return remainB - remainA;
+                      });
                       return (
                        <div key={customer.id || idx} className={`bg-white border border-gray-100 rounded-[24px] p-5 shadow-sm hover:shadow-lg transition-all cursor-pointer flex flex-col relative overflow-hidden group ${customer.isApproved ? "ring-2 ring-orange-100" : ""}`} onClick={() => setSelectedCustomer(customer)}>
                           <div className={`absolute top-0 left-0 w-1.5 h-full ${customer.isApproved ? "bg-gradient-to-b from-amber-400 to-orange-500" : customer.createdAtTimestamp > 0 ? "bg-gradient-to-b from-emerald-400 to-teal-500" : "bg-gradient-to-b from-indigo-400 to-purple-500"}`}></div>
@@ -9694,6 +9703,12 @@ const flexMessage = {
                                           {customer.membershipCardNo}
                                       </div>
                                   )}
+                                  {totalPendingDebt > 0 && (
+                                      <div className="text-[10px] px-2 py-0.5 rounded-md font-black bg-rose-50 text-rose-700 border border-rose-300 flex items-center shadow-2xs">
+                                          <AlertCircle size={10} className="mr-1 text-rose-600 shrink-0" />
+                                          ค้างชำระ ฿{totalPendingDebt.toLocaleString()}
+                                      </div>
+                                  )}
                                   {customer.hasMoleHistory && (
                                       <div className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-teal-50 text-teal-600 border border-teal-100 flex items-center">
                                           <Sparkles size={10} className="mr-1" /> จี้ไฝ
@@ -9701,42 +9716,84 @@ const flexMessage = {
                                   )}
                               </div>
 
-                              {/* 📦 รายการคอร์สคงเหลือ */}
+                              {/* 📦 รายการคอร์สที่ซื้อทั้งหมด */}
                               <div className="my-2.5 pt-2 border-t border-dashed border-gray-100">
                                   <div className="flex items-center justify-between text-[11px] mb-1.5">
-                                      <span className="font-bold text-gray-600 flex items-center gap-1">
-                                          <Package size={12} className="text-indigo-500" /> คอร์สคงเหลือ
+                                      <span className="font-bold text-gray-700 flex items-center gap-1">
+                                          <Package size={12} className="text-indigo-600" /> คอร์สที่ซื้อ ({sortedCustomerCourses.length})
                                       </span>
-                                      <span className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${activeCourses.length > 0 ? "bg-indigo-50 text-indigo-600 border border-indigo-100" : "bg-gray-100 text-gray-400"}`}>
-                                          {activeCourses.length} รายการ
-                                      </span>
+                                      <div className="flex items-center gap-1">
+                                          {totalPendingDebt > 0 && (
+                                              <span className="text-[9.5px] font-black text-rose-600 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-md flex items-center gap-1">
+                                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse"></span>
+                                                  ค้าง ฿{totalPendingDebt.toLocaleString()}
+                                              </span>
+                                          )}
+                                          <span className={`text-[10px] font-black px-1.5 py-0.2 rounded-full ${sortedCustomerCourses.length > 0 ? "bg-indigo-50 text-indigo-600 border border-indigo-100" : "bg-gray-100 text-gray-400"}`}>
+                                              {sortedCustomerCourses.length} รายการ
+                                          </span>
+                                      </div>
                                   </div>
-                                  {activeCourses.length > 0 ? (
-                                      <div className="space-y-1 max-h-24 overflow-y-auto custom-scrollbar pr-0.5">
-                                          {activeCourses.slice(0, 3).map((c, cIdx) => {
+                                  {sortedCustomerCourses.length > 0 ? (
+                                      <div className="space-y-1.5 max-h-36 overflow-y-auto custom-scrollbar pr-0.5">
+                                          {sortedCustomerCourses.slice(0, 5).map((c, cIdx) => {
                                               const cName = c.computedCourseName || String(getFuzzyKey(c, ["ชื่อคอส", "ชื่อคอร์ส", "col_8"]) || "คอร์ส");
+                                              const totalQty = Number(c.computedTotalQty || 0);
                                               const remainQty = Number(c.computedRemainQty || 0);
                                               const remainCredit = Number(c.computedRemainCredit || 0);
+                                              const pendingAmt = Number(c.computedPendingAmount || 0);
+                                              const hasPending = pendingAmt > 0;
+                                              const isCompleted = remainQty <= 0 && remainCredit <= 0;
+
                                               return (
-                                                  <div key={c.id || cIdx} className="flex items-center justify-between bg-slate-50 hover:bg-indigo-50/50 px-2 py-1 rounded-lg text-[10px] transition-colors border border-gray-100 gap-1.5">
-                                                      <span className="font-semibold text-gray-800 truncate" title={cName}>
-                                                          {cName}
-                                                      </span>
-                                                      <span className="font-black text-indigo-600 whitespace-nowrap bg-white px-1.5 py-0.5 rounded border border-indigo-100 shadow-2xs text-[10px] shrink-0">
-                                                          {remainQty > 0 ? `เหลือ ${remainQty} ครั้ง` : `เครดิต ฿${remainCredit.toLocaleString()}`}
-                                                      </span>
+                                                  <div 
+                                                      key={c.id || cIdx} 
+                                                      className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-[10px] transition-colors border gap-1.5 ${
+                                                          hasPending 
+                                                              ? 'bg-rose-50/80 border-rose-200 hover:bg-rose-100/70 shadow-2xs' 
+                                                              : isCompleted 
+                                                                  ? 'bg-slate-50/70 border-slate-100 opacity-80' 
+                                                                  : 'bg-slate-50 hover:bg-indigo-50/50 border-gray-100'
+                                                      }`}
+                                                  >
+                                                      <div className="flex items-center gap-1 min-w-0 flex-1">
+                                                          <span className="font-bold text-gray-800 truncate" title={cName}>
+                                                              {cName}
+                                                          </span>
+                                                      </div>
+
+                                                      <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                                                          {hasPending && (
+                                                              <span className="font-black text-rose-600 bg-white border border-rose-300 px-1.5 py-0.5 rounded-md shadow-2xs text-[9.5px] whitespace-nowrap">
+                                                                  ค้าง ฿{pendingAmt.toLocaleString()}
+                                                              </span>
+                                                          )}
+                                                          {remainQty > 0 ? (
+                                                              <span className="font-black text-indigo-600 whitespace-nowrap bg-white px-1.5 py-0.5 rounded-md border border-indigo-100 shadow-2xs text-[10px]">
+                                                                  {totalQty > 0 ? `เหลือ ${remainQty}/${totalQty} ครั้ง` : `เหลือ ${remainQty} ครั้ง`}
+                                                              </span>
+                                                          ) : remainCredit > 0 ? (
+                                                              <span className="font-black text-amber-600 whitespace-nowrap bg-white px-1.5 py-0.5 rounded-md border border-amber-100 shadow-2xs text-[10px]">
+                                                                  เครดิต ฿{remainCredit.toLocaleString()}
+                                                              </span>
+                                                          ) : (
+                                                              <span className="font-bold text-gray-400 whitespace-nowrap bg-gray-100 px-1.5 py-0.5 rounded-md text-[9px]">
+                                                                  {c.isClosed ? 'ปิดคอร์สแล้ว' : 'ใช้ครบแล้ว'}
+                                                              </span>
+                                                          )}
+                                                      </div>
                                                   </div>
                                               );
                                           })}
-                                          {activeCourses.length > 3 && (
-                                              <p className="text-[9px] text-indigo-500 text-center font-bold mt-1 bg-indigo-50/50 py-0.5 rounded">
-                                                  + มีอีก {activeCourses.length - 3} รายการ (แตะเพื่อดูทั้งหมด)
+                                          {sortedCustomerCourses.length > 5 && (
+                                              <p className="text-[9px] text-indigo-600 text-center font-bold mt-1 bg-indigo-50/60 py-0.5 rounded-lg">
+                                                  + มีอีก {sortedCustomerCourses.length - 5} คอร์ส (แตะเพื่อดูทั้งหมด)
                                               </p>
                                           )}
                                       </div>
                                   ) : (
-                                      <p className="text-[10px] text-gray-400 italic bg-gray-50/70 px-2 py-1 rounded-lg text-center border border-gray-100/60">
-                                          ไม่มีคอร์สคงเหลือ
+                                      <p className="text-[10px] text-gray-400 italic bg-gray-50/70 px-2 py-1.5 rounded-lg text-center border border-gray-100/60">
+                                          ยังไม่มีประวัติการซื้อคอร์ส
                                       </p>
                                   )}
                               </div>
