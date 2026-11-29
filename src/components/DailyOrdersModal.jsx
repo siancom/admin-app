@@ -418,6 +418,11 @@ export default function DailyOrdersModal({
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap">
+                      {(Number(order.splitPayment?.credit || 0) > 0 || order.isCreditRequisition) && (
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-purple-950/60 text-purple-300 border border-purple-500/30">
+                          💳 เบิกเครดิต ฿{(Number(order.splitPayment?.credit || order.creditPaidAmount || 0)).toLocaleString()} (฿0)
+                        </span>
+                      )}
                       {breakdown.transfer > 0 && (
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-cyan-950/60 text-cyan-300 border border-cyan-500/30">
                           📱 โอน ฿{breakdown.transfer.toLocaleString()}

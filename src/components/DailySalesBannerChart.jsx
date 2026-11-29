@@ -167,7 +167,10 @@ export const getEffectiveOrderPrice = (o) => {
   if (isShopeeOrder(o) && o?.shopeeNetReceived !== undefined && o?.shopeeNetReceived !== '') {
     return parseNumber(o.shopeeNetReceived);
   }
-  return parseNumber(o?.price ?? o?.total ?? o?.totalPrice ?? o?.netPrice ?? 0);
+  const rawPrice = parseNumber(o?.price ?? o?.total ?? o?.totalPrice ?? o?.netPrice ?? 0);
+  const creditPaid = parseNumber(o?.splitPayment?.credit || o?.creditPaidAmount || 0);
+  if (creditPaid >= rawPrice && rawPrice > 0) return 0;
+  return Math.max(0, rawPrice - creditPaid);
 };
 
 export const parsePaymentBreakdown = (o) => {
@@ -194,6 +197,8 @@ export const parsePaymentBreakdown = (o) => {
         transfer += parseNumber(trimmed.replace('โอนเงิน:', ''));
       } else if (trimmed.includes('COD') || trimmed.includes('ค้าง')) {
         cod += parseNumber(trimmed.replace(/[^0-9.]/g, ''));
+      } else if (trimmed.includes('เครดิต')) {
+        // ยอดเครดิตไม่รวมในกระแสเงินสด/ยอดขาย
       } else {
         other += parseNumber(trimmed.replace(/[^0-9.]/g, ''));
       }

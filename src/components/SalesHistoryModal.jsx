@@ -644,6 +644,9 @@ export default function SalesHistoryModal({
                           {(order.transactionType === 'store_use' || order.isStoreUse || (order.courseName || '').includes('[เบิกใช้')) && (
                             <span className="bg-purple-100 text-purple-700 px-2 py-0.5 rounded text-xs font-bold border border-purple-200">เบิกใช้ในร้าน</span>
                           )}
+                          {((Number(order.splitPayment?.credit || order.creditPaidAmount || 0) >= Number(order.price) && Number(order.price) > 0) || order.isCreditRequisition || order.isCreditPaid || (Number(order.splitPayment?.credit || 0) > 0 && Number(order.price) === 0)) && (
+                            <span className="bg-purple-100 text-purple-700 px-2 py-0.5 rounded text-xs font-bold border border-purple-200">เบิกใช้เครดิต (฿0)</span>
+                          )}
                           {isCancelled ? (
                             <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-bold border border-red-200">ยกเลิกแล้ว</span>
                           ) : (
@@ -675,13 +678,29 @@ export default function SalesHistoryModal({
                       
                       <div className="flex flex-col items-end justify-between shrink-0 border-l border-slate-100 pl-4">
                          <div className="text-right mb-4">
-                           <div className="text-sm text-slate-500">ยอดรวม</div>
-                           <div className={`text-2xl font-black ${isCancelled ? 'text-red-500 line-through' : 'text-indigo-600'}`}>฿{Number(order.price).toLocaleString()}</div>
-                           {viewMode === 'sales' && !isCancelled && order.totalCost !== undefined && (
-                              <div className="text-xs font-bold text-emerald-600 mt-1 bg-emerald-50 px-2 py-0.5 rounded inline-block border border-emerald-100">
-                                 กำไร: ฿{(Number(order.price) - Number(order.totalCost)).toLocaleString()}
-                              </div>
-                           )}
+                           {(() => {
+                             const orderCredit = Number(order.splitPayment?.credit || order.creditPaidAmount || 0);
+                             const isCreditPaidBill = (orderCredit >= Number(order.price) && Number(order.price) > 0) || order.isCreditRequisition || order.isCreditPaid || (orderCredit > 0 && Number(order.price) === 0);
+                             const displayOrderPrice = isCreditPaidBill ? 0 : Math.max(0, Number(order.price) - orderCredit);
+                             return (
+                               <>
+                                 <div className="text-sm text-slate-500">{isCreditPaidBill ? 'ยอดชำระ' : 'ยอดรวม'}</div>
+                                 <div className={`text-2xl font-black ${isCancelled ? 'text-red-500 line-through' : isCreditPaidBill ? 'text-purple-600' : 'text-indigo-600'}`}>
+                                   ฿{displayOrderPrice.toLocaleString()}
+                                 </div>
+                                 {isCreditPaidBill && (
+                                   <div className="text-[11px] font-bold text-purple-600 mt-0.5">
+                                     เบิกเครดิต ฿{(orderCredit || Number(order.originalPrice || order.price)).toLocaleString()}
+                                   </div>
+                                 )}
+                                 {viewMode === 'sales' && !isCancelled && !isCreditPaidBill && order.totalCost !== undefined && (
+                                   <div className="text-xs font-bold text-emerald-600 mt-1 bg-emerald-50 px-2 py-0.5 rounded inline-block border border-emerald-100">
+                                     กำไร: ฿{(Number(displayOrderPrice) - Number(order.totalCost)).toLocaleString()}
+                                   </div>
+                                 )}
+                               </>
+                             );
+                           })()}
                          </div>
                          
                          <div className="flex flex-col gap-2 w-full sm:w-auto">

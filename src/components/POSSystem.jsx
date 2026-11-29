@@ -3238,7 +3238,7 @@ export default function POSSystem({
              orderTotal = parseNumber(o.shopeeNetReceived);
          }
          // 🌟 หักยอดเครดิตที่ใช้ในบิลนี้ เพื่อไม่นับรวมเป็นยอดขายสินค้า/คอร์สรายวัน (ตัดสต็อก แต่ไม่เพิ่มยอดขายรายวัน)
-         const orderCredit = parseNumber(o.splitPayment?.credit || 0);
+         const orderCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
          const nonCreditOrderTotal = Math.max(0, orderTotal - orderCredit);
 
          let pSum = 0;
@@ -3270,14 +3270,18 @@ export default function POSSystem({
          courseSalesAmt += cSum;
          manualSalesAmt += mSum;
          
+         const isFullyCredit = (orderCredit >= parseNumber(o.price) && parseNumber(o.price) > 0) || o.isCreditRequisition || o.isCreditPaid;
+         const displayAmt = isFullyCredit ? 0 : Math.max(0, parseNumber(o.price) - orderCredit);
+
          allSalesDetails.push({
              id: o.id || Math.random().toString(),
              orderNo: o.orderNo || '-',
              time: new Date(o.createdAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }),
              customer: o.customerName || getFuzzyKey(o, ["ชื่อลูกค้า", "ลูกค้า", "customer"]) || 'ลูกค้าทั่วไป',
              details: tItems.length > 0 ? tItems : [{ name: 'สินค้า/บริการ', qty: 1 }],
-             amount: parseNumber(o.price),
-             paymentStr: paymentStr
+             amount: displayAmt,
+             paymentStr: isFullyCredit ? (paymentStr || 'เบิกใช้เครดิต (฿0)') : paymentStr,
+             isCreditRequisition: isFullyCredit
          });
       }
     });
@@ -4540,6 +4544,7 @@ export default function POSSystem({
           if (item.actionType === 'owner_purchase') historyType = "สั่งซื้อสินค้าเข้าสต๊อก (PO)";
           else if (item.actionType === 'branch_requisition') historyType = "เบิกสินค้าจากศูนย์ใหญ่";
           else if (item.actionType === 'store_use' || isStoreUseTransaction) historyType = "เบิกใช้ภายในร้าน";
+          else if (isFullyCreditPaid) historyType = "เบิกสินค้า (ใช้เครดิต)";
 
           const isInternalRequisition = item.actionType === 'owner_purchase' || item.actionType === 'branch_requisition' || item.actionType === 'store_use' || isStoreUseTransaction;
 
@@ -4557,11 +4562,12 @@ export default function POSSystem({
             "สถานะ": "เรียบร้อย",
             "สินค้า": item.name,
             "จำนวน": String(item.qty),
-            "ยอดเงิน": (item.actionType === 'store_use' || isStoreUseTransaction) ? "0" : String(itemTotalVal),
+            "ยอดเงิน": (item.actionType === 'store_use' || isStoreUseTransaction || isFullyCreditPaid) ? "0" : String(itemCommissionBase),
+            "originalPrice": String(itemTotalVal),
             "productCommissionBase": String(itemCommissionBase),
             "creditPaidAmount": String(itemCreditDeducted),
             "isCreditPaid": isFullyCreditPaid,
-            "noProductCommission": isInternalRequisition || itemCommissionBase <= 0,
+            "noProductCommission": isInternalRequisition || isFullyCreditPaid || itemCommissionBase <= 0,
             "สาขา": item.actionType === 'owner_purchase' ? 'เฉวง' : String(globalBranch || "เฉวง"),
             "หมายเหตุ": historyNote,
             "พนักงาน": effectiveStaff || paymentStaff || activeStaff?.name || 'พนักงาน'
@@ -5115,7 +5121,11 @@ export default function POSSystem({
         hasMemberCard: Boolean(selectedCustomer?.hasMemberCard || selectedCustomer?.isApproved || isVipCustomer),
         membershipStatus: (selectedCustomer?.hasMemberCard || selectedCustomer?.isApproved || isVipCustomer) ? "บัตรสมาชิก" : "ทั่วไป",
         courseName: itemsStr.join(', '), // Summarize items
-        price: String(isStoreUseTransaction ? 0 : (isOwnerZeroPay ? 0 : total)),
+        price: String(isStoreUseTransaction ? 0 : (isOwnerZeroPay ? 0 : (totalCreditUsedInBill >= total && total > 0 ? 0 : Math.max(0, total - totalCreditUsedInBill)))),
+        originalPrice: String(total),
+        creditPaidAmount: Number(totalCreditUsedInBill),
+        isCreditRequisition: Boolean(totalCreditUsedInBill >= total && total > 0),
+        isCreditPaid: Boolean(totalCreditUsedInBill >= total && total > 0),
         discount: String(isStoreUseTransaction ? 0 : (isOwnerZeroPay ? (Number(globalDiscount) + total) : globalDiscount)),
         promotionId: selectedPromotion || null,
         promoDiscount: String(promoDiscount),
@@ -5304,7 +5314,10 @@ export default function POSSystem({
         customerPhone: cPhone,
         items: effectiveCart,
         subtotal: isStoreUseTransaction ? 0 : subtotal,
-        total: isStoreUseTransaction ? 0 : total,
+        total: isStoreUseTransaction ? 0 : (totalCreditUsedInBill >= total && total > 0 ? 0 : Math.max(0, total - totalCreditUsedInBill)),
+        originalTotal: total,
+        creditPaid: totalCreditUsedInBill,
+        isCreditRequisition: Boolean(totalCreditUsedInBill >= total && total > 0),
         globalDiscount,
         appliedVoucherCode,
         promotionId: selectedPromotion || null,
@@ -12122,13 +12135,19 @@ export default function POSSystem({
             </div>
           )}
           <div className="flex justify-between font-bold text-sm mt-1">
-            <span>ยอดสุทธิ (Total):</span>
+            <span>{receiptData.isCreditRequisition ? 'ยอดชำระสุทธิ (ใช้เครดิต):' : 'ยอดสุทธิ (Total):'}</span>
             <span>{receiptData.total.toLocaleString()}</span>
           </div>
         </div>
 
         <div className="border-t border-dashed border-black pt-2 mb-4 text-xs space-y-1">
           <div className="font-bold mb-1">การชำระเงิน:</div>
+          {(receiptData.creditPaid > 0 || receiptData.splitPayment?.credit > 0) && (
+            <div className="flex justify-between font-bold text-purple-700">
+              <span>ใช้เครดิต:</span>
+              <span>{(receiptData.creditPaid || receiptData.splitPayment?.credit || 0).toLocaleString()}</span>
+            </div>
+          )}
           {receiptData.splitPayment?.cash > 0 && (
             <div className="flex justify-between">
               <span>เงินสด:</span>
@@ -13034,9 +13053,9 @@ export default function POSSystem({
                                <div className="text-xs">{t.details}</div>
                              )}
                            </td>
-                           <td className="border border-slate-300 p-2 text-right font-bold">{t.amount > 0 ? `฿${t.amount.toLocaleString()}` : '-'}</td>
+                           <td className="border border-slate-300 p-2 text-right font-bold">{t.amount > 0 ? `฿${t.amount.toLocaleString()}` : (t.isCreditRequisition || t.paymentStr?.includes('เครดิต') ? '฿0' : '-')}</td>
                            <td className="border border-slate-300 p-2 text-center">
-                             <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${t.paymentStr === 'ตัดคอร์ส' ? 'bg-fuchsia-100 text-fuchsia-700' : t.paymentStr?.includes('เงินสด') ? 'bg-emerald-100 text-emerald-700' : t.paymentStr?.includes('โอนเงิน') ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-700'}`}>
+                             <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${t.paymentStr === 'ตัดคอร์ส' ? 'bg-fuchsia-100 text-fuchsia-700' : (t.isCreditRequisition || t.paymentStr?.includes('เครดิต')) ? 'bg-purple-100 text-purple-700' : t.paymentStr?.includes('เงินสด') ? 'bg-emerald-100 text-emerald-700' : t.paymentStr?.includes('โอนเงิน') ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-700'}`}>
                                {t.paymentStr || '-'}
                              </span>
                            </td>
