@@ -4352,11 +4352,11 @@ export default function POSSystem({
       showToast('⚠️ ออเดอร์นี้ลูกค้าจ่ายเครดิตไปแล้วในแอป ฿' + appCreditPaidAmount.toLocaleString() + ' — ห้ามเลือก "ใช้เครดิต" ซ้ำ (เครดิตจะถูกหักสองครั้ง) กรุณาลดช่องเครดิตเป็น 0', 'error');
       return;
     }
-    if (totalCovered !== total && total > 0 && !isStoreUseTransaction) {
+    if (Math.abs(totalCovered - total) > 0.01 && total > 0 && !isStoreUseTransaction) {
       if (isOwnerDirectUsage && totalCovered === 0) {
         // สิทธิ์เจ้าของร้าน: ตรวจเช็คเบื้องต้นโดยไม่ได้ระบุยอดเงิน ให้ผ่านเป็นตรวจเช็คฟรี (฿0) ทันที
       } else if (!isOwnerDirectUsage) {
-        showToast(`ยอดชำระเงินไม่ตรงกับยอดสุทธิ (ขาดอีก ฿${(total - totalCovered).toLocaleString()})`);
+        showToast(`ยอดชำระเงินไม่ตรงกับยอดสุทธิ (ขาดอีก ฿${Math.round(total - totalCovered).toLocaleString()})`);
         return;
       }
     }
@@ -4426,7 +4426,7 @@ export default function POSSystem({
             "ชื่อลูกค้า": cName,
             "เบอร์โทร": cPhone,
             "cleanPhone": custCleanPhone,
-            "เลขที่ใบคอส": c.courseRefKey || String(getFuzzyKey(c, ["เลขที่ใบคอส", "col_3"])),
+            "เลขที่ใบคอส": c.courseRefKey || String(getFuzzyKey(c, ["เลขที่ใบคอส", "col_2"]) || getFuzzyKey(c, ["เลขที่ใบคอส", "col_3"]) || ''),
             "หมายเลขคำสั่งซื้อ": orderNo,
             "อ้างอิง": orderNo,
             "ประเภท": "เบิกใช้เครดิต",
@@ -4658,10 +4658,10 @@ export default function POSSystem({
             "รายการ": finalItemDescription,
             "จำนวน": String(finalQty),
             "สาขา": String(globalBranch || "สำนักงานใหญ่"),
-            "courseId": item.id,
-            "courseName": courseName,
-            "usedServices": selectedServicesList,
-            "พนักงาน": paymentStaff,
+            "courseId": item.id || '',
+            "courseName": courseName || '',
+            "usedServices": selectedServicesList || [],
+            "พนักงาน": paymentStaff || effectiveStaff || '',
             "courseUpdatedDirectly": true
           });
 
@@ -4709,38 +4709,41 @@ export default function POSSystem({
           }
 
           // Update course directly to cache the state
-          const courseId = item.originalItem.id;
-          const courseRef = doc(getCol('courses'), courseId);
-          const currentUsed = item.originalItem.computedUsedQty || 0;
-          const currentTotal = item.originalItem.computedTotalQty || 1;
-          const newUsed = currentUsed + finalQty;
-          const newRemain = Math.max(0, currentTotal - newUsed);
-          const newStatus = newRemain <= 0 ? "ใช้ครบแล้ว" : "ยังคงเหลือ";
+          const courseId = item.originalItem?.id || item.id;
+          if (courseId) {
+            const courseRef = doc(getCol('courses'), courseId);
+            const currentUsed = item.originalItem?.computedUsedQty || 0;
+            const currentTotal = item.originalItem?.computedTotalQty || 1;
+            const newUsed = currentUsed + finalQty;
+            const newRemain = Math.max(0, currentTotal - newUsed);
+            const newStatus = newRemain <= 0 ? "ใช้ครบแล้ว" : "ยังคงเหลือ";
 
-          batch.update(courseRef, {
-            "ครั้งที่ใช้": String(newUsed),
-            "สถานะ": newStatus
-          });
+            batch.update(courseRef, {
+              "ครั้งที่ใช้": String(newUsed),
+              "สถานะ": newStatus
+            });
+          }
         }
         else if (item.type === 'debt_payment') {
           // Update Course Payment Pending Amount
-          const courseId = item.originalItem.id;
-          const courseRef = doc(getCol('courses'), courseId);
-          
-          const currentPending = item.originalItem.computedPendingAmount || 0;
-          const currentPaid = parseNumber(getFuzzyKey(item.originalItem, ["ยอดชำระแล้วทั้งหมด", "ยอดชำระแล้ว"]));
-          
-          const newPending = Math.max(0, currentPending - item.price);
-          const newPaid = currentPaid + item.price;
-          
-          const originalPaymentStr = String(getFuzzyKey(item.originalItem, ["ประเภทการชำระ", "col_7"]) || '');
-          const combinedPaymentStr = originalPaymentStr ? (originalPaymentStr.includes(paymentMethodStr) ? originalPaymentStr : `${originalPaymentStr}, ${paymentMethodStr}`) : paymentMethodStr;
+          const courseId = item.originalItem?.id || item.id;
+          if (courseId) {
+            const courseRef = doc(getCol('courses'), courseId);
+            const currentPending = item.originalItem?.computedPendingAmount || 0;
+            const currentPaid = parseNumber(getFuzzyKey(item.originalItem, ["ยอดชำระแล้วทั้งหมด", "ยอดชำระแล้ว"]));
+            
+            const newPending = Math.max(0, currentPending - item.price);
+            const newPaid = currentPaid + item.price;
+            
+            const originalPaymentStr = String(getFuzzyKey(item.originalItem, ["ประเภทการชำระ", "col_7"]) || '');
+            const combinedPaymentStr = originalPaymentStr ? (originalPaymentStr.includes(paymentMethodStr) ? originalPaymentStr : `${originalPaymentStr}, ${paymentMethodStr}`) : paymentMethodStr;
 
-          batch.update(courseRef, {
-            "ยอดค้างชำระ": String(newPending),
-            "ยอดชำระแล้วทั้งหมด": String(newPaid),
-            "ประเภทการชำระ": combinedPaymentStr
-          });
+            batch.update(courseRef, {
+              "ยอดค้างชำระ": String(newPending),
+              "ยอดชำระแล้วทั้งหมด": String(newPaid),
+              "ประเภทการชำระ": combinedPaymentStr
+            });
+          }
 
           // History for debt payment
           const historyRef = doc(getCol('histories'));
@@ -5120,14 +5123,14 @@ export default function POSSystem({
           transferTip: transferTip > 0 ? Number(transferTip) : 0
         },
         source: "POS",
-        orderChannel,
-        shippingAddress,
+        orderChannel: orderChannel || 'instore',
+        shippingAddress: shippingAddress || '',
         trackingNo: posTrackingNo.trim(),
         fulfillment: posTrackingNo.trim() ? 'shipped' : '',
-        wcOrderId: activeWcOrderId,
+        wcOrderId: activeWcOrderId || null,
         createdAt: customDateObj.toISOString(),
-        paymentStaff,
-        usedServices: usedServices.map(s => getFuzzyKey(s, ["ชื่อคอส", "col_4"])),
+        paymentStaff: paymentStaff || effectiveStaff || '',
+        usedServices: (usedServices || []).map(s => String(getFuzzyKey(s, ["ชื่อคอส", "col_4"]) || s.name || s || '')).filter(Boolean),
         transactionType,
         totalCost: String(totalCost),
         courseCost: String(courseCost),
@@ -5135,7 +5138,7 @@ export default function POSSystem({
         cartItems: (() => {
           let remCreditForCart = totalCreditUsedInBill;
           return effectiveCart.map(i => {
-            const itemVal = (i.actionType === 'store_use' || isStoreUseTransaction) ? 0 : (i.price * i.qty);
+            const itemVal = (i.actionType === 'store_use' || isStoreUseTransaction) ? 0 : ((Number(i.price) || 0) * (Number(i.qty) || 1));
             let itemCreditDeducted = 0;
             let itemCommissionBase = itemVal;
             if (i.type === 'product') {
@@ -5144,20 +5147,20 @@ export default function POSSystem({
               itemCommissionBase = Math.max(0, itemVal - itemCreditDeducted);
             }
             return {
-              id: i.id,
-              name: i.name,
-              qty: i.qty,
-              price: i.price,
-              type: i.type,
+              id: i.id || '',
+              name: i.name || '',
+              qty: Number(i.qty) || 1,
+              price: Number(i.price) || 0,
+              type: i.type || 'product',
               itemName: i.itemName || null,
               courseId: i.courseId || null,
               linkedProductId: i.linkedProductId || null,
               linkedProductCode: i.linkedProductCode || '',
               linkedProductName: i.linkedProductName || '',
               skipStockDeduction: Boolean(i.skipStockDeduction),
-              productCommissionBase: i.type === 'product' ? itemCommissionBase : undefined,
-              isCreditPaid: i.type === 'product' ? (itemCreditDeducted >= itemVal && itemVal > 0) : undefined,
-              noProductCommission: i.type === 'product' ? (isStoreUseTransaction || itemCommissionBase <= 0) : undefined
+              productCommissionBase: i.type === 'product' ? itemCommissionBase : 0,
+              isCreditPaid: i.type === 'product' ? (itemCreditDeducted >= itemVal && itemVal > 0) : false,
+              noProductCommission: i.type === 'product' ? (isStoreUseTransaction || itemCommissionBase <= 0) : false
             };
           });
         })()
@@ -5530,8 +5533,8 @@ export default function POSSystem({
       })();
 
     } catch (error) {
-      console.error(error);
-      showToast(`เกิดข้อผิดพลาด: ${error.message}`, 'error');
+      console.error('❌ POS Checkout Error:', error);
+      showToast(`เกิดข้อผิดพลาดในการทำรายการ: ${error.message}`, 'error');
     } finally {
       setIsProcessing(false);
     }
@@ -11089,6 +11092,9 @@ export default function POSSystem({
                         if (staffToUse) setPaymentStaff(staffToUse);
                       }
                       if (!staffToUse) return showToast('กรุณาเลือกพนักงานผู้ทำรายการ / ให้บริการ', 'error');
+                      if (!isRequisitionMode && !isOwnerDirectUsage && total > 0 && Math.abs(totalCovered - total) > 0.01) {
+                        return showToast(`ยอดชำระเงินไม่ตรงกับยอดสุทธิ (ขาดอีก ฿${Math.round(total - totalCovered).toLocaleString()})`);
+                      }
                       if (hasUsageOrClaim || cart.some(i => i.type === 'service')) {
                           // 1. Mandatory Customer Service Photo (1 รูป)
                           if (!hasServicePhoto) {
@@ -11110,7 +11116,7 @@ export default function POSSystem({
                       }
                       handleCheckout();
                   }}
-                  disabled={isProcessing || (!isRequisitionMode && !isOwnerDirectUsage && total > 0 && totalCovered !== total)}
+                  disabled={isProcessing || (!isRequisitionMode && !isOwnerDirectUsage && total > 0 && Math.abs(totalCovered - total) > 0.01)}
                   className={`flex-1 py-3.5 rounded-2xl font-bold text-base flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 ${
                     isProcessing 
                       ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none' 
