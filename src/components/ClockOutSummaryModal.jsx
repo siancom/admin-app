@@ -116,10 +116,12 @@ export default function ClockOutSummaryModal({
       if (o.orderChannel === 'shopee' && o.shopeeNetReceived !== undefined) {
         p = parseNumber(o.shopeeNetReceived);
       }
+      const creditPaid = parseNumber(o.splitPayment?.credit || 0);
+      const actualOrderSales = Math.max(0, p - creditPaid);
       const staffStr = String(o.paymentStaff || o.staffName || o.seller || o.employeeName || o.cashier || '');
       const staffList = staffStr.split(/[,/]|และ|กับ/).map(s => s.trim()).filter(Boolean);
       const shareCount = staffList.length > 0 && staffList.includes(employee.name) ? staffList.length : 1;
-      return sum + (p / shareCount);
+      return sum + (actualOrderSales / shareCount);
     }, 0);
   }, [todayOrders, employee?.name]);
 

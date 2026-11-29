@@ -438,7 +438,7 @@ export default function SalesHistoryModal({
               {/* Unified Beautiful Sales Dashboard Banner */}
               {(() => {
                 const expectedCash = (todaySalesBreakdown?.cash || 0) + (Number(String(eodData?.floatCash).replace(/,/g, '')) || 0);
-                const nonCashSales = (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.credit || 0) + (todaySalesBreakdown?.cod || 0);
+                const nonCashSales = (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
                 const actualSales = (todaySalesBreakdown?.cash || 0) + nonCashSales;
                 
                 const totalSystemBalance = expectedCash + nonCashSales;
@@ -460,7 +460,14 @@ export default function SalesHistoryModal({
                           <DollarSign size={32} strokeWidth={2.5} />
                         </div>
                         <div>
-                          <div className="text-indigo-600/80 text-xs font-bold tracking-wide mb-1">ยอดขายจริงวันนี้ ({globalBranch || 'ทุกสาขา'})</div>
+                          <div className="text-indigo-600/80 text-xs font-bold tracking-wide mb-1 flex items-center gap-2">
+                            <span>ยอดขายจริงวันนี้ ({globalBranch || 'ทุกสาขา'})</span>
+                            {todaySalesBreakdown?.credit > 0 && (
+                              <span className="text-[10px] text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full font-bold">
+                                เบิกเครดิต ฿{todaySalesBreakdown.credit.toLocaleString()} (ตัดสต็อก ไม่รวมยอดขาย)
+                              </span>
+                            )}
+                          </div>
                           <div className="text-2xl sm:text-3xl font-black text-indigo-900 tracking-tight">฿{actualSales.toLocaleString()}</div>
                         </div>
                       </div>
@@ -480,7 +487,7 @@ export default function SalesHistoryModal({
                         {/* 3. ปลายทาง/ค้าง */}
                         <div className="bg-orange-50/80 backdrop-blur-sm rounded-xl p-2 border border-orange-100 flex flex-col items-center justify-center text-center shadow-sm">
                           <div className="text-[9px] sm:text-[10px] font-bold text-orange-500 mb-0.5 leading-tight">ปลายทาง/ค้าง</div>
-                          <div className="text-xs sm:text-sm font-black text-orange-700">฿{((todaySalesBreakdown?.cod || 0) + (todaySalesBreakdown?.credit || 0)).toLocaleString()}</div>
+                          <div className="text-xs sm:text-sm font-black text-orange-700">฿{(todaySalesBreakdown?.cod || 0).toLocaleString()}</div>
                         </div>
                         {/* 4. โอนเงิน */}
                         <div className="bg-blue-50/80 backdrop-blur-sm rounded-xl p-2 border border-blue-100 flex flex-col items-center justify-center text-center shadow-sm">

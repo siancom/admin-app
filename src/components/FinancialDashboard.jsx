@@ -393,7 +393,7 @@ export default function FinancialDashboard({ orders = [], dailySales = [], appSe
       if (isPO) {
         totalExpense += p;
       } else {
-        // Subtract debt_payment from totalSales to prevent double counting
+        // Subtract debt_payment and credit used from totalSales to prevent double counting
         let debtPaymentAmt = 0;
         if (o.cartItems && Array.isArray(o.cartItems)) {
             o.cartItems.forEach(item => {
@@ -402,7 +402,8 @@ export default function FinancialDashboard({ orders = [], dailySales = [], appSe
                 }
             });
         }
-        totalSales += Math.max(0, p - debtPaymentAmt);
+        const creditAmt = parseNumber(o.splitPayment?.credit || 0);
+        totalSales += Math.max(0, p - debtPaymentAmt - creditAmt);
         
         let cCogs = 0;
         let pCogs = 0;
@@ -632,7 +633,8 @@ export default function FinancialDashboard({ orders = [], dailySales = [], appSe
                 if (item.type === 'debt_payment') debtPaymentAmt += (parseNumber(item.price) * parseNumber(item.qty || 1));
             });
         }
-        const actualSales = Math.max(0, p - debtPaymentAmt);
+        const creditAmt = parseNumber(o.splitPayment?.credit || 0);
+        const actualSales = Math.max(0, p - debtPaymentAmt - creditAmt);
         if (isToday) todaySales += actualSales;
         if (isThisMonth) monthSales += actualSales;
         
@@ -716,7 +718,8 @@ export default function FinancialDashboard({ orders = [], dailySales = [], appSe
                   if (item.type === 'debt_payment') debtPaymentAmt += (parseNumber(item.price) * parseNumber(item.qty || 1));
               });
           }
-          dailyData[dayIdx].sales += Math.max(0, p - debtPaymentAmt);
+          const creditAmt = parseNumber(o.splitPayment?.credit || 0);
+          dailyData[dayIdx].sales += Math.max(0, p - debtPaymentAmt - creditAmt);
         }
       }
     });
@@ -1143,7 +1146,8 @@ export default function FinancialDashboard({ orders = [], dailySales = [], appSe
           });
       }
       
-      const actualSales = Math.max(0, p - debtPaymentAmt);
+      const creditAmt = parseNumber(o.splitPayment?.credit || 0);
+      const actualSales = Math.max(0, p - debtPaymentAmt - creditAmt);
       totalSales += actualSales;
       
       if (cSales === 0 && pSales === 0 && actualSales > 0) {

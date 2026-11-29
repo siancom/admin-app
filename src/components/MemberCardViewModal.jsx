@@ -579,3 +579,4 @@ function FrontCardView({
     </div>
   );
 }
+
