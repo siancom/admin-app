@@ -63,9 +63,17 @@ export default function MemberCardViewModal({
       });
     }
 
-    const activeHistories = (customer.myHistories || []).filter(
-      h => !(h.isCancelled || String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9"]) || '') === 'ยกเลิก')
-    );
+    const activeHistories = (customer.myHistories || []).filter(h => {
+      if (!h) return false;
+      if (h.isCancelled || h.isRefunded || h.isRefund || h.isCreditRefund || Boolean(h.transactionType)) return false;
+      const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
+      if (st.includes('ยกเลิก') || st.includes('คืนเงิน')) return false;
+      const hType = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
+      if (hType.includes('คืนเงิน') || hType === 'รับเครดิต' || hType === 'รับโอนเครดิต' || hType === 'หักเครดิต' || hType.includes('เติมเครดิต') || hType.includes('จ่ายเงินคืน')) return false;
+      const hItem = String(getFuzzyKey(h, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').trim();
+      if (hItem.includes('คืนเงิน') || hItem.includes('เติมเครดิต')) return false;
+      return true;
+    });
 
     activeHistories.forEach((h, idx) => {
       const type = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();

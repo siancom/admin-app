@@ -1821,8 +1821,32 @@ export default function App() {
     const historiesByName = new Map();
     const historiesByPhone = new Map();
 
+    // 🌟 ชุดเลขบิลที่ถูกยกเลิกหรือคืนเงินแล้ว เพื่อไม่ให้นำมาแสดงหรือคำนวณในยอดสะสม
+    const cancelledOrRefundedOrderNos = new Set();
+    (orders || []).forEach(o => {
+      const oSt = String(o.status || o['สถานะ'] || '').trim();
+      if (o.isCancelled || o.isRefunded || oSt.includes('ยกเลิก') || oSt.includes('คืนเงิน')) {
+        if (o.orderNo) cancelledOrRefundedOrderNos.add(String(o.orderNo).trim());
+        if (o.id) cancelledOrRefundedOrderNos.add(String(o.id).trim());
+      }
+    });
+
+    const isHistoryExcludedFromAccum = (h) => {
+      if (!h) return true;
+      if (h.isCancelled || h.isRefunded || h.isRefund || h.isCreditRefund || Boolean(h.transactionType)) return true;
+      const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
+      if (st.includes('ยกเลิก') || st.includes('คืนเงิน')) return true;
+      const hType = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
+      if (hType.includes('คืนเงิน') || hType === 'รับเครดิต' || hType === 'รับโอนเครดิต' || hType === 'หักเครดิต' || hType.includes('เติมเครดิต')) return true;
+      const hItem = String(getFuzzyKey(h, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').trim();
+      if (hItem.includes('คืนเงิน') || hItem.includes('เติมเครดิต')) return true;
+      const hOrdNo = String(getFuzzyKey(h, ["หมายเลขคำสั่งซื้อ", "orderNo", "อ้างอิง"]) || '').trim();
+      if (hOrdNo && cancelledOrRefundedOrderNos.has(hOrdNo)) return true;
+      return false;
+    };
+
     histories.forEach(h => {
-      if (h.isCancelled || String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9"]) || '') === 'ยกเลิก') return;
+      if (isHistoryExcludedFromAccum(h)) return;
       
       const rawName = String(getFuzzyKey(h, ["ชื่อลูกค้า", "col_2", "ผู้ใช้คอส", "col_17"]) || '').trim();
       const lowerRawName = rawName.toLowerCase();
@@ -1849,7 +1873,8 @@ export default function App() {
     const coursesCreditUsedByName = new Map();
 
     courses.forEach(crs => {
-      if (crs.isCancelled || String(getFuzzyKey(crs, ["สถานะ", "col_7", "col_8"]) || '') === 'ยกเลิก') return;
+      const crsSt = String(getFuzzyKey(crs, ["สถานะ", "col_6", "col_7", "col_8"]) || '').trim();
+      if (crs.isCancelled || crs.isRefunded || crs.refundFromOrderNo || crsSt.includes('ยกเลิก') || crsSt.includes('คืนเงิน')) return;
 
       const rawExplicitCredit = getFuzzyKey(crs, ["เครดิตที่ได้รับ", "เครดิตที่ได้", "เครดิตทั้งหมด", "ยอดเครดิต", "วงเงินคอร์ส", "เครดิต", "วงเงิน", "วงเงินที่ได้รับ", "มูลค่าเครดิต", "col_27"]);
       const coursePrice = parseNumber(getFuzzyKey(crs, ["ราคา", "ราคาคอร์ส", "ยอดเต็ม", "ยอดเงิน", "จำนวนเงิน", "ยอดสุทธิ", "ราคาขาย", "col_13"]));
@@ -1991,7 +2016,7 @@ export default function App() {
         (normDisplayName && coursesCreditUsedByName.get(normDisplayName)) || 
         0;
 
-      const cacheKey = `${c.id}_${c.updatedAt || ''}_${cleanPhone}_${histCount}_${courseCreditUsed}_${c.membershipCardNo || ''}_${c.nickname || ''}_${c.realAccumulatedAmount || ''}`;
+      const cacheKey = `${c.id}_${c.updatedAt || ''}_${cleanPhone}_${histCount}_${courseCreditUsed}_${cancelledOrRefundedOrderNos.size}_${c.membershipCardNo || ''}_${c.nickname || ''}_${c.realAccumulatedAmount || ''}`;
 
       const cachedCust = customerComputationCacheRef.current.get(c.id);
       if (cachedCust && cachedCust._cacheKey === cacheKey) {
@@ -2129,7 +2154,7 @@ export default function App() {
       customerComputationCacheRef.current.set(c.id, custResult);
       return custResult;
     });
-  }, [customersRaw, histories, courses, employees]);
+  }, [customersRaw, histories, courses, employees, orders]);
 
   // 🌟 Clean customer phone set for O(1) fast new vs returning customer lookup
   const customerPhoneSet = useMemo(() => {
@@ -3064,8 +3089,32 @@ export default function App() {
     let totalCount = 0;
     let totalQty = 0;
     let totalAmount = 0;
+    // 🌟 ชุดเลขบิลที่ถูกยกเลิกหรือคืนเงินแล้ว เพื่อไม่ให้นำมาแสดงหรือคำนวณในยอดสะสม
+    const cancelledOrRefundedOrderNos = new Set();
+    (orders || []).forEach(o => {
+      const oSt = String(o.status || o['สถานะ'] || '').trim();
+      if (o.isCancelled || o.isRefunded || oSt.includes('ยกเลิก') || oSt.includes('คืนเงิน')) {
+        if (o.orderNo) cancelledOrRefundedOrderNos.add(String(o.orderNo).trim());
+        if (o.id) cancelledOrRefundedOrderNos.add(String(o.id).trim());
+      }
+    });
+
+    const isHistoryExcludedFromAccum = (h) => {
+      if (!h) return true;
+      if (h.isCancelled || h.isRefunded || h.isRefund || h.isCreditRefund || Boolean(h.transactionType)) return true;
+      const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
+      if (st.includes('ยกเลิก') || st.includes('คืนเงิน')) return true;
+      const hType = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
+      if (hType.includes('คืนเงิน') || hType === 'รับเครดิต' || hType === 'รับโอนเครดิต' || hType === 'หักเครดิต' || hType.includes('เติมเครดิต')) return true;
+      const hItem = String(getFuzzyKey(h, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').trim();
+      if (hItem.includes('คืนเงิน') || hItem.includes('เติมเครดิต')) return true;
+      const hOrdNo = String(getFuzzyKey(h, ["หมายเลขคำสั่งซื้อ", "orderNo", "อ้างอิง"]) || '').trim();
+      if (hOrdNo && cancelledOrRefundedOrderNos.has(hOrdNo)) return true;
+      return false;
+    };
+
     histories.forEach(h => {
-      if (h.isCancelled || String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9"]) || '') === 'ยกเลิก') return;
+      if (isHistoryExcludedFromAccum(h)) return;
       if (!isHistoryUsageRecord(h)) return;
       const dateKey = getHistoryDateKey(h);
       if (dateKey !== todayStr) return;
@@ -3083,7 +3132,7 @@ export default function App() {
     });
     Object.keys(branches).forEach(br => { branches[br].items.sort((a, b) => getHistorySortTime(b) - getHistorySortTime(a)); });
     return { branches, totalCount, totalQty, totalAmount };
-  }, [histories]);
+  }, [histories, orders]);
 
   const historyCategoryCounts = useMemo(() => {
     const counts = { all: 0, facial: 0, acne: 0, laser: 0, mole: 0, injection: 0, vitamin: 0, product: 0, free: 0, other: 0 };

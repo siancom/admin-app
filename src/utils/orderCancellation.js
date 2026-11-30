@@ -548,6 +548,7 @@ export async function cancelOrderAndRevertAll({
         "cleanPhone": cleanCustPhone,
         "เลขที่ใบคอส": creditCourseNo,
         "อ้างอิง": creditCourseNo,
+        "courseId": creditCourseRef.id,
         "ประเภท": "รับเครดิต",
         "col_4": "รับเครดิต",
         "สถานะ": "เรียบร้อย",
@@ -555,6 +556,9 @@ export async function cancelOrderAndRevertAll({
         "ยอดเงิน": String(nonCreditRefund),
         "รายละเอียด": `พนักงาน (${staffActor}) คืนเงินจากบิล #${orderNo} เป็นวงเงินเครดิต${refundReason ? ` (${refundReason})` : ''}`,
         "สาขา": targetBranch,
+        "transactionType": "credit_refund",
+        "isCreditRefund": true,
+        "refundFromOrderNo": orderNo,
         "createdAt": nowIso
       });
     }
