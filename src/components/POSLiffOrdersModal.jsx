@@ -9,10 +9,45 @@ import { doc, writeBatch, updateDoc } from 'firebase/firestore';
 import { db, getCol, getDocRef } from '../config/firebase';
 import { getFuzzyKey } from '../utils/fuzzy';
 import { parseNumber, normalizeBranchName, getBranchStock, getTotalStock } from '../utils/parse';
+import { normalizeShippingAddressString } from '../utils/thaiAddress';
 import { sendOrderLineNotification } from '../utils/lineUtils';
 import CancelRefundModal from './CancelRefundModal';
 import ShippingLabelModal from './ShippingLabelModal';
 import IShipBookingModal from './IShipBookingModal';
+
+function safeStr(val, fallback = '') {
+  if (val === null || val === undefined) return fallback;
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (typeof val?.toDate === 'function') {
+    try { return val.toDate().toLocaleString('th-TH'); } catch { return fallback; }
+  }
+  if (Array.isArray(val)) return val.map(v => safeStr(v)).filter(Boolean).join(', ');
+  if (typeof val === 'object') {
+    // ป้องกัน React Error #31 กรณี field เก่าใน Firestore เก็บเป็น object เช่น shippingAddress
+    return normalizeShippingAddressString(val) || fallback;
+  }
+  return String(val);
+}
+
+function getOrderTimestampMs(val) {
+  if (!val) return 0;
+  if (typeof val?.toMillis === 'function') return val.toMillis();
+  if (typeof val?.toDate === 'function') return val.toDate().getTime();
+  if (typeof val?.seconds === 'number') return val.seconds * 1000;
+  const t = new Date(val).getTime();
+  return Number.isNaN(t) ? 0 : t;
+}
+
+function formatOrderDateTime(val) {
+  const ms = getOrderTimestampMs(val);
+  if (!ms) return '-';
+  try {
+    return new Date(ms).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' });
+  } catch {
+    return new Date(ms).toLocaleString('th-TH');
+  }
+}
 
 export function isLiffCustomerOrder(o) {
   if (!o) return false;
@@ -96,7 +131,7 @@ export default function POSLiffOrdersModal({
         if (!o.branch) return true;
         return normalizeBranchName(o.branch) === normCurrentBranch;
       })
-      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+      .sort((a, b) => getOrderTimestampMs(b.createdAt) - getOrderTimestampMs(a.createdAt));
   }, [orders, showAllBranches, normCurrentBranch]);
 
   const counts = useMemo(() => {
@@ -532,9 +567,15 @@ export default function POSLiffOrdersModal({
 
                 const totalAmt = parseNumber(order.totalPrice ?? order.price ?? 0);
                 const creditUsed = parseNumber(order.splitPayment?.credit || order.creditPaidAmount || 0);
-                const summaryTitle = order.courseName || (cartItems.length > 0
-                  ? cartItems.map(i => `${i.name || 'สินค้า'} x${i.qty || 1}`).join(', ')
-                  : (order.itemName || 'รายการสั่งซื้อ'));
+                const summaryTitle = safeStr(order.courseName) || (cartItems.length > 0
+                  ? cartItems.map(i => `${safeStr(i?.name, 'สินค้า')} x${Number(i?.qty) || 1}`).join(', ')
+                  : safeStr(order.itemName, 'รายการสั่งซื้อ'));
+                const shippingAddrStr = normalizeShippingAddressString(order.shippingAddress, order);
+                const paymentMethodStr = safeStr(order.paymentMethod);
+                const branchStr = safeStr(order.branch, 'เฉวง');
+                const customerNameStr = safeStr(order.customerName, 'ลูกค้าทั่วไป');
+                const customerPhoneStr = safeStr(order.customerPhone);
+                const trackingNoStr = safeStr(order.trackingNo);
 
                 return (
                   <div
@@ -554,7 +595,7 @@ export default function POSLiffOrdersModal({
                       <div className="flex-1 space-y-2.5 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-black text-base text-slate-900 font-mono">
-                            #{order.orderNo || order.id}
+                            #{safeStr(order.orderNo || order.id)}
                           </span>
                           <span className={`px-2.5 py-0.5 rounded-full text-xs font-black border ${
                             isRefunded
@@ -571,14 +612,14 @@ export default function POSLiffOrdersModal({
                           </span>
                           <span className="text-xs font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-lg flex items-center gap-1">
                             <Clock size={12} />
-                            {order.createdAt ? new Date(order.createdAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '-'}
+                            {formatOrderDateTime(order.createdAt)}
                           </span>
                           <span className="text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200 px-2 py-0.5 rounded-lg">
-                            สาขา: {order.branch || 'เฉวง'}
+                            สาขา: {branchStr}
                           </span>
-                          {order.paymentMethod && (
+                          {paymentMethodStr && (
                             <span className="text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200 px-2 py-0.5 rounded-lg">
-                              💳 {order.paymentMethod}
+                              💳 {paymentMethodStr}
                             </span>
                           )}
                         </div>
@@ -586,15 +627,15 @@ export default function POSLiffOrdersModal({
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                           <div>
                             <span className="text-slate-400 font-medium">ลูกค้า: </span>
-                            <span className="font-black text-slate-800">{order.customerName || 'ลูกค้าทั่วไป'}</span>
-                            {order.customerPhone && (
-                              <span className="text-xs font-bold text-indigo-600 ml-1.5">({order.customerPhone})</span>
+                            <span className="font-black text-slate-800">{customerNameStr}</span>
+                            {customerPhoneStr && (
+                              <span className="text-xs font-bold text-indigo-600 ml-1.5">({customerPhoneStr})</span>
                             )}
                           </div>
-                          {order.trackingNo && (
+                          {trackingNoStr && (
                             <div className="flex items-center gap-1.5 bg-sky-50 border border-sky-200 text-sky-800 px-2.5 py-0.5 rounded-lg text-xs font-black">
                               <Truck size={13} />
-                              <span>เลขพัสดุ: {order.trackingNo}</span>
+                              <span>เลขพัสดุ: {trackingNoStr}</span>
                             </div>
                           )}
                         </div>
@@ -605,12 +646,12 @@ export default function POSLiffOrdersModal({
                         </div>
 
                         {/* Shipping Address if Product Order */}
-                        {order.shippingAddress && (
+                        {shippingAddrStr && (
                           <div className="text-xs text-slate-600 bg-orange-50/60 border border-orange-200/70 rounded-xl p-2.5 flex items-start gap-2">
                             <MapPin size={14} className="text-orange-600 shrink-0 mt-0.5" />
                             <div>
                               <span className="font-black text-orange-900">ที่อยู่จัดส่ง: </span>
-                              <span>{order.shippingAddress}</span>
+                              <span>{shippingAddrStr}</span>
                             </div>
                           </div>
                         )}
@@ -619,13 +660,13 @@ export default function POSLiffOrdersModal({
                         {isCancelled && (order.refundReason || order.refundedBy || order.cancelledBy) && (
                           <div className="text-xs bg-purple-50/80 border border-purple-200 rounded-xl p-2.5 text-purple-900 flex flex-wrap gap-x-4 gap-y-1">
                             {order.refundMethodLabel && isRefunded && (
-                              <span><strong>ช่องทางคืนเงิน:</strong> {order.refundMethodLabel}</span>
+                              <span><strong>ช่องทางคืนเงิน:</strong> {safeStr(order.refundMethodLabel)}</span>
                             )}
                             {order.refundReason && (
-                              <span><strong>สาเหตุ:</strong> {order.refundReason}</span>
+                              <span><strong>สาเหตุ:</strong> {safeStr(order.refundReason)}</span>
                             )}
                             {(order.refundedBy || order.cancelledBy) && (
-                              <span><strong>พนักงานผู้ทำรายการ:</strong> {order.refundedBy || order.cancelledBy}</span>
+                              <span><strong>พนักงานผู้ทำรายการ:</strong> {safeStr(order.refundedBy || order.cancelledBy)}</span>
                             )}
                           </div>
                         )}
@@ -856,7 +897,7 @@ export default function POSLiffOrdersModal({
                 trackingNo: data.trackingNumber,
                 courierCode: data.courierCode || '',
                 waybillUrl: data.waybillUrl || '',
-                shippingAddress: data.dstAddress || ord.shippingAddress || '',
+                shippingAddress: normalizeShippingAddressString(data.dstAddress || ord.shippingAddress, ord),
                 status: 'กำลังจัดส่ง',
                 'สถานะ': 'กำลังจัดส่ง',
                 fulfillment: 'shipped',
@@ -900,3 +941,4 @@ export default function POSLiffOrdersModal({
     document.body
   );
 }
+

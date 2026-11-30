@@ -518,18 +518,18 @@ export default function SalesHistoryModal({
                           ) : isCancelled ? (
                             <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-bold border border-red-200">ยกเลิกแล้ว</span>
                           ) : isPendingUnpaid ? (
-                            <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded text-xs font-bold border border-amber-200">{order.status}</span>
+                            <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded text-xs font-bold border border-amber-200">{String(order.status || '')}</span>
                           ) : (
-                            <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold border border-emerald-200">{order.status || 'สำเร็จ'}</span>
+                            <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold border border-emerald-200">{String(order.status || 'สำเร็จ')}</span>
                           )}
-                          <span className="text-xs text-slate-500 flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded"><Clock size={12}/> {new Date(order.createdAt).toLocaleString('th-TH')}</span>
+                          <span className="text-xs text-slate-500 flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded"><Clock size={12}/> {order.createdAt?.toDate ? order.createdAt.toDate().toLocaleString('th-TH') : (order.createdAt ? new Date(order.createdAt).toLocaleString('th-TH') : '-')}</span>
                         </div>
                         
                         <div className="flex items-center gap-4 text-sm text-slate-600 flex-wrap">
-                           <div><span className="text-slate-400">ลูกค้า:</span> <span className="font-semibold">{order.customerName || '-'}</span> {order.customerPhone ? <span className="text-xs text-slate-400">({order.customerPhone})</span> : null}</div>
-                           <div><span className="text-slate-400">ช่องทาง:</span> <span className="font-semibold bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded">{isLiff ? 'แอปลูกค้า (LIFF)' : (order.orderChannel || 'หน้าร้าน')}</span></div>
-                           {order.paymentMethod && (
-                             <div><span className="text-slate-400">ชำระ:</span> <span className="font-semibold text-slate-700">{order.paymentMethod}</span></div>
+                           <div><span className="text-slate-400">ลูกค้า:</span> <span className="font-semibold">{String(order.customerName || '-')}</span> {order.customerPhone ? <span className="text-xs text-slate-400">({String(order.customerPhone)})</span> : null}</div>
+                           <div><span className="text-slate-400">ช่องทาง:</span> <span className="font-semibold bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded">{isLiff ? 'แอปลูกค้า (LIFF)' : String(order.orderChannel || 'หน้าร้าน')}</span></div>
+                           {order.paymentMethod && typeof order.paymentMethod !== 'object' && (
+                             <div><span className="text-slate-400">ชำระ:</span> <span className="font-semibold text-slate-700">{String(order.paymentMethod)}</span></div>
                            )}
                            {Number(order.transferTip) > 0 && (
                              <div className="text-xs bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md font-bold flex items-center gap-1">

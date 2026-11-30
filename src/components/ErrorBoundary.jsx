@@ -17,13 +17,6 @@ export default class ErrorBoundary extends React.Component {
       errMsg.includes('Failed to fetch dynamically imported module') ||
       errMsg.includes('Importing a module script failed') ||
       errMsg.includes('error loading dynamically imported module') ||
-      errMsg.includes('Minified React error #300') ||
-      errMsg.includes('Minified React error #310') ||
-      errMsg.includes('Minified React error') ||
-      errMsg.includes('Rendered fewer hooks than expected') ||
-      errMsg.includes('Rendered more hooks than during the previous render') ||
-      errMsg.includes('Rendered more hooks than expected') ||
-      errMsg.includes('Should have a queue') ||
       error?.name === 'ChunkLoadError';
 
     if (isAutoRecoverable) {

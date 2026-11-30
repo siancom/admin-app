@@ -152,7 +152,7 @@ export default function CancelRefundModal({
                 <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">พนักงานอนุมัติได้</span>
               </h3>
               <p className="text-xs text-rose-100 mt-0.5">
-                บิล #{order.orderNo || order.id} • {isLiffOrder ? '📱 แอปลูกค้า (LIFF)' : '🏪 หน้าร้าน (POS)'}
+                บิล #{String(order.orderNo || order.id || '')} • {isLiffOrder ? '📱 แอปลูกค้า (LIFF)' : '🏪 หน้าร้าน (POS)'}
               </p>
             </div>
           </div>
@@ -174,7 +174,7 @@ export default function CancelRefundModal({
               <div className="min-w-0">
                 <div className="text-xs font-bold text-slate-500">ลูกค้า</div>
                 <div className="text-sm font-black text-slate-800 truncate">
-                  {order.customerName || 'ลูกค้าทั่วไป'} {order.customerPhone ? `(${order.customerPhone})` : ''}
+                  {String(order.customerName || 'ลูกค้าทั่วไป')} {order.customerPhone ? `(${String(order.customerPhone)})` : ''}
                 </div>
               </div>
               <div className="text-right shrink-0">
@@ -193,9 +193,9 @@ export default function CancelRefundModal({
               <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 font-bold">
                 สถานะเดิม: {rawStatus || 'สำเร็จ'}
               </span>
-              {order.paymentMethod && (
+              {order.paymentMethod && typeof order.paymentMethod !== 'object' && (
                 <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-bold">
-                  ชำระผ่าน: {order.paymentMethod}
+                  ชำระผ่าน: {String(order.paymentMethod)}
                 </span>
               )}
               {creditUsed > 0 && (
@@ -496,3 +496,4 @@ export default function CancelRefundModal({
     document.body
   );
 }
+
