@@ -26,6 +26,11 @@ import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { storage } from '../config/firebase';
 import IShipBookingModal from './IShipBookingModal';
 import Barcode128 from './Barcode128';
+import {
+  extractCustomerStandardAddress,
+  formatStandardAddress,
+  normalizeShippingAddressString,
+} from '../utils/thaiAddress';
 
 import SignaturePad from './SignaturePad';
 import ShopeeImportModal from './ShopeeImportModal';
@@ -9093,7 +9098,8 @@ export default function POSSystem({
                         return;
                       }
                       if (selectedCustomer) {
-                        const addr = selectedCustomer.address || selectedCustomer.addressNo || '';
+                        const stdAddr = extractCustomerStandardAddress(selectedCustomer);
+                        const addr = formatStandardAddress(stdAddr, { includeRecipient: true });
                         if (addr) setShippingAddress(addr);
                       }
                       setOrderChannel('chat');
@@ -9546,10 +9552,10 @@ export default function POSSystem({
                       </div>
                       
                       {/* Address Summary */}
-                      {shippingAddress && (
+                      {normalizeShippingAddressString(shippingAddress) && (
                         <div className="bg-slate-50 rounded-lg p-2 text-[11px] text-slate-600 flex items-center border border-slate-100">
                           <div className="truncate font-medium">
-                            <Truck size={12} className="inline mr-1 text-slate-400" /> {shippingAddress.replace(/\n/g, ' ')}
+                            <Truck size={12} className="inline mr-1 text-slate-400" /> {normalizeShippingAddressString(shippingAddress).replace(/\n/g, ' ')}
                           </div>
                         </div>
                       )}
@@ -10722,10 +10728,10 @@ export default function POSSystem({
                           </div>
                           
                           {/* Address Summary */}
-                          {shippingAddress && (
+                          {normalizeShippingAddressString(shippingAddress) && (
                             <div className="bg-slate-50 rounded-lg p-2 text-[11px] text-slate-600 flex items-center border border-slate-100">
                               <div className="truncate font-medium">
-                                <Truck size={12} className="inline mr-1 text-slate-400" /> {shippingAddress.replace(/\n/g, ' ')}
+                                <Truck size={12} className="inline mr-1 text-slate-400" /> {normalizeShippingAddressString(shippingAddress).replace(/\n/g, ' ')}
                               </div>
                             </div>
                           )}
@@ -12283,9 +12289,9 @@ export default function POSSystem({
               <div className="py-2.5 border-b-2 border-black flex items-start justify-between gap-2.5 min-h-[42mm]">
                 <div className="flex-1 min-w-0">
                   <div className="font-black text-xs underline mb-1">ผู้รับ (TO):</div>
-                  {receiptData.shippingAddress ? (
+                  {normalizeShippingAddressString(receiptData.shippingAddress, receiptData) ? (
                     <div className="text-sm whitespace-pre-wrap leading-snug font-black break-words">
-                      {receiptData.shippingAddress}
+                      {normalizeShippingAddressString(receiptData.shippingAddress, receiptData)}
                     </div>
                   ) : (
                     <div className="text-sm whitespace-pre-wrap leading-snug font-black break-words">
@@ -13832,7 +13838,7 @@ export default function POSSystem({
             totalSaved: 0,
             paymentMethodStr: order.paymentMethod,
             orderChannel: order.orderChannel,
-            shippingAddress: order.shippingAddress,
+            shippingAddress: normalizeShippingAddressString(order.shippingAddress, order),
             trackingNo: order.trackingNo || '',
             splitPayment: order.splitPayment || { cash: 0, transfer: 0, cod: 0, credit: 0 },
             createdAt: new Date(order.createdAt)

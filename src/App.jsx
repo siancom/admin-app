@@ -141,6 +141,13 @@ import MemberCardViewModal from './components/MemberCardViewModal';
 import CloseCourseModal from './components/CloseCourseModal';
 import CourseDataInspectorModal from './components/CourseDataInspectorModal';
 import AddressManagerModal from './components/AddressManagerModal';
+import StandardAddressForm from './components/StandardAddressForm';
+import {
+  extractCustomerStandardAddress,
+  formatStandardAddress,
+  normalizeShippingAddressString,
+  buildCustomerAddressFirestorePayload,
+} from './utils/thaiAddress';
 
 // --- LAZY LOADED COMPONENTS (ตัด chunk ย่อยเพื่อลดขนาด bundle ให้หน้าแรกและหน้าล็อกอินโหลดเร็วกว่าเดิม 10 เท่า) ---
 const POSSystem = lazy(() => import('./components/POSSystem'));
@@ -4350,6 +4357,7 @@ const flexMessage = {
         ishipDstStoreName: bookingData.rawApiResult?.data?.dstStoreName || '',
         codAmount: bookingData.codAmount || 0,
         ...(bookingData.dstAddress ? { shippingAddress: bookingData.dstAddress } : {}),
+        ...(bookingData.shippingDetails ? { shippingDetails: bookingData.shippingDetails } : {}),
         ishipOrderRef: bookingData.rawApiResult?.data?.ref || bookingData.rawApiResult?.data?.id || ('ISHIP' + Date.now()),
         status: 'กำลังจัดส่ง',
         'สถานะ': 'กำลังจัดส่ง'
@@ -4431,11 +4439,16 @@ const flexMessage = {
       idCardPhotoFile: null,
       idCardPhotoPreview: customer.idCardUrl || customer.idCardPhotoUrl || null,
       idCardPhotoBase64: null,
-      addressNo: customer.addressNo || "",
-      subDistrict: customer.subDistrict || "",
-      district: customer.district || "",
-      province: customer.province || "",
-      zipcode: customer.zipcode || "",
+      ...(() => {
+        const stdAddr = extractCustomerStandardAddress(customer);
+        return {
+          addressNo: stdAddr.addressNo || "",
+          subDistrict: stdAddr.subDistrict || "",
+          district: stdAddr.district || "",
+          province: stdAddr.province || "",
+          zipcode: stdAddr.zipcode || "",
+        };
+      })(),
       isVipUpgrade: customer.isApproved || customer.computedMemberStatus === "สมาชิกระดับ VIP",
       isEmployee: Boolean(customer.isEmployee || customer.isStaff || (customer.computedMemberStatus && String(customer.computedMemberStatus).includes("พนักงาน"))),
       employeeId: customer.employeeId || "",
@@ -6036,11 +6049,15 @@ const flexMessage = {
         aiRecommendedCourses: skinAnalysis ? skinAnalysis.courses.map(c => c.name) : [],
         aiCarePhase: skinAnalysis ? skinAnalysis.primaryPhase : '',
         aiRecommendation: skinAnalysis ? skinAnalysis.summaryText : '',
-        addressNo: newCustomerForm.addressNo || '',
-        subDistrict: newCustomerForm.subDistrict || '',
-        district: newCustomerForm.district || '',
-        province: newCustomerForm.province || '',
-        zipcode: newCustomerForm.zipcode || '',
+        ...buildCustomerAddressFirestorePayload({
+          name: computedName,
+          phone: cleanPhone,
+          addressNo: newCustomerForm.addressNo || '',
+          subDistrict: newCustomerForm.subDistrict || '',
+          district: newCustomerForm.district || '',
+          province: newCustomerForm.province || '',
+          zipcode: newCustomerForm.zipcode || '',
+        }),
         "หมายเลขใบสะสม": `Irismember${Math.floor(1000 + Math.random()*9000)}`, 
         "ยอดสะสม": "0", 
         isEmployee: Boolean(newCustomerForm.isEmployee),
@@ -6402,11 +6419,15 @@ const flexMessage = {
               idCard: editCustomerData.citizenId || '',
               "ปัญหาผิวหน้า": String(editCustomerData.issue || ''),
               issue: String(editCustomerData.issue || ''),
-              addressNo: editCustomerData.addressNo || '',
-              subDistrict: editCustomerData.subDistrict || '',
-              district: editCustomerData.district || '',
-              province: editCustomerData.province || '',
-              zipcode: editCustomerData.zipcode || '',
+              ...buildCustomerAddressFirestorePayload({
+                name: computedName,
+                phone: cleanPhone,
+                addressNo: editCustomerData.addressNo || '',
+                subDistrict: editCustomerData.subDistrict || '',
+                district: editCustomerData.district || '',
+                province: editCustomerData.province || '',
+                zipcode: editCustomerData.zipcode || '',
+              }),
               aiRecommendedCourses: skinAnalysis ? skinAnalysis.courses.map(c => c.name) : [],
               aiCarePhase: skinAnalysis ? skinAnalysis.primaryPhase : '',
               aiRecommendation: skinAnalysis ? skinAnalysis.summaryText : '',
@@ -11662,7 +11683,7 @@ const flexMessage = {
                                                     <span className="text-xs text-gray-500 font-mono">{o.createdAt?.toDate ? new Date(o.createdAt.toDate()).toLocaleDateString('th-TH') : new Date(o.createdAt || Date.now()).toLocaleDateString('th-TH')}</span>
                                                 </div>
                                                 <h3 className="font-black text-gray-800 text-base mb-1">{o.trackingNo}</h3>
-                                                <p className="text-xs text-gray-600 mb-4 line-clamp-2" title={o.dst_address || o.shippingAddress || o.address || '-'}>{o.dst_address || o.shippingAddress || o.address || 'ไม่มีที่อยู่จัดส่ง'}</p>
+                                                <p className="text-xs text-gray-600 mb-4 line-clamp-2" title={normalizeShippingAddressString(o.dst_address || o.shippingAddress || o.address, o) || '-'}>{normalizeShippingAddressString(o.dst_address || o.shippingAddress || o.address, o) || 'ไม่มีที่อยู่จัดส่ง'}</p>
                                                 <div className="flex justify-between items-center text-[10px] border-t border-gray-200 pt-3 mt-auto">
                                                     <span className="font-bold text-gray-400">เลขออเดอร์: {o.orderNo || o.id?.substring(0, 8) || '-'}</span>
                                                     <a href={o.trackingInfo?.carrier ? `https://www.17track.net/en/track?nums=${o.trackingNo}` : `https://iship.cloud/track/${o.trackingNo}`} target="_blank" rel="noreferrer" className="text-sky-600 font-bold hover:underline flex items-center bg-white px-2 py-1 rounded shadow-sm border border-gray-100">
@@ -12147,34 +12168,32 @@ const flexMessage = {
 
           <div className="border-t border-slate-100 pt-3">
             <h4 className="text-xs font-bold text-slate-700 mb-2.5 flex items-center gap-1.5">
-              <span>📍 ที่อยู่ลูกค้า (สำหรับส่งสินค้าหรือออกใบเสร็จ)</span>
+              <span>📍 ที่อยู่จัดส่งมาตรฐาน (สำหรับส่งสินค้า / ใบปะหน้า / ใบเสร็จ)</span>
             </h4>
-            <div className="grid grid-cols-2 gap-2.5">
-              <InputField 
-                label="บ้านเลขที่ / หมู่บ้าน / ถนน" 
-                placeholder="เช่น 123/45 ม.2 ถ.ทวีราษฎร์ภักดี" 
-                value={editCustomerData.addressNo} 
-                onChange={e => setEditCustomerData({...editCustomerData, addressNo: e.target.value})} 
-              />
-              <InputField 
-                label="ตำบล / แขวง" 
-                placeholder="เช่น บ่อผุด" 
-                value={editCustomerData.subDistrict} 
-                onChange={e => setEditCustomerData({...editCustomerData, subDistrict: e.target.value})} 
-              />
-              <InputField 
-                label="อำเภอ / เขต" 
-                placeholder="เช่น เกาะสมุย" 
-                value={editCustomerData.district} 
-                onChange={e => setEditCustomerData({...editCustomerData, district: e.target.value})} 
-              />
-              <InputField 
-                label="จังหวัด / รหัสไปรษณีย์" 
-                placeholder="เช่น สุราษฎร์ธานี 84320" 
-                value={editCustomerData.province} 
-                onChange={e => setEditCustomerData({...editCustomerData, province: e.target.value})} 
-              />
-            </div>
+            <StandardAddressForm
+              value={{
+                addressNo: editCustomerData.addressNo,
+                subDistrict: editCustomerData.subDistrict,
+                district: editCustomerData.district,
+                province: editCustomerData.province,
+                zipcode: editCustomerData.zipcode,
+              }}
+              onChange={(next) =>
+                setEditCustomerData({
+                  ...editCustomerData,
+                  addressNo: next.addressNo,
+                  subDistrict: next.subDistrict,
+                  district: next.district,
+                  province: next.province,
+                  zipcode: next.zipcode,
+                })
+              }
+              showRecipient={false}
+              showSmartPaste={true}
+              showPreview={true}
+              compact={true}
+              accentColor="teal"
+            />
           </div>
 
           {/* 🌟 บัตรสมาชิก & อัปเกรดสมาชิก VIP 🌟 */}
@@ -12800,34 +12819,32 @@ const flexMessage = {
 
           <div className="border-t border-slate-100 pt-3">
             <h4 className="text-xs font-bold text-slate-700 mb-2.5 flex items-center gap-1.5">
-              <span>📍 ที่อยู่ลูกค้า (สำหรับส่งสินค้าหรือออกใบเสร็จ)</span>
+              <span>📍 ที่อยู่จัดส่งมาตรฐาน (สำหรับส่งสินค้า / ใบปะหน้า / ใบเสร็จ)</span>
             </h4>
-            <div className="grid grid-cols-2 gap-2.5">
-              <InputField 
-                label="บ้านเลขที่ / หมู่บ้าน / ถนน" 
-                placeholder="เช่น 123/45 ม.2 ถ.ทวีราษฎร์ภักดี" 
-                value={newCustomerForm.addressNo} 
-                onChange={e => setNewCustomerForm({...newCustomerForm, addressNo: e.target.value})} 
-              />
-              <InputField 
-                label="ตำบล / แขวง" 
-                placeholder="เช่น บ่อผุด" 
-                value={newCustomerForm.subDistrict} 
-                onChange={e => setNewCustomerForm({...newCustomerForm, subDistrict: e.target.value})} 
-              />
-              <InputField 
-                label="อำเภอ / เขต" 
-                placeholder="เช่น เกาะสมุย" 
-                value={newCustomerForm.district} 
-                onChange={e => setNewCustomerForm({...newCustomerForm, district: e.target.value})} 
-              />
-              <InputField 
-                label="จังหวัด / รหัสไปรษณีย์" 
-                placeholder="เช่น สุราษฎร์ธานี 84320" 
-                value={newCustomerForm.province} 
-                onChange={e => setNewCustomerForm({...newCustomerForm, province: e.target.value})} 
-              />
-            </div>
+            <StandardAddressForm
+              value={{
+                addressNo: newCustomerForm.addressNo,
+                subDistrict: newCustomerForm.subDistrict,
+                district: newCustomerForm.district,
+                province: newCustomerForm.province,
+                zipcode: newCustomerForm.zipcode,
+              }}
+              onChange={(next) =>
+                setNewCustomerForm({
+                  ...newCustomerForm,
+                  addressNo: next.addressNo,
+                  subDistrict: next.subDistrict,
+                  district: next.district,
+                  province: next.province,
+                  zipcode: next.zipcode,
+                })
+              }
+              showRecipient={false}
+              showSmartPaste={true}
+              showPreview={true}
+              compact={true}
+              accentColor="teal"
+            />
           </div>
 
           {/* 🌟 บัตรสมาชิก & อัปเกรดสมาชิก VIP 🌟 */}

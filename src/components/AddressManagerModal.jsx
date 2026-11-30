@@ -1,22 +1,37 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { X, Search, Save, MapPin, Edit3, Loader2, RefreshCw } from 'lucide-react';
+import { X, Search, Save, MapPin, Edit3, Loader2, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { db } from '../config/firebase';
 import { doc, updateDoc, collection, query, where, getDocs } from 'firebase/firestore';
 import { getFuzzyKey } from '../utils/fuzzy';
-import { parseThaiAddress } from '../utils/thaiAddress';
+import {
+    extractCustomerStandardAddress,
+    smartParseFullAddress,
+    normalizeShippingAddressString,
+    formatStandardAddress,
+    validateStandardAddress,
+    buildCustomerAddressFirestorePayload,
+} from '../utils/thaiAddress';
+import StandardAddressForm from './StandardAddressForm';
 import ModalWrapper from './ModalWrapper';
 
 export default function AddressManagerModal({ isOpen, onClose, customers }) {
     const [searchTerm, setSearchTerm] = useState('');
     const [editingId, setEditingId] = useState(null);
-    const [editAddress, setEditAddress] = useState('');
+    const [editForm, setEditForm] = useState({
+        name: '',
+        phone: '',
+        addressNo: '',
+        subDistrict: '',
+        district: '',
+        province: '',
+        zipcode: '',
+    });
     const [isSaving, setIsSaving] = useState(false);
     const [isFetchingHistory, setIsFetchingHistory] = useState(false);
     const [bulkProgress, setBulkProgress] = useState({ isRunning: false, total: 0, current: 0, found: 0 });
     const [page, setPage] = useState(1);
     const itemsPerPage = 20;
 
-    // Reset when opened
     useEffect(() => {
         if (isOpen) {
             setSearchTerm('');
@@ -25,7 +40,6 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
         }
     }, [isOpen]);
 
-    // Filter customers
     const filteredCustomers = useMemo(() => {
         if (!searchTerm) return customers;
         const lowerSearch = searchTerm.toLowerCase();
@@ -52,52 +66,28 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
 
     const startEditing = (customer) => {
         setEditingId(customer.id);
-        setEditAddress(String(getFuzzyKey(customer, ['ที่อยู่', 'col_4', 'address']) || ''));
-    };
-
-    const handleAddressChange = async (e) => {
-        const text = e.target.value;
-        setEditAddress(text);
-    };
-
-    const handleAutoFill = async () => {
-        if (!editAddress) return;
-        const parsed = await parseThaiAddress(editAddress);
-        if (parsed.zipcode && parsed.province) {
-            // Check if address already contains these words to avoid duplication
-            let newAddr = editAddress;
-            const appendParts = [];
-            
-            if (parsed.district && !newAddr.includes(parsed.district)) appendParts.push(`ต.${parsed.district}`);
-            if (parsed.amphure && !newAddr.includes(parsed.amphure)) appendParts.push(`อ.${parsed.amphure}`);
-            if (parsed.province && !newAddr.includes(parsed.province)) appendParts.push(`จ.${parsed.province}`);
-            if (parsed.zipcode && !newAddr.includes(parsed.zipcode)) appendParts.push(parsed.zipcode);
-            
-            if (appendParts.length > 0) {
-                // If it ends with zipcode, replace zipcode with full info
-                const zipRegex = new RegExp(`${parsed.zipcode}\\s*$`);
-                if (zipRegex.test(newAddr)) {
-                   newAddr = newAddr.replace(zipRegex, '').trim() + ' ' + appendParts.join(' ');
-                } else {
-                   newAddr = newAddr.trim() + ' ' + appendParts.join(' ');
-                }
-                setEditAddress(newAddr);
-            }
-        }
+        const extracted = extractCustomerStandardAddress(customer);
+        setEditForm({
+            name: extracted.name || customer.computedName || '',
+            phone: extracted.phone || customer.computedPhone || '',
+            addressNo: extracted.addressNo || '',
+            subDistrict: extracted.subDistrict || '',
+            district: extracted.district || '',
+            province: extracted.province || '',
+            zipcode: extracted.zipcode || '',
+        });
     };
 
     const saveAddress = async (customerId) => {
         setIsSaving(true);
         try {
+            const payload = buildCustomerAddressFirestorePayload(editForm);
             const customerRef = doc(db, 'customers', customerId);
             await updateDoc(customerRef, {
-                'ที่อยู่': editAddress,
-                col_4: editAddress,
-                address: editAddress,
+                ...payload,
                 updatedAt: new Date().toISOString()
             });
             setEditingId(null);
-            // Optionally show toast, but we'll just quietly succeed for speed
         } catch (error) {
             console.error("Error updating address:", error);
             alert("บันทึกไม่สำเร็จ: " + error.message);
@@ -112,19 +102,27 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
         try {
             const q = query(collection(db, 'orders'), where('customerPhone', '==', customerPhone));
             const snapshot = await getDocs(q);
-            let foundAddress = '';
+            let foundRaw = null;
             
-            // Sort locally to avoid needing a composite index in Firestore
             const docs = snapshot.docs.map(d => d.data()).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
             
             for (const order of docs) {
-                if (order.shippingAddress) { foundAddress = order.shippingAddress; break; }
-                if (order.dst_address) { foundAddress = order.dst_address; break; }
-                if (order.address) { foundAddress = order.address; break; }
+                if (order.shippingDetails) { foundRaw = order.shippingDetails; break; }
+                const norm = normalizeShippingAddressString(order.shippingAddress || order.dst_address || order.address, order);
+                if (norm) { foundRaw = norm; break; }
             }
 
-            if (foundAddress) {
-                setEditAddress(foundAddress);
+            if (foundRaw) {
+                const parsed = smartParseFullAddress(foundRaw, { extractRecipient: true });
+                setEditForm(prev => ({
+                    name: parsed.name || prev.name,
+                    phone: parsed.phone || prev.phone,
+                    addressNo: parsed.addressNo || prev.addressNo,
+                    subDistrict: parsed.subDistrict || prev.subDistrict,
+                    district: parsed.district || prev.district,
+                    province: parsed.province || prev.province,
+                    zipcode: parsed.zipcode || prev.zipcode,
+                }));
             } else {
                 alert('ไม่พบประวัติที่อยู่จัดส่งในออเดอร์เก่าๆ ของลูกค้ารายนี้เลยครับ');
             }
@@ -144,7 +142,7 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
             return;
         }
 
-        if (!confirm(`พบลูกค้าที่ยังไม่มีที่อยู่ ${missingCustomers.length} คน\n\nระบบจะทำการค้นหาจากประวัติออเดอร์เก่าและอัปเดตให้อัตโนมัติ อาจใช้เวลาสักครู่ คุณต้องการดำเนินการต่อหรือไม่?`)) {
+        if (!confirm(`พบลูกค้าที่ยังไม่มีที่อยู่ ${missingCustomers.length} คน\n\nระบบจะทำการค้นหาจากประวัติออเดอร์เก่า แยกช่องมาตรฐาน และอัปเดตให้อัตโนมัติ อาจใช้เวลาสักครู่ คุณต้องการดำเนินการต่อหรือไม่?`)) {
             return;
         }
 
@@ -161,22 +159,30 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
                 try {
                     const q = query(collection(db, 'orders'), where('customerPhone', '==', customerPhone));
                     const snapshot = await getDocs(q);
-                    let foundAddress = '';
+                    let foundRaw = null;
                     
                     const docs = snapshot.docs.map(d => d.data()).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
                     
                     for (const order of docs) {
-                        if (order.shippingAddress) { foundAddress = order.shippingAddress; break; }
-                        if (order.dst_address) { foundAddress = order.dst_address; break; }
-                        if (order.address) { foundAddress = order.address; break; }
+                        if (order.shippingDetails) { foundRaw = order.shippingDetails; break; }
+                        const norm = normalizeShippingAddressString(order.shippingAddress || order.dst_address || order.address, order);
+                        if (norm) { foundRaw = norm; break; }
                     }
 
-                    if (foundAddress) {
+                    if (foundRaw) {
+                        const parsed = smartParseFullAddress(foundRaw, { extractRecipient: true });
+                        const payload = buildCustomerAddressFirestorePayload({
+                            name: parsed.name || customer.computedName || '',
+                            phone: parsed.phone || customerPhone || '',
+                            addressNo: parsed.addressNo || (typeof foundRaw === 'string' ? foundRaw : ''),
+                            subDistrict: parsed.subDistrict || '',
+                            district: parsed.district || '',
+                            province: parsed.province || '',
+                            zipcode: parsed.zipcode || '',
+                        });
                         const customerRef = doc(db, 'customers', customer.id);
                         await updateDoc(customerRef, {
-                            'ที่อยู่': foundAddress,
-                            col_4: foundAddress,
-                            address: foundAddress,
+                            ...payload,
                             updatedAt: new Date().toISOString()
                         });
                         foundCount++;
@@ -189,11 +195,11 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
         }
 
         setBulkProgress({ isRunning: false, total: 0, current: 0, found: 0 });
-        alert(`ดำเนินการเสร็จสิ้น!\nพบที่อยู่และอัปเดตสำเร็จ ${foundCount} รายการ จากทั้งหมด ${missingCustomers.length} รายการ`);
+        alert(`ดำเนินการเสร็จสิ้น!\nพบที่อยู่และอัปเดตตามมาตรฐานสำเร็จ ${foundCount} รายการ จากทั้งหมด ${missingCustomers.length} รายการ`);
     };
 
     return (
-        <ModalWrapper isOpen={isOpen} onClose={onClose} title="จัดการที่อยู่จัดส่ง (รวดเดียว)" icon={MapPin} colorClass="bg-purple-100 text-purple-600" noMaxHeight={true}>
+        <ModalWrapper isOpen={isOpen} onClose={onClose} title="จัดการที่อยู่จัดส่งมาตรฐาน" icon={MapPin} colorClass="bg-purple-100 text-purple-600" noMaxHeight={true}>
             <div className="flex flex-col h-[75vh]">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between mb-4 gap-3 shrink-0">
                     <div className="flex items-center bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 flex-1">
@@ -219,7 +225,7 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
                 {bulkProgress.isRunning && (
                     <div className="mb-4 bg-orange-50 rounded-xl p-3 border border-orange-100 shrink-0">
                         <div className="flex justify-between text-xs font-bold text-orange-700 mb-1">
-                            <span>กำลังค้นหาประวัติและอัปเดต... ({bulkProgress.current}/{bulkProgress.total})</span>
+                            <span>กำลังค้นหาประวัติและแปลงเป็นมาตรฐาน... ({bulkProgress.current}/{bulkProgress.total})</span>
                             <span>พบแล้ว {bulkProgress.found} รายการ</span>
                         </div>
                         <div className="w-full bg-orange-200 rounded-full h-2">
@@ -233,51 +239,57 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
                     onScroll={handleScroll}
                 >
                     {paginatedCustomers.map((customer) => {
-                        const currentAddress = String(getFuzzyKey(customer, ['ที่อยู่', 'col_4', 'address']) || '');
+                        const extracted = extractCustomerStandardAddress(customer);
+                        const formattedAddr = formatStandardAddress(extracted, { includeRecipient: false });
+                        const check = validateStandardAddress(extracted, { requireRecipient: false });
                         const isEditing = editingId === customer.id;
 
                         return (
                             <div key={customer.id} className={`bg-white border rounded-2xl p-4 transition-all ${isEditing ? 'border-purple-300 shadow-md ring-2 ring-purple-100' : 'border-gray-100 hover:border-purple-200 hover:shadow-sm'}`}>
                                 <div className="flex flex-col sm:flex-row justify-between sm:items-start gap-4">
-                                    <div className="flex-1">
-                                        <div className="flex items-center gap-2 mb-1">
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-2 mb-1 flex-wrap">
                                             <h3 className="font-black text-gray-800">{customer.computedName}</h3>
                                             <span className="text-xs font-mono bg-gray-100 text-gray-600 px-2 py-0.5 rounded-md">{customer.computedPhone}</span>
+                                            {formattedAddr && (
+                                                check.isValid ? (
+                                                    <span className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                                        <CheckCircle2 size={11} /> มาตรฐานครบ
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                                        <AlertCircle size={11} /> ขาด {check.missingFields.join('/')}
+                                                    </span>
+                                                )
+                                            )}
                                         </div>
                                         
                                         {isEditing ? (
-                                            <div className="mt-2">
-                                                <div className="flex flex-col gap-2">
-                                                    <textarea 
-                                                        className="w-full border border-purple-200 rounded-xl p-3 text-sm outline-none focus:ring-2 focus:ring-purple-100 resize-none"
-                                                        rows={2}
-                                                        placeholder="พิมพ์ที่อยู่ หรือ รหัสไปรษณีย์ แล้วกดเติมอัตโนมัติ"
-                                                        value={editAddress}
-                                                        onChange={handleAddressChange}
-                                                    />
-                                                    <div className="flex flex-wrap justify-between items-center gap-2 mt-1">
-                                                        <button 
-                                                            onClick={handleAutoFill}
-                                                            className="text-[11px] font-bold text-sky-600 bg-sky-50 hover:bg-sky-100 px-3 py-1.5 rounded-lg transition-colors shrink-0"
-                                                            type="button"
-                                                        >
-                                                            ✨ เติมตำบล/อำเภอ อัตโนมัติ
-                                                        </button>
-                                                        <button
-                                                            onClick={() => handleFetchFromHistory(customer.computedPhone)}
-                                                            disabled={isFetchingHistory}
-                                                            className="text-[11px] font-bold text-orange-600 bg-orange-50 hover:bg-orange-100 px-3 py-1.5 rounded-lg transition-colors flex items-center shrink-0 disabled:opacity-50"
-                                                            type="button"
-                                                        >
-                                                            {isFetchingHistory ? <Loader2 size={12} className="animate-spin mr-1"/> : <RefreshCw size={12} className="mr-1"/>}
-                                                            ดึงจากประวัติจัดส่ง (iShip/ออเดอร์)
-                                                        </button>
-                                                    </div>
+                                            <div className="mt-3 pt-3 border-t border-slate-100 space-y-3">
+                                                <div className="flex justify-end">
+                                                    <button
+                                                        onClick={() => handleFetchFromHistory(customer.computedPhone)}
+                                                        disabled={isFetchingHistory}
+                                                        className="text-[11px] font-bold text-orange-600 bg-orange-50 hover:bg-orange-100 border border-orange-200 px-3 py-1.5 rounded-lg transition-colors flex items-center shrink-0 disabled:opacity-50"
+                                                        type="button"
+                                                    >
+                                                        {isFetchingHistory ? <Loader2 size={12} className="animate-spin mr-1"/> : <RefreshCw size={12} className="mr-1"/>}
+                                                        ดึงจากประวัติจัดส่ง (iShip/ออเดอร์)
+                                                    </button>
                                                 </div>
+                                                <StandardAddressForm
+                                                    value={editForm}
+                                                    onChange={setEditForm}
+                                                    showRecipient={true}
+                                                    showSmartPaste={true}
+                                                    showPreview={true}
+                                                    compact={true}
+                                                    accentColor="purple"
+                                                />
                                             </div>
                                         ) : (
-                                            <p className={`text-sm mt-1 ${currentAddress ? 'text-gray-600' : 'text-gray-400 italic'}`}>
-                                                {currentAddress || 'ยังไม่มีที่อยู่จัดส่ง'}
+                                            <p className={`text-sm mt-1 ${formattedAddr ? 'text-gray-600' : 'text-gray-400 italic'}`}>
+                                                {formattedAddr || 'ยังไม่มีที่อยู่จัดส่ง'}
                                             </p>
                                         )}
                                     </div>
@@ -286,6 +298,7 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
                                         {isEditing ? (
                                             <div className="flex gap-2">
                                                 <button 
+                                                    type="button"
                                                     onClick={() => setEditingId(null)}
                                                     className="px-3 py-2 text-xs font-bold text-gray-500 hover:bg-gray-100 rounded-xl transition-colors disabled:opacity-50"
                                                     disabled={isSaving}
@@ -293,16 +306,18 @@ export default function AddressManagerModal({ isOpen, onClose, customers }) {
                                                     ยกเลิก
                                                 </button>
                                                 <button 
+                                                    type="button"
                                                     onClick={() => saveAddress(customer.id)}
                                                     className="px-4 py-2 text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-sm transition-colors flex items-center disabled:opacity-50"
                                                     disabled={isSaving}
                                                 >
                                                     {isSaving ? <Loader2 size={14} className="animate-spin mr-1"/> : <Save size={14} className="mr-1"/>}
-                                                    บันทึก
+                                                    บันทึกที่อยู่
                                                 </button>
                                             </div>
                                         ) : (
                                             <button 
+                                                type="button"
                                                 onClick={() => startEditing(customer)}
                                                 className="px-3 py-2 text-xs font-bold text-purple-600 bg-purple-50 hover:bg-purple-100 rounded-xl transition-colors flex items-center"
                                             >

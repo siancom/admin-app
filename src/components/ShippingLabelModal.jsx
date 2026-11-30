@@ -7,6 +7,13 @@ import { db } from '../config/firebase';
 import { getFuzzyKey } from '../utils/fuzzy';
 import { iShipAPI } from '../utils/iShipAPI';
 import Barcode128 from './Barcode128';
+import StandardAddressForm from './StandardAddressForm';
+import {
+  normalizeShippingAddressString,
+  smartParseFullAddress,
+  extractCustomerStandardAddress,
+  formatStandardAddress,
+} from '../utils/thaiAddress';
 
 const COURIER_LABELS = {
   FlashLive: 'FLASH EXPRESS',
@@ -95,6 +102,23 @@ export default function ShippingLabelModal({ isOpen, onClose, order, globalBranc
   const [receiverPhone, setReceiverPhone] = useState('');
   const [receiverAddress, setReceiverAddress] = useState('');
   const [receiverZip, setReceiverZip] = useState('');
+  const [receiverStruct, setReceiverStruct] = useState({
+    name: '',
+    phone: '',
+    addressNo: '',
+    subDistrict: '',
+    district: '',
+    province: '',
+    zipcode: '',
+  });
+
+  const syncReceiverFromStruct = (next) => {
+    setReceiverStruct(next);
+    setReceiverName(next.name || '');
+    setReceiverPhone(next.phone || '');
+    setReceiverAddress(formatStandardAddress(next, { includeRecipient: false }));
+    setReceiverZip(next.zipcode || '');
+  };
 
   const items = useMemo(() => extractOrderItems(order), [order]);
   const totalQty = useMemo(() => items.reduce((sum, it) => sum + (Number(it.qty) || 1), 0), [items]);
@@ -117,15 +141,28 @@ export default function ShippingLabelModal({ isOpen, onClose, order, globalBranc
     setDstStoreName(initStore);
     setCodAmount(initCod);
 
-    const rawAddr = String(order.shippingAddress || '').trim();
-    const phoneInAddr = rawAddr.match(/0\d{8,9}/)?.[0] || '';
-    const initPhone = String(order.customerPhone || order.phone || phoneInAddr || '').trim();
-    const initName = String(order.customerName || 'ลูกค้า').trim();
-    const initZip = extractZipcode(rawAddr);
+    const rawAddr = normalizeShippingAddressString(order.shippingAddress, order);
+    const parsed = order.shippingDetails
+      ? smartParseFullAddress(order.shippingDetails, { extractRecipient: true })
+      : smartParseFullAddress(rawAddr, { extractRecipient: true });
 
+    const initPhone = String(order.customerPhone || order.phone || parsed.phone || '').replace(/[^0-9]/g, '');
+    const initName = String(parsed.name || order.customerName || 'ลูกค้า').trim();
+    const initZip = parsed.zipcode || extractZipcode(rawAddr);
+    const initStruct = {
+      name: initName,
+      phone: initPhone,
+      addressNo: parsed.addressNo || (!parsed.subDistrict ? rawAddr : ''),
+      subDistrict: parsed.subDistrict || '',
+      district: parsed.district || '',
+      province: parsed.province || '',
+      zipcode: initZip || '',
+    };
+
+    setReceiverStruct(initStruct);
     setReceiverName(initName);
     setReceiverPhone(initPhone);
-    setReceiverAddress(rawAddr);
+    setReceiverAddress(formatStandardAddress(initStruct, { includeRecipient: false }) || rawAddr);
     setReceiverZip(initZip);
 
     const enrichData = async () => {
@@ -211,13 +248,18 @@ export default function ShippingLabelModal({ isOpen, onClose, order, globalBranc
               }
               if (active && !cSnap.empty) {
                 const cData = cSnap.docs[0].data();
-                const addr = String(getFuzzyKey(cData, ['ที่อยู่', 'col_4', 'address']) || '').trim();
-                const name = String(getFuzzyKey(cData, ['ชื่อ', 'ชื่อลูกค้า', 'col_1']) || '').trim();
-                if (name && (!initName || initName === 'ลูกค้า')) setReceiverName(name);
-                if (addr) {
-                  setReceiverAddress(addr);
-                  const z = extractZipcode(addr);
-                  if (z) setReceiverZip(z);
+                const extracted = extractCustomerStandardAddress(cData);
+                const merged = {
+                  name: extracted.name || initName,
+                  phone: extracted.phone || initPhone,
+                  addressNo: extracted.addressNo || '',
+                  subDistrict: extracted.subDistrict || '',
+                  district: extracted.district || '',
+                  province: extracted.province || '',
+                  zipcode: extracted.zipcode || '',
+                };
+                if (merged.addressNo || merged.subDistrict || merged.zipcode) {
+                  syncReceiverFromStruct(merged);
                 }
               }
             }
@@ -427,8 +469,8 @@ export default function ShippingLabelModal({ isOpen, onClose, order, globalBranc
           </div>
 
           {isEditing && (
-            <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3.5 space-y-2.5 text-xs">
-              <div className="font-black text-amber-900">แก้ไขข้อมูลบนใบแปะหน้าก่อนพิมพ์</div>
+            <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-3.5 space-y-3 text-xs">
+              <div className="font-black text-amber-900">แก้ไขข้อมูลบนใบแปะหน้าก่อนพิมพ์ (ฟอร์มมาตรฐาน)</div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[10px] font-bold text-slate-600 mb-0.5">บริษัทขนส่ง</label>
@@ -443,24 +485,15 @@ export default function ShippingLabelModal({ isOpen, onClose, order, globalBranc
                   <input type="number" min="0" value={codAmount} onChange={(e) => setCodAmount(Number(e.target.value) || 0)} className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg font-bold" />
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">ชื่อผู้รับ</label>
-                  <input value={receiverName} onChange={(e) => setReceiverName(e.target.value)} className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg font-bold" />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">เบอร์โทรผู้รับ</label>
-                  <input value={receiverPhone} onChange={(e) => setReceiverPhone(e.target.value)} className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg font-bold" />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">รหัสไปรษณีย์ปลายทาง</label>
-                  <input value={receiverZip} onChange={(e) => setReceiverZip(e.target.value)} className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg font-bold tracking-widest" />
-                </div>
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold text-slate-600 mb-0.5">ที่อยู่ผู้รับ</label>
-                <textarea rows={2} value={receiverAddress} onChange={(e) => setReceiverAddress(e.target.value)} className="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-lg font-medium" />
-              </div>
+              <StandardAddressForm
+                value={receiverStruct}
+                onChange={syncReceiverFromStruct}
+                showRecipient={true}
+                showSmartPaste={true}
+                showPreview={true}
+                compact={true}
+                accentColor="orange"
+              />
             </div>
           )}
 

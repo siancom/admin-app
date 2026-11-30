@@ -1,11 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { Package, Truck, X, Loader2, Search, Settings, CheckCircle, KeyRound, AlertCircle } from 'lucide-react';
 import { iShipAPI } from '../utils/iShipAPI';
-import { collection, query, where, getDocs, doc, getDoc, setDoc } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { getFuzzyKey } from '../utils/fuzzy';
-import { ThailandAddressTypeahead, ThailandAddressValue } from 'react-thailand-address-typeahead';
-import { parseThaiAddress } from '../utils/thaiAddress';
+import StandardAddressForm from './StandardAddressForm';
+import {
+  smartParseFullAddress,
+  normalizeShippingAddressString,
+  extractCustomerStandardAddress,
+  formatStandardAddress,
+  validateStandardAddress,
+  buildCustomerAddressFirestorePayload,
+} from '../utils/thaiAddress';
 
 const DEFAULT_COURIERS = [
   { code: 'FlashLive', name: 'Flash Express (Flash Pro OK)' },
@@ -38,7 +45,7 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
   const [courier, setCourier] = useState('FlashLive');
   const [courierOptions, setCourierOptions] = useState(DEFAULT_COURIERS);
 
-  // Destination Info
+  // Destination Info (Standardized across system)
   const [dstName, setDstName] = useState('');
   const [dstPhone, setDstPhone] = useState('');
   const [dstAddress, setDstAddress] = useState('');
@@ -46,7 +53,6 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
   const [dstAmphure, setDstAmphure] = useState('');
   const [dstProvince, setDstProvince] = useState('');
   const [dstZipcode, setDstZipcode] = useState('');
-  const [addrVal, setAddrVal] = useState(ThailandAddressValue.empty());
 
   // Sender & Auth Settings (stored in Firestore app_settings/shipping)
   const [showSettings, setShowSettings] = useState(false);
@@ -119,35 +125,34 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
   // Sync order details into destination inputs when modal opens
   useEffect(() => {
     if (!isOpen || !order) return;
-    const initialName = order.customerName && order.customerName !== 'ลูกค้าทั่วไป' ? order.customerName : '';
-    const rawAddr = String(order.shippingAddress || '');
-    const phoneMatch = rawAddr.match(/0\d{8,9}/);
-    const initialPhone = order.customerPhone || order.phone || (phoneMatch ? phoneMatch[0] : '');
-
-    setDstName(initialName);
-    setDstPhone(initialPhone);
-    setDstAddress(rawAddr);
     setCodAmount(String(order.codAmount ?? order.splitPayment?.cod ?? 0));
 
-    if (rawAddr && rawAddr.length > 8) {
-      parseThaiAddress(rawAddr)
-        .then((parsed) => {
-          if (parsed.zipcode) setDstZipcode(parsed.zipcode);
-          if (parsed.province) setDstProvince(parsed.province);
-          if (parsed.amphure) setDstAmphure(parsed.amphure);
-          if (parsed.district) setDstDistrict(parsed.district);
-          if (parsed.zipcode || parsed.province || parsed.amphure || parsed.district) {
-            setAddrVal({
-              subdistrict: parsed.district || '',
-              district: parsed.amphure || '',
-              province: parsed.province || '',
-              postalCode: parsed.zipcode || '',
-            });
-          }
-        })
-        .catch(() => {});
+    const fallbackName = order.customerName && order.customerName !== 'ลูกค้าทั่วไป' ? order.customerName : '';
+    const fallbackPhone = String(order.customerPhone || order.phone || '').replace(/[^0-9]/g, '');
+
+    if (order.shippingDetails && typeof order.shippingDetails === 'object') {
+      const sd = order.shippingDetails;
+      setDstName(sd.name || fallbackName);
+      setDstPhone(String(sd.phone || fallbackPhone).replace(/[^0-9]/g, ''));
+      setDstAddress(sd.addressNo || sd.detail || '');
+      setDstDistrict(sd.subDistrict || '');
+      setDstAmphure(sd.district || '');
+      setDstProvince(sd.province || '');
+      setDstZipcode(sd.zipcode || '');
+      return;
     }
-  }, [isOpen, order?.orderNo, order?.customerName, order?.customerPhone, order?.shippingAddress]);
+
+    const rawAddr = normalizeShippingAddressString(order.shippingAddress, order);
+    const parsed = smartParseFullAddress(rawAddr, { extractRecipient: true });
+
+    setDstName(parsed.name || fallbackName);
+    setDstPhone(parsed.phone || fallbackPhone);
+    setDstAddress(parsed.addressNo || rawAddr || '');
+    setDstDistrict(parsed.subDistrict || '');
+    setDstAmphure(parsed.district || '');
+    setDstProvince(parsed.province || '');
+    setDstZipcode(parsed.zipcode || '');
+  }, [isOpen, order?.orderNo, order?.customerName, order?.customerPhone, order?.shippingAddress, order?.shippingDetails]);
 
   if (!isOpen || !order) return null;
 
@@ -233,29 +238,18 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
 
       if (!snap.empty) {
         const customer = snap.docs[0].data();
-        const name = String(getFuzzyKey(customer, ['ชื่อ', 'ชื่อลูกค้า', 'col_1']) || '');
-        const phone = String(getFuzzyKey(customer, ['เบอร์โทร', 'เบอร์โทรลูกค้า', 'col_3']) || cleanPhone);
-        const addr = String(getFuzzyKey(customer, ['ที่อยู่', 'col_4', 'address']) || '');
+        const extracted = extractCustomerStandardAddress(customer);
 
-        if (name) setDstName(name);
-        if (phone) setDstPhone(phone);
+        if (extracted.name) setDstName(extracted.name);
+        if (extracted.phone) setDstPhone(extracted.phone);
+        if (extracted.addressNo) setDstAddress(extracted.addressNo);
+        if (extracted.subDistrict) setDstDistrict(extracted.subDistrict);
+        if (extracted.district) setDstAmphure(extracted.district);
+        if (extracted.province) setDstProvince(extracted.province);
+        if (extracted.zipcode) setDstZipcode(extracted.zipcode);
 
-        const fullAddressText = addr || `${name} ${phone}`.trim();
-        if (fullAddressText.length > 5) {
-          const parsedAddress = await parseThaiAddress(fullAddressText);
-          if (parsedAddress.zipcode) setDstZipcode(parsedAddress.zipcode);
-          if (parsedAddress.province) setDstProvince(parsedAddress.province);
-          if (parsedAddress.amphure) setDstAmphure(parsedAddress.amphure);
-          if (parsedAddress.district) setDstDistrict(parsedAddress.district);
-
-          setDstAddress(addr || fullAddressText);
-          setAddrVal({
-            subdistrict: parsedAddress.district || '',
-            district: parsedAddress.amphure || '',
-            province: parsedAddress.province || '',
-            postalCode: parsedAddress.zipcode || '',
-          });
-          setSuccessBanner('ดึงข้อมูลที่อยู่ลูกค้าสำเร็จ กรุณาตรวจสอบความถูกต้อง');
+        if (extracted.addressNo || extracted.subDistrict || extracted.zipcode) {
+          setSuccessBanner('ดึงข้อมูลที่อยู่มาตรฐานของลูกค้าสำเร็จ');
         } else {
           setErrorBanner('พบข้อมูลลูกค้าแต่ยังไม่มีที่อยู่ในระบบ');
         }
@@ -406,6 +400,35 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
         }
       }
 
+      const dstAddrObj = {
+        name: dstName,
+        phone: cleanDstPhone,
+        addressNo: dstAddress,
+        subDistrict: dstDistrict,
+        district: dstAmphure,
+        province: dstProvince,
+        zipcode: dstZipcode,
+      };
+      const formattedDstFull = formatStandardAddress(dstAddrObj, { includeRecipient: true });
+
+      // อัปเดตที่อยู่มาตรฐานกลับเข้าโปรไฟล์ลูกค้าอัตโนมัติหากค้นพบเบอร์โทร
+      if (cleanDstPhone.length >= 9) {
+        try {
+          let cSnap = await getDocs(query(collection(db, 'customers'), where('เบอร์โทร', '==', cleanDstPhone)));
+          if (cSnap.empty) {
+            cSnap = await getDocs(query(collection(db, 'customers'), where('col_3', '==', cleanDstPhone)));
+          }
+          if (!cSnap.empty) {
+            await updateDoc(doc(db, 'customers', cSnap.docs[0].id), {
+              ...buildCustomerAddressFirestorePayload(dstAddrObj),
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        } catch (syncErr) {
+          console.warn('Auto-sync customer address skipped:', syncErr);
+        }
+      }
+
       await onSubmit({
         weight: parseFloat(weight),
         width: parseFloat(width),
@@ -416,7 +439,8 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
         trackingNumber,
         pickupNote,
         rawApiResult: apiResult,
-        dstAddress: dstAddress ? `${dstName ? dstName + ' ' : ''}${cleanDstPhone ? cleanDstPhone + '\n' : ''}${dstAddress}\nต.${dstDistrict} อ.${dstAmphure} จ.${dstProvince} ${dstZipcode}` : '',
+        dstAddress: formattedDstFull,
+        shippingDetails: dstAddrObj,
       });
     } catch (apiErr) {
       console.error('iShip API Error:', apiErr);
@@ -533,38 +557,34 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
 
               <div className="border-t border-blue-200/70 pt-3 space-y-2.5">
                 <div className="text-[11px] font-black text-slate-700">ข้อมูลผู้ส่งต้นทาง (จุดให้รถเข้ารับพัสดุ)</div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">ชื่อผู้ส่ง/ร้านค้า</label>
-                    <input type="text" value={sender.srcName} onChange={e => setSender({ ...sender, srcName: e.target.value })} className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">เบอร์โทรผู้ส่ง</label>
-                    <input type="tel" value={sender.srcPhone} onChange={e => setSender({ ...sender, srcPhone: e.target.value })} className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold" />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">บ้านเลขที่ / ถนน / สาขา</label>
-                  <input type="text" value={sender.srcAddress} onChange={e => setSender({ ...sender, srcAddress: e.target.value })} className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold" />
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">ตำบล/แขวง</label>
-                    <input type="text" value={sender.srcDistrict} onChange={e => setSender({ ...sender, srcDistrict: e.target.value })} className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">อำเภอ/เขต</label>
-                    <input type="text" value={sender.srcAmphure} onChange={e => setSender({ ...sender, srcAmphure: e.target.value })} className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">จังหวัด</label>
-                    <input type="text" value={sender.srcProvince} onChange={e => setSender({ ...sender, srcProvince: e.target.value })} className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold" />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-0.5">รหัสไปรษณีย์</label>
-                    <input type="text" value={sender.srcZipcode} onChange={e => setSender({ ...sender, srcZipcode: e.target.value })} className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold" />
-                  </div>
-                </div>
+                <StandardAddressForm
+                  value={{
+                    name: sender.srcName,
+                    phone: sender.srcPhone,
+                    addressNo: sender.srcAddress,
+                    subDistrict: sender.srcDistrict,
+                    district: sender.srcAmphure,
+                    province: sender.srcProvince,
+                    zipcode: sender.srcZipcode,
+                  }}
+                  onChange={(next) =>
+                    setSender({
+                      ...sender,
+                      srcName: next.name,
+                      srcPhone: next.phone,
+                      srcAddress: next.addressNo,
+                      srcDistrict: next.subDistrict,
+                      srcAmphure: next.district,
+                      srcProvince: next.province,
+                      srcZipcode: next.zipcode,
+                    })
+                  }
+                  showRecipient={true}
+                  showSmartPaste={false}
+                  showPreview={false}
+                  compact={true}
+                  accentColor="blue"
+                />
                 <div>
                   <label className="block text-[10px] font-bold text-slate-600 mb-0.5">หรือวาง Bearer Token โดยตรง (ถ้ามี)</label>
                   <input type="text" value={ishipToken} onChange={e => setIshipToken(e.target.value)} placeholder="Bearer Token จาก iShip" className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-[11px] font-mono" />
@@ -581,94 +601,36 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
             </div>
           )}
 
-          {/* Destination Info */}
-          <div className="bg-gray-50 p-4 rounded-2xl border border-gray-100">
-            <p className="text-sm font-black text-gray-800 mb-3">ข้อมูลผู้รับ (ปลายทาง)</p>
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">ชื่อผู้รับ <span className="text-red-500">*</span></label>
-                  <input
-                    type="text"
-                    value={dstName}
-                    onChange={(e) => setDstName(e.target.value)}
-                    required
-                    placeholder="ชื่อ-นามสกุลผู้รับ"
-                    className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none text-sm font-bold text-gray-800"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">เบอร์โทรศัพท์ <span className="text-red-500">*</span></label>
-                  <div className="flex gap-2">
-                    <input
-                      type="tel"
-                      value={dstPhone}
-                      onChange={(e) => setDstPhone(e.target.value)}
-                      required
-                      placeholder="08X-XXX-XXXX"
-                      className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none text-sm font-bold"
-                    />
-                    <button
-                      type="button"
-                      onClick={searchAddressByPhone}
-                      disabled={isSearching}
-                      title="ค้นหาที่อยู่จากเบอร์โทร"
-                      className="px-3 py-2 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 border border-indigo-100 rounded-lg font-bold flex items-center justify-center transition-colors shrink-0 disabled:opacity-50 shadow-sm"
-                    >
-                      {isSearching ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">ที่อยู่ (บ้านเลขที่, ซอย, ถนน) <span className="text-red-500">*</span></label>
-                <textarea
-                  value={dstAddress}
-                  onChange={(e) => setDstAddress(e.target.value)}
-                  required
-                  rows={2}
-                  className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none text-sm font-medium text-gray-800"
-                />
-                {order.shippingAddress && (
-                  <p className="text-[10px] text-gray-500 mt-1">ที่อยู่เดิม: {order.shippingAddress}</p>
-                )}
-              </div>
-
-              <ThailandAddressTypeahead
-                value={addrVal}
-                onValueChange={(val) => {
-                  setAddrVal(val);
-                  setDstDistrict(val.subdistrict);
-                  setDstAmphure(val.district);
-                  setDstProvince(val.province);
-                  setDstZipcode(val.postalCode);
-                }}
-              >
-                <div className="grid grid-cols-2 gap-3 relative">
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">ตำบล/แขวง <span className="text-red-500">*</span></label>
-                    <ThailandAddressTypeahead.SubdistrictInput className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none text-sm font-bold" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">อำเภอ/เขต <span className="text-red-500">*</span></label>
-                    <ThailandAddressTypeahead.DistrictInput className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none text-sm font-bold" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">จังหวัด <span className="text-red-500">*</span></label>
-                    <ThailandAddressTypeahead.ProvinceInput className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none text-sm font-bold" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1">รหัสไปรษณีย์ <span className="text-red-500">*</span></label>
-                    <ThailandAddressTypeahead.PostalCodeInput className="w-full px-3 py-2 bg-white border border-gray-200 rounded-lg focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none text-sm font-bold tracking-widest" />
-                  </div>
-                </div>
-                <ThailandAddressTypeahead.Suggestion
-                  containerProps={{ className: 'absolute z-[250] bg-white w-full border border-gray-200 shadow-xl rounded-lg mt-1 max-h-48 overflow-y-auto text-sm' }}
-                  optionItemProps={{ className: 'px-4 py-2 hover:bg-indigo-50 cursor-pointer text-gray-700 border-b border-gray-50 last:border-0' }}
-                />
-              </ThailandAddressTypeahead>
-            </div>
+          {/* Destination Info (Standardized Form) */}
+          <div className="bg-gray-50 p-4 rounded-2xl border border-gray-100 space-y-3">
+            <p className="text-sm font-black text-gray-800">ข้อมูลผู้รับ (ปลายทางมาตรฐาน)</p>
+            <StandardAddressForm
+              value={{
+                name: dstName,
+                phone: dstPhone,
+                addressNo: dstAddress,
+                subDistrict: dstDistrict,
+                district: dstAmphure,
+                province: dstProvince,
+                zipcode: dstZipcode,
+              }}
+              onChange={(next) => {
+                setDstName(next.name);
+                setDstPhone(next.phone);
+                setDstAddress(next.addressNo);
+                setDstDistrict(next.subDistrict);
+                setDstAmphure(next.district);
+                setDstProvince(next.province);
+                setDstZipcode(next.zipcode);
+              }}
+              showRecipient={true}
+              showSmartPaste={true}
+              showPreview={true}
+              required={true}
+              onSearchByPhone={searchAddressByPhone}
+              isSearchingPhone={isSearching}
+              accentColor="blue"
+            />
           </div>
 
           {/* Courier & Parcel Info */}
@@ -729,7 +691,18 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
               <button
                 type="button"
                 onClick={() => {
-                  const fullAddress = dstAddress ? `${dstName ? dstName + ' ' : ''}${dstPhone ? dstPhone + '\n' : ''}${dstAddress}\nต.${dstDistrict} อ.${dstAmphure} จ.${dstProvince} ${dstZipcode}`.replace(/\nต. อ. จ. |\nต.- อ.- จ.- /g, '') : '';
+                  const fullAddress = formatStandardAddress(
+                    {
+                      name: dstName,
+                      phone: dstPhone,
+                      addressNo: dstAddress,
+                      subDistrict: dstDistrict,
+                      district: dstAmphure,
+                      province: dstProvince,
+                      zipcode: dstZipcode,
+                    },
+                    { includeRecipient: true }
+                  );
                   if (onPrintLabel) onPrintLabel(fullAddress);
                 }}
                 className="w-full py-3.5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-black text-sm sm:text-base transition-colors flex items-center justify-center shadow-lg shadow-orange-500/25 gap-2"
