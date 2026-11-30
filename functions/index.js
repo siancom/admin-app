@@ -422,6 +422,60 @@ exports.omiseWebhook = functions.region('asia-southeast1').https.onRequest(async
             } else if (!data.courseCreated) {
               batch.update(doc.ref, { courseCreated: true, updatedAt: new Date().toISOString() });
             }
+
+            // 🌟 ส่งการแจ้งเตือนคำสั่งซื้อชำระเงินสำเร็จเข้า LINE ส่วนตัวของลูกค้า
+            if (data.lineUid && !String(data.lineUid).includes('mock')) {
+              try {
+                const lineToken = 'ZETupyqjlJyWxas+yaTBSDuGIkZKAwd8B6bWsZhmqfC+A00I/9LfZm8fSu31l8buhDOZbJhCivLyWiTVsxCZvOmAB0wmAYf4Q+t2jad/G1ZIzmnfo66k79bG6W9QQJIZcJxWuPEj9K5QAQKlVlXSbgdB04t89/1O/w1cDnyilFU=';
+                const flexMessage = {
+                  to: data.lineUid,
+                  messages: [{
+                    type: "flex",
+                    altText: `ชำระเงินสำเร็จแล้ว: ${data.orderNo || ''}`,
+                    contents: {
+                      type: "bubble",
+                      size: "mega",
+                      header: {
+                        type: "box",
+                        layout: "vertical",
+                        contents: [{ type: "text", text: "ชำระเงินสำเร็จแล้ว ✅", color: "#ffffff", weight: "bold", size: "md" }],
+                        backgroundColor: "#10b981",
+                        paddingAll: "12px"
+                      },
+                      body: {
+                        type: "box",
+                        layout: "vertical",
+                        contents: [
+                          { type: "text", text: "รายละเอียดคำสั่งซื้อ", weight: "bold", size: "xl", wrap: true, margin: "md" },
+                          { type: "image", url: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${data.orderNo || chargeId}`, size: "xl", aspectRatio: "1:1", margin: "md" },
+                          {
+                            type: "box",
+                            layout: "vertical",
+                            margin: "lg",
+                            spacing: "sm",
+                            contents: [
+                              { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "รหัสออเดอร์", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: String(data.orderNo || '').substring(0, 10).toUpperCase(), wrap: true, color: "#666666", size: "sm", flex: 5 }] },
+                              { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "สถานะ", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: "ชำระเงินแล้ว", wrap: true, color: "#10b981", weight: "bold", size: "sm", flex: 5 }] },
+                              { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "ยอดสุทธิ", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: `฿${(Number(data.totalPrice || 0)).toLocaleString()}`, wrap: true, color: "#666666", size: "sm", flex: 5 }] }
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }]
+                };
+                await fetch('https://api.line.me/v2/bot/message/push', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${lineToken}`
+                  },
+                  body: JSON.stringify(flexMessage)
+                });
+              } catch(lineErr) {
+                console.error('Error sending LINE message from omiseWebhook:', lineErr);
+              }
+            }
           });
         }
         
