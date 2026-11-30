@@ -12,20 +12,32 @@ import { findAutoMatchedProduct, extractHistoryQty } from './courseUtils';
 import { sendOrderLineNotification } from './lineUtils';
 import { getFuzzyKey } from './fuzzy';
 
+export const REFUND_METHOD_LABELS = {
+  omise_refund: 'คืนเงินผ่าน Omise อัตโนมัติ',
+  transfer: 'โอนเงินคืนบัญชีลูกค้า',
+  cash: 'คืนเงินสดหน้าร้าน',
+  credit_wallet: 'คืนเป็นวงเงินเครดิตสะสมลูกค้า',
+  credit_restore: 'คืนวงเงินเครดิตเดิมของลูกค้า',
+  none: 'ยกเลิกบิล (ไม่มีการคืนเงิน)'
+};
+
 /**
- * ยกเลิกบิลคำสั่งซื้อและคืนทุกสิทธิ์/สต๊อกกลับคืนทั้งหมด
+ * ยกเลิกบิลคำสั่งซื้อ / ทำรายการคืนเงินให้ลูกค้า และคืนทุกสิทธิ์/สต๊อกกลับคืนทั้งหมด
+ * พนักงานทุกคนสามารถทำรายการได้ พร้อมบันทึกชื่อผู้ทำรายการและเหตุผลครบถ้วน
  * @param {Object} params
- * @param {Object} params.order - ข้อมูลออเดอร์ที่ต้องการยกเลิก
+ * @param {Object} params.order - ข้อมูลออเดอร์ที่ต้องการยกเลิก/คืนเงิน
  * @param {Array} params.products - รายการสินค้าทั้งหมดในระบบ (ใช้สำหรับคำนวณสต็อก)
  * @param {string} params.globalBranch - สาขาปัจจุบัน
- * @param {string} params.activeStaffName - ชื่อพนักงานผู้กดยกเลิก
- * @returns {Promise<{success: boolean, orderNo: string, restoredCourses: number, restoredStockCount: number}>}
+ * @param {string} params.activeStaffName - ชื่อพนักงานผู้กดยกเลิก/คืนเงิน
+ * @param {Object} [params.refundOptions] - ตัวเลือกการคืนเงิน { isRefund, refundAmount, refundMethod, refundReason, refundNote }
+ * @returns {Promise<{success: boolean, orderNo: string, restoredCoursesCount: number, restoredStockCount: number, refundAmount: number, refundMethod: string}>}
  */
 export async function cancelOrderAndRevertAll({
   order,
   products = [],
   globalBranch = 'เฉวง',
-  activeStaffName = ''
+  activeStaffName = '',
+  refundOptions = null
 }) {
   if (!order || !order.id) {
     throw new Error('ไม่พบข้อมูลคำสั่งซื้อที่ต้องการยกเลิก');
@@ -33,29 +45,74 @@ export async function cancelOrderAndRevertAll({
 
   const isAlreadyCancelled = 
     order.status === 'ยกเลิก' || 
+    order.status === 'คืนเงินแล้ว' ||
+    order.status === 'ยกเลิก/คืนเงิน' ||
     order.status === 'cancelled' || 
     order['สถานะ'] === 'ยกเลิก' || 
+    order['สถานะ'] === 'คืนเงินแล้ว' ||
     order.isCancelled === true;
 
   if (isAlreadyCancelled) {
-    throw new Error(`บิล ${order.orderNo || order.id} ถูกยกเลิกไปแล้วก่อนหน้านี้`);
+    throw new Error(`บิล ${order.orderNo || order.id} ถูกยกเลิกหรือคืนเงินไปแล้วก่อนหน้านี้`);
   }
 
+  const staffActor = String(activeStaffName || 'พนักงาน').trim();
   const orderNo = String(order.orderNo || order.id || '').trim();
   const targetBranch = normalizeBranchName(order.branch || globalBranch || 'เฉวง') || 'เฉวง';
-  const nowIso = new Date().toISOString();
+  const nowObj = new Date();
+  const nowIso = nowObj.toISOString();
+  const dateStrTh = nowObj.toLocaleDateString('th-TH');
+  const timeStrTh = nowObj.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+
+  const isRefund = Boolean(refundOptions?.isRefund && Number(refundOptions?.refundAmount || 0) > 0);
+  const refundAmount = isRefund ? Number(refundOptions.refundAmount || 0) : 0;
+  const refundMethod = isRefund ? String(refundOptions?.refundMethod || 'transfer') : 'none';
+  const refundReason = String(refundOptions?.refundReason || '').trim();
+  const refundNote = String(refundOptions?.refundNote || '').trim();
+  const finalOrderStatus = isRefund ? 'คืนเงินแล้ว' : 'ยกเลิก';
+
+  // ─────────────────────────────────────────────────────────
+  // 0. กรณีเลือกคืนเงินผ่านระบบ Omise อัตโนมัติ (เรียก Cloud Function ก่อน Commit)
+  // ─────────────────────────────────────────────────────────
+  let omiseRefundId = null;
+  if (isRefund && refundMethod === 'omise_refund') {
+    if (!order.chargeId) {
+      throw new Error('บิลนี้ไม่มีรหัสชำระเงิน Omise (chargeId) กรุณาเลือกโอนเงินคืนบัญชีลูกค้าหรือคืนเป็นเครดิตแทน');
+    }
+    const resp = await fetch('https://asia-southeast1-iris-clinic-app.cloudfunctions.net/omiseRefund', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chargeId: order.chargeId, amount: refundAmount })
+    });
+    const resData = await resp.json().catch(() => ({}));
+    if (!resp.ok || resData.ok === false) {
+      throw new Error(resData.error || resData.message || 'ไม่สามารถคืนเงินอัตโนมัติผ่าน Omise ได้ กรุณาเลือกโอนเงินคืนบัญชีลูกค้าแทน');
+    }
+    omiseRefundId = resData.refundId || resData.refund?.id || `omise_rf_${Date.now()}`;
+  }
+
   const batch = writeBatch(db);
 
   // ─────────────────────────────────────────────────────────
-  // 1. อัปเดตสถานะบิลใน orders เป็น "ยกเลิก"
+  // 1. อัปเดตสถานะบิลใน orders เป็น "คืนเงินแล้ว" หรือ "ยกเลิก"
   // ─────────────────────────────────────────────────────────
   const orderRef = getDocRef('orders', order.id);
   batch.update(orderRef, {
-    status: 'ยกเลิก',
-    'สถานะ': 'ยกเลิก',
+    status: finalOrderStatus,
+    'สถานะ': finalOrderStatus,
     isCancelled: true,
+    isRefunded: isRefund,
+    refundAmount: refundAmount,
+    refundMethod: refundMethod,
+    refundMethodLabel: REFUND_METHOD_LABELS[refundMethod] || refundMethod,
+    refundReason: refundReason || null,
+    refundNote: refundNote || null,
+    omiseRefundId: omiseRefundId,
+    refundedAt: isRefund ? nowIso : null,
+    refundedBy: isRefund ? staffActor : null,
     cancelledAt: nowIso,
-    cancelledBy: activeStaffName || 'พนักงาน'
+    cancelledBy: staffActor,
+    updatedAt: nowIso
   });
 
   // ─────────────────────────────────────────────────────────
@@ -78,13 +135,18 @@ export async function cancelOrderAndRevertAll({
       if (!seenHistIds.has(d.id)) {
         seenHistIds.add(d.id);
         linkedHistories.push({ id: d.id, ...d.data() });
-        // บันทึกยกเลิกประวัติทุกใบที่ผูกกับบิลนี้
+        // บันทึกยกเลิก/คืนเงินในประวัติทุกใบที่ผูกกับบิลนี้
         batch.update(getDocRef('histories', d.id), {
-          'สถานะ': 'ยกเลิก',
-          status: 'ยกเลิก',
+          'สถานะ': finalOrderStatus,
+          'col_22': finalOrderStatus,
+          status: finalOrderStatus,
           isCancelled: true,
+          isRefunded: isRefund,
+          refundAmount: refundAmount,
+          refundMethod: refundMethod,
+          refundReason: refundReason || null,
           cancelledAt: nowIso,
-          cancelledBy: activeStaffName || 'พนักงาน'
+          cancelledBy: staffActor
         });
       }
     });
@@ -340,89 +402,162 @@ export async function cancelOrderAndRevertAll({
   }
 
   // ─────────────────────────────────────────────────────────
-  // 8. คืนสต็อกสินค้า (Product Stock Restoration)
+  // 8. คืนสต็อกสินค้า (Product Stock Restoration — เฉพาะบิลที่ตัดสต็อกไปแล้วจริง)
   // ─────────────────────────────────────────────────────────
   const isOwnerPurchase = order.transactionType === 'owner_purchase' || (order.courseName || '').includes('[ซื้อเข้า');
   const isBranchReq = order.transactionType === 'branch_requisition' || (order.courseName || '').includes('[เบิกจาก');
+  const shouldRestoreStock = order.stockDeducted !== false;
   const prodStockCache = new Map();
   let restoredStockCount = 0;
 
-  // รวบรวมสินค้าจาก cartItems
-  for (const item of cartItemsList) {
-    const itemId = String(item.id || item.linkedProductId || '');
-    const isRealProduct = (item.type === 'product' || item.type === 'claim_item' || !item.type) && 
-      itemId && !itemId.startsWith('free-item-') && !itemId.startsWith('unmapped_');
-    
-    if (isRealProduct) {
-      let entry = prodStockCache.get(itemId);
-      if (!entry) {
-        try {
-          const prodRef = getDocRef('products', itemId);
-          const prodSnap = await getDoc(prodRef);
-          if (prodSnap.exists()) {
-            const prodData = prodSnap.data();
-            entry = {
-              ref: prodRef,
-              prodData,
-              stockByBranch: { ...(prodData?.stock_by_branch || {}) }
-            };
-            prodStockCache.set(itemId, entry);
+  if (shouldRestoreStock) {
+    // รวบรวมสินค้าจาก cartItems
+    for (const item of cartItemsList) {
+      if (item.skipStockDeduction) continue;
+      const itemId = String(item.productId || item.id || item.linkedProductId || '');
+      const isRealProduct = (item.type === 'product' || item.type === 'simple' || item.type === 'claim_item' || !item.type) && 
+        itemId && !itemId.startsWith('free-item-') && !itemId.startsWith('unmapped_');
+      
+      if (isRealProduct) {
+        let entry = prodStockCache.get(itemId);
+        if (!entry) {
+          try {
+            const prodRef = getDocRef('products', itemId);
+            const prodSnap = await getDoc(prodRef);
+            if (prodSnap.exists()) {
+              const prodData = prodSnap.data();
+              entry = {
+                ref: prodRef,
+                prodData,
+                stockByBranch: { ...(prodData?.stock_by_branch || {}) }
+              };
+              prodStockCache.set(itemId, entry);
+            }
+          } catch (e) {
+            console.warn('Error fetching product for stock restoration:', itemId, e);
           }
-        } catch (e) {
-          console.warn('Error fetching product for stock restoration:', itemId, e);
-        }
-      }
-
-      if (entry) {
-        const qty = Number(item.qty) || 1;
-        const curTarget = entry.stockByBranch[targetBranch] !== undefined
-          ? Number(entry.stockByBranch[targetBranch]) || 0
-          : getBranchStock(entry.prodData, targetBranch);
-
-        if (isOwnerPurchase) {
-          // ยกเลิกบิลสั่งซื้อเข้าคลังหลัก -> หักสต๊อกที่เพิ่มเข้าไปออก
-          entry.stockByBranch[targetBranch] = Math.max(0, curTarget - qty);
-        } else if (isBranchReq) {
-          // ยกเลิกบิลเบิกโอนสาขา -> หักจากสาขาปลายทาง และคืนเข้าสาขาเฉวง
-          entry.stockByBranch[targetBranch] = Math.max(0, curTarget - qty);
-          const curMain = entry.stockByBranch['เฉวง'] !== undefined
-            ? Number(entry.stockByBranch['เฉวง']) || 0
-            : getBranchStock(entry.prodData, 'เฉวง');
-          entry.stockByBranch['เฉวง'] = curMain + qty;
-        } else {
-          // ยกเลิกบิลขาย/เบิกปกติ -> คืนสต๊อกสินค้าเข้าสาขา
-          entry.stockByBranch[targetBranch] = curTarget + qty;
-          restoredStockCount += qty;
         }
 
-        // เพิ่ม log คืนสต็อกใน inventory_logs
-        try {
-          const invLogRef = doc(getCol('inventory_logs'));
-          batch.set(invLogRef, {
-            productId: itemId,
-            productName: item.name || item.itemName || 'สินค้า',
-            type: 'CANCEL_ORDER_RETURN',
-            branch: targetBranch,
-            diff: qty,
-            orderNo: orderNo,
-            reason: `ยกเลิกบิล ${orderNo} คืนสต็อกสินค้าเข้าสาขา`,
-            createdBy: activeStaffName || 'พนักงาน',
-            createdAt: nowIso
-          });
-        } catch (e) {
-          console.warn('Error creating inventory log:', e);
+        if (entry) {
+          const qty = Number(item.qty) || 1;
+          const curTarget = entry.stockByBranch[targetBranch] !== undefined
+            ? Number(entry.stockByBranch[targetBranch]) || 0
+            : getBranchStock(entry.prodData, targetBranch);
+
+          if (isOwnerPurchase) {
+            // ยกเลิกบิลสั่งซื้อเข้าคลังหลัก -> หักสต๊อกที่เพิ่มเข้าไปออก
+            entry.stockByBranch[targetBranch] = Math.max(0, curTarget - qty);
+          } else if (isBranchReq) {
+            // ยกเลิกบิลเบิกโอนสาขา -> หักจากสาขาปลายทาง และคืนเข้าสาขาเฉวง
+            entry.stockByBranch[targetBranch] = Math.max(0, curTarget - qty);
+            const curMain = entry.stockByBranch['เฉวง'] !== undefined
+              ? Number(entry.stockByBranch['เฉวง']) || 0
+              : getBranchStock(entry.prodData, 'เฉวง');
+            entry.stockByBranch['เฉวง'] = curMain + qty;
+          } else {
+            // ยกเลิกบิลขาย/เบิกปกติ -> คืนสต๊อกสินค้าเข้าสาขา
+            entry.stockByBranch[targetBranch] = curTarget + qty;
+            restoredStockCount += qty;
+          }
+
+          // เพิ่ม log คืนสต็อกใน inventory_logs
+          try {
+            const invLogRef = doc(getCol('inventory_logs'));
+            batch.set(invLogRef, {
+              productId: itemId,
+              productName: item.name || item.itemName || 'สินค้า',
+              type: 'CANCEL_ORDER_RETURN',
+              branch: targetBranch,
+              diff: qty,
+              orderNo: orderNo,
+              reason: `${isRefund ? 'คืนเงิน/ยกเลิกบิล' : 'ยกเลิกบิล'} ${orderNo} คืนสต็อกสินค้าเข้าสาขา`,
+              createdBy: staffActor,
+              createdAt: nowIso
+            });
+          } catch (e) {
+            console.warn('Error creating inventory log:', e);
+          }
         }
       }
     }
+
+    // อัปเดตสต็อกสินค้าลง Firestore
+    for (const [, entry] of prodStockCache.entries()) {
+      const nextTotal = Object.values(entry.stockByBranch).reduce((sum, v) => sum + (Number(v) || 0), 0);
+      batch.set(entry.ref, {
+        stock_by_branch: entry.stockByBranch,
+        "จำนวนคงเหลือ": String(nextTotal)
+      }, { merge: true });
+    }
   }
 
-  // อัปเดตสต็อกสินค้าลง Firestore
-  for (const [, entry] of prodStockCache.entries()) {
-    const nextTotal = Object.values(entry.stockByBranch).reduce((sum, v) => sum + (Number(v) || 0), 0);
-    batch.set(entry.ref, {
-      stock_by_branch: entry.stockByBranch,
-      "จำนวนคงเหลือ": String(nextTotal)
-    }, { merge: true });
+  // ─────────────────────────────────────────────────────────
+  // 8.5 กรณีพนักงานเลือก "คืนเป็นวงเงินเครดิตสะสมลูกค้า" (credit_wallet)
+  // ─────────────────────────────────────────────────────────
+  const cleanCustPhone = String(order.customerPhone || order.cleanPhone || '').replace(/\D/g, '');
+  const custNameStr = String(order.customerName || 'ลูกค้า').trim();
+  if (isRefund && refundMethod === 'credit_wallet' && refundAmount > 0 && cleanCustPhone.length >= 9) {
+    // หากบิลเดิมจ่ายด้วยเครดิต ข้อ 5 ได้คืนเครดิตเดิมให้แล้ว จึงสร้างเครดิตใหม่เฉพาะส่วนที่จ่ายด้วยเงินสด/โอน/ออนไลน์
+    const nonCreditRefund = Math.max(0, refundAmount - creditPaidInBill);
+    if (nonCreditRefund > 0) {
+      const creditCourseNo = `ICRF${Date.now().toString().slice(-6)}`;
+      const creditCourseRef = doc(getCol('courses'));
+      batch.set(creditCourseRef, {
+        "เบอร์โทร": String(order.customerPhone || cleanCustPhone),
+        "col_1": String(order.customerPhone || cleanCustPhone),
+        "cleanPhone": cleanCustPhone,
+        "เลขที่ใบคอส": creditCourseNo,
+        "col_2": creditCourseNo,
+        "วันที่ซื้อ": dateStrTh,
+        "col_3": dateStrTh,
+        "ผู้ซื้อคอส": custNameStr,
+        "col_9": custNameStr,
+        "ชื่อคอส": `วงเงินเครดิตคืนเงิน (บิล #${orderNo})`,
+        "col_8": `วงเงินเครดิตคืนเงิน (บิล #${orderNo})`,
+        "สาขาที่ซื้อ": targetBranch,
+        "ราคา": "0",
+        "col_13": "0",
+        "เครดิตที่ได้รับ": String(nonCreditRefund),
+        "col_14": String(nonCreditRefund),
+        "จำนวนครั้งที่ได้": "1",
+        "col_10": "1",
+        "col_4": "1",
+        "ยอดค้างชำระ": "0",
+        "ยอดชำระแล้วทั้งหมด": "0",
+        "ครั้งที่ใช้": "0",
+        "col_5": "0",
+        "ครั้งที่เหลือดิบ": "1",
+        "col_33": "1",
+        "สถานะ": "ยังคงเหลือ",
+        "col_6": "ยังคงเหลือ",
+        "ประเภทการชำระ": "คืนเงินเข้าวงเงินเครดิต",
+        "รายการที่ได้รับ": refundReason || `คืนเงินจากบิล #${orderNo}`,
+        "col_11": refundReason || `คืนเงินจากบิล #${orderNo}`,
+        "claimedItems": [],
+        "createdAt": nowIso,
+        "refundFromOrderNo": orderNo,
+        "createdBy": staffActor
+      });
+
+      const creditHistRef = doc(getCol('histories'));
+      batch.set(creditHistRef, {
+        "วันที่": dateStrTh,
+        "เวลา": timeStrTh,
+        "ชื่อลูกค้า": custNameStr,
+        "เบอร์โทร": String(order.customerPhone || cleanCustPhone),
+        "cleanPhone": cleanCustPhone,
+        "เลขที่ใบคอส": creditCourseNo,
+        "อ้างอิง": creditCourseNo,
+        "ประเภท": "รับเครดิต",
+        "col_4": "รับเครดิต",
+        "สถานะ": "เรียบร้อย",
+        "สินค้า": `คืนเงินเข้าวงเงินเครดิต (บิล #${orderNo})`,
+        "ยอดเงิน": String(nonCreditRefund),
+        "รายละเอียด": `พนักงาน (${staffActor}) คืนเงินจากบิล #${orderNo} เป็นวงเงินเครดิต${refundReason ? ` (${refundReason})` : ''}`,
+        "สาขา": targetBranch,
+        "createdAt": nowIso
+      });
+    }
   }
 
   // ─────────────────────────────────────────────────────────
@@ -490,30 +625,37 @@ export async function cancelOrderAndRevertAll({
   await batch.commit();
 
   // ─────────────────────────────────────────────────────────
-  // 13. ส่งการแจ้งเตือน LINE สำหรับการยกเลิกบิล
+  // 13. ส่งการแจ้งเตือน LINE สำหรับการยกเลิกบิล / คืนเงินให้ลูกค้า
   // ─────────────────────────────────────────────────────────
   try {
-    const cleanPhone = (p) => String(p || '').replace(/\D/g, '');
-    const targetPhone = cleanPhone(order.customerPhone);
-    if (targetPhone.length > 5) {
+    let targetLineUid = order.lineUid || '';
+    if (!targetLineUid && cleanCustPhone.length >= 9) {
       const custSnap = await getDocs(getCol('customers'));
       const targetCustomer = custSnap.docs
         .map(d => ({ id: d.id, ...d.data() }))
-        .find(c => cleanPhone(c.computedPhone || c["เบอร์โทร"] || c.col_3) === targetPhone);
-      
-      if (targetCustomer && targetCustomer.lineUid) {
-        await sendOrderLineNotification(order, 'ยกเลิก', targetCustomer.lineUid);
-      }
+        .find(c => String(c.computedPhone || c["เบอร์โทร"] || c.col_3 || '').replace(/\D/g, '') === cleanCustPhone);
+      if (targetCustomer?.lineUid) targetLineUid = targetCustomer.lineUid;
+    }
+    if (targetLineUid && !String(targetLineUid).includes('mock')) {
+      await sendOrderLineNotification(order, finalOrderStatus, targetLineUid, {
+        refundAmount,
+        refundMethodLabel: REFUND_METHOD_LABELS[refundMethod] || refundMethod,
+        refundReason: refundReason || refundNote
+      });
     }
   } catch (err) {
-    console.warn("Failed to send LINE cancel notification:", err);
+    console.warn("Failed to send LINE cancel/refund notification:", err);
   }
 
   return {
     success: true,
     orderNo,
     restoredCoursesCount,
-    restoredStockCount
+    restoredStockCount,
+    isRefund,
+    refundAmount,
+    refundMethod,
+    omiseRefundId
   };
 }
 

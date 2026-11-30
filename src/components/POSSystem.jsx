@@ -35,6 +35,7 @@ import {
 import SignaturePad from './SignaturePad';
 import ShopeeImportModal from './ShopeeImportModal';
 import SalesHistoryModal from './SalesHistoryModal';
+import POSLiffOrdersModal, { isLiffCustomerOrder, isOrderActionNeededInPos } from './POSLiffOrdersModal';
 import ClearMonthlyPosSalesModal from './ClearMonthlyPosSalesModal';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import MoleRemovalSystem from './MoleRemovalSystem';
@@ -757,6 +758,8 @@ export default function POSSystem({
   const [discountVal, setDiscountVal] = useState(0);
   const [discountType, setDiscountType] = useState('percent'); // 'percent' | 'amount'
   const [showWebOrdersModal, setShowWebOrdersModal] = useState(false);
+  const [showLiffOrdersModal, setShowLiffOrdersModal] = useState(false);
+  const seenLiffOrderIdsRef = useRef(null);
   const [showCustomerContextModal, setShowCustomerContextModal] = useState(false);
   const [showSalesHistory, setShowSalesHistory] = useState(false);
   const [showClearPosMonthModal, setShowClearPosMonthModal] = useState(false);
@@ -3149,13 +3152,15 @@ export default function POSSystem({
     const pendingDetails = [];
     const allSalesDetails = [];
 
-    const UNPAID_ORDER_STATUSES = ['รอชำระเงิน', 'รอตรวจสอบ', 'รอตรวจสอบยอดโอน', 'รอดำเนินการ', 'รอประเมินราคา', 'ยกเลิก'];
+    const UNPAID_ORDER_STATUSES = ['รอชำระเงิน', 'รอตรวจสอบ', 'รอตรวจสอบยอดโอน', 'รอดำเนินการ', 'รอประเมินราคา', 'ยกเลิก', 'คืนเงินแล้ว', 'ยกเลิก/คืนเงิน'];
     const normGlobalBranch = normalizeBranchName(globalBranch);
 
     orders.forEach(o => {
       const isOldPO = (o.courseName || '').includes('[ซื้อเข้า') || (o.courseName || '').includes('[เบิกจาก') || (o.courseName || '').includes('[เบิกใช้');
       const oStatus = String(o.status || '').trim();
       if (
+        o.isCancelled ||
+        o.isRefunded ||
         o.transactionType === 'owner_purchase' ||
         o.transactionType === 'branch_requisition' ||
         o.transactionType === 'store_use' ||
@@ -3169,8 +3174,9 @@ export default function POSSystem({
       const oDate = new Date(o.createdAt).toLocaleDateString('th-TH');
       const oBranch = normalizeBranchName(o.branch || '');
       
-      if (oDate === today && (!normGlobalBranch || oBranch === normGlobalBranch)) {
+      if (oDate === today && (!normGlobalBranch || !oBranch || oBranch === normGlobalBranch)) {
          const paymentStr = String(o.paymentMethod || '');
+         const resolvedOrderPrice = parseNumber(o.price ?? o.totalPrice ?? 0);
          let tAmt = 0;
          let tItems = [];
          if (o.courseName) {
@@ -3195,13 +3201,13 @@ export default function POSSystem({
             const match = paymentStr.match(/ค้าง\/COD:\s*([\d.]+)/);
             if (match) currentCod += parseFloat(match[1]);
          }
-         if (paymentStr === 'เงินสด') cash += parseNumber(o.price);
-         if (paymentStr === 'โอนเงิน') {
-            tAmt = parseNumber(o.price);
+         if (paymentStr === 'เงินสด') cash += resolvedOrderPrice;
+         if (paymentStr === 'โอนเงิน' || paymentStr === 'promptpay' || paymentStr === 'omise' || paymentStr.startsWith('omise_')) {
+            tAmt = resolvedOrderPrice;
             transfer += tAmt;
          }
          if (paymentStr === 'ค้าง/COD') {
-            currentCod += parseNumber(o.price);
+            currentCod += resolvedOrderPrice;
          }
          
          if (currentCod > 0) {
@@ -3238,13 +3244,13 @@ export default function POSSystem({
            });
          }
          
-         let orderTotal = parseNumber(o.price);
+         let orderTotal = resolvedOrderPrice;
          if (o.orderChannel === 'shopee' && o.shopeeNetReceived !== undefined) {
              orderTotal = parseNumber(o.shopeeNetReceived);
          }
          // 🌟 หักยอดเครดิตที่ใช้ในบิลนี้ เพื่อไม่นับรวมเป็นยอดขายสินค้า/คอร์สรายวัน (ตัดสต็อก แต่ไม่เพิ่มยอดขายรายวัน)
          const orderCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
-         const nonCreditOrderTotal = Math.max(0, orderTotal - orderCredit);
+         const nonCreditOrderTotal = o.price !== undefined ? Math.max(0, orderTotal - (o.isCreditPaid ? orderTotal : 0)) : Math.max(0, orderTotal - orderCredit);
 
          let pSum = 0;
          let cSum = 0;
@@ -3361,12 +3367,14 @@ export default function POSSystem({
     const currentMonth = posFilterDateObj.getMonth();
     const currentYear = posFilterDateObj.getFullYear();
     
-    const UNPAID_ORDER_STATUSES = ['รอชำระเงิน', 'รอตรวจสอบ', 'รอตรวจสอบยอดโอน', 'รอดำเนินการ', 'รอประเมินราคา', 'ยกเลิก'];
+    const UNPAID_ORDER_STATUSES = ['รอชำระเงิน', 'รอตรวจสอบ', 'รอตรวจสอบยอดโอน', 'รอดำเนินการ', 'รอประเมินราคา', 'ยกเลิก', 'คืนเงินแล้ว', 'ยกเลิก/คืนเงิน'];
     const normGlobalBranch = normalizeBranchName(globalBranch);
     return orders.reduce((sum, o) => {
       const isOldPO = (o.courseName || '').includes('[ซื้อเข้า') || (o.courseName || '').includes('[เบิกจาก') || (o.courseName || '').includes('[เบิกใช้');
       const oStatus = String(o.status || '').trim();
       if (
+        o.isCancelled ||
+        o.isRefunded ||
         o.transactionType === 'owner_purchase' ||
         o.transactionType === 'branch_requisition' ||
         o.transactionType === 'store_use' ||
@@ -3379,14 +3387,49 @@ export default function POSSystem({
       if (!o.createdAt) return sum;
       const oDate = new Date(o.createdAt);
       if (oDate.getMonth() === currentMonth && oDate.getFullYear() === currentYear) {
-         if (!normGlobalBranch || normalizeBranchName(o.branch) === normGlobalBranch) {
-            const orderCredit = parseNumber(o.splitPayment?.credit || 0);
-            return sum + Math.max(0, parseNumber(o.price) - orderCredit);
+         if (!normGlobalBranch || !o.branch || normalizeBranchName(o.branch) === normGlobalBranch) {
+            const rawOrdPrice = parseNumber(o.price ?? o.totalPrice ?? 0);
+            const orderCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
+            if (o.isCreditPaid || o.isCreditRequisition) return sum;
+            return sum + (o.price !== undefined ? rawOrdPrice : Math.max(0, rawOrdPrice - orderCredit));
          }
       }
       return sum;
     }, 0);
   }, [orders, globalBranch, posFilterDate]);
+
+  // 🌟 นับจำนวนออเดอร์แอปลูกค้า (LIFF) ที่ซิงค์เข้ามาและรอจัดการใน POS + แจ้งเตือนอัตโนมัติเมื่อมีออเดอร์ใหม่
+  const liffActionableOrders = useMemo(() => {
+    const normBr = normalizeBranchName(globalBranch);
+    return (orders || []).filter((o) => {
+      if (!isLiffCustomerOrder(o)) return false;
+      if (normBr && normBr !== 'สำนักงานใหญ่' && o.branch && normalizeBranchName(o.branch) !== normBr) {
+        return false;
+      }
+      return isOrderActionNeededInPos(o);
+    });
+  }, [orders, globalBranch]);
+
+  useEffect(() => {
+    const currentLiffList = (orders || []).filter(isLiffCustomerOrder);
+    if (seenLiffOrderIdsRef.current === null) {
+      seenLiffOrderIdsRef.current = new Set(currentLiffList.map(o => o.id));
+      return;
+    }
+    let newestOrder = null;
+    currentLiffList.forEach((o) => {
+      if (o.id && !seenLiffOrderIdsRef.current.has(o.id)) {
+        seenLiffOrderIdsRef.current.add(o.id);
+        if (!o.isCancelled && !o.isRefunded) newestOrder = o;
+      }
+    });
+    if (newestOrder && showToast) {
+      showToast(
+        `📱 มีออเดอร์ใหม่จากแอปลูกค้า #${newestOrder.orderNo || ''} (${newestOrder.customerName || 'ลูกค้า'}) ฿${parseNumber(newestOrder.totalPrice ?? newestOrder.price ?? 0).toLocaleString()} เข้าสู่ POS อัตโนมัติ!`,
+        'success'
+      );
+    }
+  }, [orders, showToast]);
 
   useEffect(() => {
     setCart(prev => prev.map(item => {
@@ -6255,6 +6298,20 @@ export default function POSSystem({
               {!(isModeMenuOpen || isStockMode || isRequisitionMode || isStoreUseMode) && (
                 <>
                   <button
+                    type="button"
+                    onClick={() => setShowLiffOrdersModal(true)}
+                    className="h-10 lg:h-12 px-3 lg:px-4 flex-shrink-0 rounded-xl flex items-center justify-center gap-1.5 transition-all bg-gradient-to-r from-teal-500 to-emerald-600 text-white shadow-md relative hover:from-teal-600 hover:to-emerald-700 cursor-pointer"
+                    title="จัดการออเดอร์จากแอปลูกค้า (LIFF) / อนุมัติ / จัดส่ง / คืนเงิน"
+                  >
+                    <Smartphone size={18} />
+                    <span className="text-xs font-black hidden sm:inline">ออเดอร์ลูกค้า</span>
+                    {liffActionableOrders.length > 0 && (
+                      <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white text-[10px] font-black min-w-[20px] h-5 px-1 rounded-full flex items-center justify-center border-2 border-white animate-pulse">
+                        {liffActionableOrders.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
                     onClick={() => setShowWebOrdersModal(true)}
                     className="w-10 h-10 lg:w-12 lg:h-12 flex-shrink-0 rounded-xl flex items-center justify-center transition-all bg-sky-500 text-white shadow-md relative hover:bg-sky-600"
                     title="ออเดอร์จากเว็บ (WooCommerce)"
@@ -8785,7 +8842,6 @@ export default function POSSystem({
                       {/* Qty Controls */}
                       <div className="flex items-center bg-slate-100 rounded p-[1px] border border-slate-200">
                         <button onClick={() => updateCartQty(item.id, item.type, -1)} className="p-0.5 rounded hover:bg-white text-slate-600"><Minus size={14} strokeWidth={2.5} /></button>
-                        <span className="w-6 text-center text-xs font-bold text-slate-800">{item.qty}</span>
                         <button onClick={() => updateCartQty(item.id, item.type, 1)} className="p-0.5 rounded hover:bg-white text-slate-600"><Plus size={14} strokeWidth={2.5} /></button>
                       </div>
                       
@@ -13811,6 +13867,7 @@ export default function POSSystem({
         globalBranch={globalBranch}
         products={products}
         activeStaff={activeStaff}
+        employees={employees}
         appSettings={appSettings}
         currentMonthSales={currentMonthSales}
         todaySales={todaySales}
@@ -13825,7 +13882,8 @@ export default function POSSystem({
         onUpdateFloatCash={handleUpdateFloatCash}
         dailySales={dailySales}
         onPrintReceipt={(order) => {
-          const items = order.cartItems || [{ name: order.courseName || 'รายการสั่งซื้อ (ย้อนหลัง)', price: Number(order.price) + Number(order.discount || 0), qty: 1, actionType: order.transactionType }];
+          const ordPrice = parseNumber(order.price ?? order.totalPrice ?? 0);
+          const items = order.cartItems || [{ name: order.courseName || 'รายการสั่งซื้อ (ย้อนหลัง)', price: ordPrice + Number(order.discount || 0), qty: 1, actionType: order.transactionType }];
           const subtotal = items.reduce((sum, item) => sum + (Number(item.price) * (item.qty || 1)), 0);
           setReceiptData({
             orderNo: order.orderNo,
@@ -13833,7 +13891,7 @@ export default function POSSystem({
             customerPhone: order.customerPhone,
             items,
             subtotal,
-            total: Number(order.price),
+            total: ordPrice,
             globalDiscount: Number(order.discount || 0),
             totalSaved: 0,
             paymentMethodStr: order.paymentMethod,
@@ -13845,6 +13903,57 @@ export default function POSSystem({
           });
           setShowPreviewModal(true);
           setPrintMode('receipt');
+        }}
+      />
+
+      <POSLiffOrdersModal
+        isOpen={showLiffOrdersModal}
+        onClose={() => setShowLiffOrdersModal(false)}
+        orders={orders}
+        histories={histories}
+        customers={customers}
+        products={products}
+        branches={branches}
+        globalBranch={globalBranch}
+        activeStaff={activeStaff}
+        employees={employees}
+        showToast={showToast}
+        onPullToPosCart={(order) => {
+          const cleanPh = String(order.customerPhone || order.cleanPhone || '').replace(/\D/g, '');
+          if (cleanPh) {
+            const matchedCust = (customers || []).find(c => {
+              const cp = String(c.computedPhone || getFuzzyKey(c, ['เบอร์โทร', 'col_3']) || '').replace(/\D/g, '');
+              return cp && (cp === cleanPh || cp.endsWith(cleanPh.slice(-9)));
+            });
+            if (matchedCust) setSelectedCustomer(matchedCust);
+          }
+          if (order.shippingAddress) {
+            setShippingAddress(normalizeShippingAddressString(order.shippingAddress, order));
+          }
+          handleProcessCustomerAppOrder(order);
+        }}
+        onPrintReceipt={(order) => {
+          const ordPrice = parseNumber(order.price ?? order.totalPrice ?? 0);
+          const items = order.cartItems || [{ name: order.courseName || 'รายการสั่งซื้อ', price: ordPrice + Number(order.discount || 0), qty: 1 }];
+          const subtotal = items.reduce((sum, item) => sum + (Number(item.price) * (item.qty || 1)), 0);
+          setReceiptData({
+            orderNo: order.orderNo,
+            customerName: order.customerName,
+            customerPhone: order.customerPhone,
+            items,
+            subtotal,
+            total: ordPrice,
+            globalDiscount: Number(order.discount || 0),
+            totalSaved: 0,
+            paymentMethodStr: order.paymentMethod || 'โอนเงิน',
+            orderChannel: 'แอปลูกค้า (LIFF)',
+            shippingAddress: normalizeShippingAddressString(order.shippingAddress, order),
+            trackingNo: order.trackingNo || '',
+            splitPayment: order.splitPayment || { cash: 0, transfer: ordPrice, cod: 0, credit: 0 },
+            createdAt: new Date(order.createdAt)
+          });
+          setPrintMode('receipt');
+          setShowPreviewModal(true);
         }}
       />
 

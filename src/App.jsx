@@ -31,6 +31,7 @@ import EmployeeDashboard from './components/EmployeeDashboard';
 import JobApplicationForm from './components/JobApplicationForm';
 import MapPinModal from './components/MapPinModal';
 import AdminBookingForm from './components/AdminBookingForm';
+import CancelRefundModal from './components/CancelRefundModal';
 import SkinAiBanner from './components/SkinAiBanner';
 import { analyzeSkinIssue } from './utils/skinAiUtils';
 import { DEFAULT_BOOKING_CONFIG, calculateBookingDuration } from './utils/bookingConfig';
@@ -597,6 +598,7 @@ export default function App() {
   const [isDownloadingTicket, setIsDownloadingTicket] = useState(false);
   const [ishipModal, setIshipModal] = useState({ isOpen: false, order: null });
   const [shippingLabelOrder, setShippingLabelOrder] = useState(null);
+  const [cancelRefundOrderModal, setCancelRefundOrderModal] = useState(null);
   const [isCheckInOpen, setIsCheckInOpen] = useState(false);
   const [isCheckInScannerOpen, setIsCheckInScannerOpen] = useState(false);
   const [checkInInput, setCheckInInput] = useState('');
@@ -4838,6 +4840,15 @@ const flexMessage = {
             batch.update(getDocRef('orders', order.id), {
                 status: targetStatus,
                 stockDeducted: true,
+                branch: targetBranch,
+                courseName: itemSummary,
+                price: String(resolvedPrice),
+                totalPrice: resolvedPrice,
+                source: order.source || 'LIFF',
+                channel: order.channel || 'liff',
+                orderChannel: order.orderChannel || 'liff',
+                paymentMethod: 'โอนเงิน',
+                splitPayment: { cash: 0, transfer: resolvedPrice, credit: 0, cod: 0 },
                 updatedAt: new Date().toISOString()
             });
             await batch.commit();
@@ -4971,10 +4982,22 @@ const flexMessage = {
                 });
             }
 
+            const approvedCourseSummary = cartItems.length > 0
+                ? cartItems.map(i => `${i.name || i.itemName || 'สินค้า'} x${i.qty || 1}`).join(', ')
+                : String(order.courseName || order.itemName || 'คอร์สบริการ');
             batch.update(getDocRef('orders', order.id), { 
                 status: targetStatus, 
                 courseCreated: true,
                 stockDeducted: true, 
+                branch: targetBranch,
+                courseName: approvedCourseSummary,
+                price: String(resolvedPrice),
+                totalPrice: resolvedPrice,
+                source: order.source || 'LIFF',
+                channel: order.channel || 'liff',
+                orderChannel: order.orderChannel || 'liff',
+                paymentMethod: 'โอนเงิน',
+                splitPayment: { cash: 0, transfer: resolvedPrice, credit: 0, cod: 0 },
                 updatedAt: new Date().toISOString() 
             });
 
@@ -8967,8 +8990,26 @@ const flexMessage = {
                          </h4>
                          
                          <div className="flex flex-wrap gap-1 text-[9px] text-gray-500 mb-2">
-                             <span className="bg-gray-100 px-1.5 py-0.5 rounded text-gray-600 font-bold">฿{parseNumber(o.price || o.itemPrice || o.originalPrice || 0).toLocaleString()}</span>
-                             <span className="bg-indigo-50 text-indigo-600 border border-indigo-100 px-1.5 py-0.5 rounded font-bold">เครดิต: ฿{parseNumber(o.credit || o.price || o.itemPrice || 0).toLocaleString()}</span>
+                             <span className="bg-gray-100 px-1.5 py-0.5 rounded text-gray-600 font-bold">฿{parseNumber(o.price ?? o.totalPrice ?? o.itemPrice ?? o.originalPrice ?? 0).toLocaleString()}</span>
+                             {o.isRefunded && (
+                                <span className="bg-purple-100 text-purple-800 border border-purple-300 px-1.5 py-0.5 rounded font-black">
+                                   💸 คืนเงินแล้ว ฿{parseNumber(o.refundAmount).toLocaleString()}
+                                </span>
+                             )}
+                             {!o.isCancelled && !o.isRefunded && o.status !== 'ยกเลิก' && o.status !== 'คืนเงินแล้ว' && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                     e.stopPropagation();
+                                     setCancelRefundOrderModal(o);
+                                  }}
+                                  className="bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-600 hover:text-white px-1.5 py-0.5 rounded font-bold transition-colors shadow-xs cursor-pointer"
+                                  title="ยกเลิกบิล / คืนเงินให้ลูกค้า"
+                                >
+                                   ↩ ยกเลิก/คืนเงิน
+                                </button>
+                             )}
+                             <span className="bg-indigo-50 text-indigo-600 border border-indigo-100 px-1.5 py-0.5 rounded font-bold">เครดิต: ฿{parseNumber(o.credit || o.price || o.totalPrice || o.itemPrice || 0).toLocaleString()}</span>
                              {orderHasCourses(o) && (
                                 isOrderCourseCreated(o) ? (
                                    <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded font-bold flex items-center shadow-sm" title="สร้างใบคอร์สในระบบ POS แล้ว">
@@ -14409,6 +14450,16 @@ const flexMessage = {
       })()}
 
       {/* QR Code Ticket Modal for Orders */}
+      <CancelRefundModal
+        isOpen={Boolean(cancelRefundOrderModal)}
+        order={cancelRefundOrderModal}
+        onClose={() => setCancelRefundOrderModal(null)}
+        products={products}
+        globalBranch={globalBranch || 'เฉวง'}
+        activeStaffName={activeStaff?.name || (globalRole === 'owner' ? 'เจ้าของร้าน' : 'พนักงาน')}
+        employees={employees}
+        showToast={triggerToast}
+      />
       {orderTicket && (
         <div className="fixed inset-0 z-[160] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm" onClick={() => setOrderTicket(null)}>
            <div className="bg-white w-full max-w-xs rounded-[32px] p-6 shadow-2xl animate-in zoom-in-95 text-center relative overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
@@ -14464,6 +14515,23 @@ const flexMessage = {
                        className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-600 rounded-xl font-black text-white transition-colors flex items-center justify-center shadow-md gap-2 animate-pulse"
                      >
                         <Plus size={16} /> สร้างคอร์สเข้าสู่ระบบ POS ทันที
+                     </button>
+                  </div>
+              )}
+
+              {!orderTicket.isCancelled && !orderTicket.isRefunded && orderTicket.status !== 'ยกเลิก' && orderTicket.status !== 'คืนเงินแล้ว' && (
+                  <div className="px-2 mb-2 w-full">
+                     <button
+                       type="button"
+                       onClick={(e) => {
+                           e.stopPropagation();
+                           const targetOrd = orderTicket;
+                           setOrderTicket(null);
+                           setCancelRefundOrderModal(targetOrd);
+                       }}
+                       className="w-full py-2.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 hover:border-rose-600 rounded-xl font-black text-xs transition-all flex items-center justify-center shadow-xs gap-1.5 cursor-pointer"
+                     >
+                        <span>↩ ยกเลิกบิล / คืนเงินให้ลูกค้า</span>
                      </button>
                   </div>
               )}

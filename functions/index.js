@@ -417,10 +417,67 @@ exports.omiseWebhook = functions.region('asia-southeast1').https.onRequest(async
               }
             }
 
+            const cartItems = Array.isArray(data.cartItems) ? data.cartItems : (Array.isArray(data.cart) ? data.cart : []);
+            const paidAmt = Number(data.totalPrice ?? data.price ?? (charge.amount ? charge.amount / 100 : 0));
+            const rawBranch = String(data.branch || 'เฉวง').replace(/^สาขา/, '').trim() || 'เฉวง';
+            const summaryTitle = data.courseName || (cartItems.length > 0 ? cartItems.map(i => `${i.name || 'สินค้า'} x${i.qty || 1}`).join(', ') : (data.itemName || 'รายการสั่งซื้อออนไลน์'));
+
+            // 🌟 ตัดสต็อกสินค้าอัตโนมัติเข้าสาขาใน POS เมื่อชำระผ่าน Omise สำเร็จ
+            if (!data.stockDeducted) {
+              const productItems = cartItems.filter(i => i && (i.type === 'product' || i.type === 'simple'));
+              for (const item of productItems) {
+                const pId = String(item.productId || item.id || '').trim();
+                if (!pId) continue;
+                try {
+                  const prodRef = db.collection('products').doc(pId);
+                  const prodSnap = await prodRef.get();
+                  if (prodSnap.exists) {
+                    const pData = prodSnap.data() || {};
+                    const nextStockByBranch = { ...(pData.stock_by_branch || {}) };
+                    const curBr = nextStockByBranch[rawBranch] !== undefined
+                      ? Number(nextStockByBranch[rawBranch]) || 0
+                      : (Number(pData['จำนวนคงเหลือ']) || 0);
+                    const qty = Number(item.qty) || 1;
+                    nextStockByBranch[rawBranch] = Math.max(0, curBr - qty);
+                    const nextTotal = Object.keys(nextStockByBranch).length > 0
+                      ? Object.values(nextStockByBranch).reduce((s, v) => s + (Number(v) || 0), 0)
+                      : Math.max(0, (Number(pData['จำนวนคงเหลือ']) || 0) - qty);
+                    batch.update(prodRef, {
+                      stock_by_branch: nextStockByBranch,
+                      'จำนวนคงเหลือ': String(nextTotal)
+                    });
+                  }
+                } catch (stockErr) {
+                  console.warn('Webhook stock deduct warning:', stockErr);
+                }
+              }
+            }
+
+            const posSyncFields = {
+              courseCreated: true,
+              stockDeducted: true,
+              price: String(paidAmt),
+              totalPrice: paidAmt,
+              courseName: summaryTitle,
+              branch: rawBranch,
+              source: data.source || 'LIFF',
+              channel: data.channel || 'liff',
+              orderChannel: data.orderChannel || 'liff',
+              paymentGateway: data.paymentGateway || data.paymentMethod || 'omise',
+              paymentMethod: 'โอนเงิน',
+              splitPayment: {
+                cash: 0,
+                transfer: paidAmt,
+                credit: 0,
+                cod: 0
+              },
+              updatedAt: now.toISOString()
+            };
+
             if (currentStatus === 'รอชำระเงิน' || currentStatus === 'รอตรวจสอบ' || currentStatus === 'รอดำเนินการ') {
-              batch.update(doc.ref, { status: 'สำเร็จ', courseCreated: true, updatedAt: new Date().toISOString() });
-            } else if (!data.courseCreated) {
-              batch.update(doc.ref, { courseCreated: true, updatedAt: new Date().toISOString() });
+              batch.update(doc.ref, { status: 'สำเร็จ', ...posSyncFields });
+            } else if (!data.courseCreated || !data.stockDeducted) {
+              batch.update(doc.ref, posSyncFields);
             }
 
             // 🌟 ส่งการแจ้งเตือนคำสั่งซื้อชำระเงินสำเร็จเข้า LINE ส่วนตัวของลูกค้า
@@ -533,6 +590,114 @@ exports.checkOmiseCharge = functions.region('asia-southeast1').https.onRequest(a
   } catch (e) {
     console.error('checkOmiseCharge error:', e);
     res.status(500).json({ error: e.toString() });
+  }
+});
+
+// 💸 Omise Refund API (รองรับพนักงานกดคืนเงินให้ลูกค้าผ่านระบบ Omise อัตโนมัติ)
+exports.omiseRefund = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.status(204).send('');
+    return;
+  }
+
+  if (req.method !== 'POST') return res.status(405).send('Method Not Allowed');
+
+  try {
+    const { chargeId, amount } = req.body || {};
+    if (!chargeId) {
+      return res.status(400).json({ ok: false, error: 'ไม่พบรหัสรายการชำระเงิน (chargeId)' });
+    }
+
+    const db = getFirestore('iris-care');
+    const docSnap = await db.collection('app_settings').doc('payment').get();
+    const omiseSecretKey = docSnap.exists ? docSnap.data().omiseSecretKey : null;
+
+    if (!omiseSecretKey) {
+      return res.status(500).json({ ok: false, error: 'ยังไม่ได้ตั้งค่า Omise Secret Key ในระบบ' });
+    }
+
+    const authHeader = 'Basic ' + Buffer.from(omiseSecretKey + ':').toString('base64');
+
+    // 1. ตรวจสอบสถานะของ Charge ก่อน
+    const chargeRes = await fetch(`https://api.omise.co/charges/${encodeURIComponent(chargeId)}`, {
+      method: 'GET',
+      headers: { 'Authorization': authHeader }
+    });
+    const chargeData = await chargeRes.json();
+
+    if (!chargeRes.ok) {
+      return res.status(chargeRes.status).json({
+        ok: false,
+        code: chargeData.code || 'charge_fetch_failed',
+        error: chargeData.message || 'ไม่สามารถตรวจสอบข้อมูลรายการชำระเงินจาก Omise ได้'
+      });
+    }
+
+    if (chargeData.status === 'pending') {
+      return res.status(400).json({
+        ok: false,
+        code: 'charge_unpaid',
+        error: 'รายการนี้ยังไม่ได้ชำระเงินสำเร็จใน Omise สามารถเลือกยกเลิกบิลโดยไม่ต้องคืนเงินได้ทันที'
+      });
+    }
+
+    if (chargeData.refunded_amount >= chargeData.amount) {
+      return res.status(200).json({
+        ok: true,
+        alreadyRefunded: true,
+        refundId: `already_refunded_${chargeId}`,
+        message: 'รายการนี้ถูกคืนเงินในระบบ Omise เรียบร้อยแล้ว'
+      });
+    }
+
+    if (chargeData.refundable === false) {
+      const sourceType = chargeData.source?.type || 'promptpay_or_banking';
+      return res.status(400).json({
+        ok: false,
+        code: 'manual_refund_required',
+        sourceType,
+        error: `ช่องทางชำระเงิน (${sourceType}) ธนาคารไม่รองรับการดึงเงินคืนอัตโนมัติผ่าน Omise กรุณาเลือก "โอนเงินคืนบัญชีลูกค้า" หรือ "คืนเป็นวงเงินเครดิต" แทนค่ะ`
+      });
+    }
+
+    const remainingSatang = Math.max(0, (Number(chargeData.amount) || 0) - (Number(chargeData.refunded_amount) || 0));
+    const requestedSatang = amount !== undefined && amount !== null && Number(amount) > 0
+      ? Math.min(remainingSatang, Math.round(Number(amount) * 100))
+      : remainingSatang;
+
+    const params = new URLSearchParams();
+    params.append('amount', String(requestedSatang));
+
+    const refundRes = await fetch(`https://api.omise.co/charges/${encodeURIComponent(chargeId)}/refunds`, {
+      method: 'POST',
+      headers: {
+        'Authorization': authHeader,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: params.toString()
+    });
+    const refundData = await refundRes.json();
+
+    if (!refundRes.ok) {
+      return res.status(refundRes.status).json({
+        ok: false,
+        code: refundData.code || 'refund_failed',
+        error: refundData.message || 'ไม่สามารถทำรายการคืนเงินผ่าน Omise ได้ กรุณาเลือกโอนเงินคืนบัญชีลูกค้าแทน'
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      refundId: refundData.id,
+      amount: (Number(refundData.amount) || requestedSatang) / 100,
+      refund: refundData
+    });
+  } catch (e) {
+    console.error('omiseRefund error:', e);
+    return res.status(500).json({ ok: false, error: e.toString() });
   }
 });
 

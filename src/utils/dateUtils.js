@@ -77,6 +77,7 @@ export function getBookingStatus(b) {
  */
 export function getOrderStatus(o) {
   let st = String(getFuzzyKey(o, ["status", "สถานะ"]) || '').trim();
+  if (o?.isCancelled || o?.isRefunded || st.includes('คืนเงิน')) return 'ยกเลิก';
   if (!st || st.toLowerCase() === 'pending') return 'รออนุมัติ';
   if (st.toLowerCase() === 'approved') return 'อนุมัติแล้ว';
   if (['cancelled', 'canceled', 'rejected'].includes(st.toLowerCase()) || st.includes('ยกเลิก')) return 'ยกเลิก';

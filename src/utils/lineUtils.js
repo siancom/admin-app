@@ -13,17 +13,19 @@ const sendToProxy = async (flexMessage) => {
 };
 
 // 1. Order / POS Notification (Legacy & Standard)
-export const sendOrderLineNotification = async (order, newStatus, lineUid) => {
-    if (!lineUid) return;
+export const sendOrderLineNotification = async (order, newStatus, lineUid, extraMeta = null) => {
+    if (!lineUid || String(lineUid).includes('mock')) return;
     
     const statusColors = {
         'รอชำระเงิน': '#64748b', 'รอตรวจสอบ': '#f59e0b', 'รอดำเนินการ': '#f59e0b', 'รอประเมินราคา': '#f59e0b',
-        'ชำระเงินแล้ว': '#10b981', 'ยกเลิก': '#ef4444', 'อนุมัติแล้ว': '#10b981', 'สำเร็จ (ชำระแล้ว)': '#10b981'
+        'ชำระเงินแล้ว': '#10b981', 'ยกเลิก': '#ef4444', 'คืนเงินแล้ว': '#7c3aed', 'ยกเลิก/คืนเงิน': '#7c3aed',
+        'กำลังจัดส่ง': '#3b82f6', 'จัดส่งแล้ว': '#10b981', 'อนุมัติแล้ว': '#10b981', 'สำเร็จ (ชำระแล้ว)': '#10b981', 'สำเร็จ': '#10b981'
     };
 
     const statusIcons = {
         'รอชำระเงิน': '💳', 'รอตรวจสอบ': '⏳', 'รอดำเนินการ': '⏳', 'รอประเมินราคา': '💰',
-        'ชำระเงินแล้ว': '✅', 'ยกเลิก': '❌', 'อนุมัติแล้ว': '✅', 'สำเร็จ (ชำระแล้ว)': '✅'
+        'ชำระเงินแล้ว': '✅', 'ยกเลิก': '❌', 'คืนเงินแล้ว': '💸', 'ยกเลิก/คืนเงิน': '💸',
+        'กำลังจัดส่ง': '🚚', 'จัดส่งแล้ว': '📦', 'อนุมัติแล้ว': '✅', 'สำเร็จ (ชำระแล้ว)': '✅', 'สำเร็จ': '✅'
     };
     
     const color = statusColors[newStatus] || '#000000';
@@ -73,9 +75,18 @@ export const sendOrderLineNotification = async (order, newStatus, lineUid) => {
                  { type: "image", url: `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${order.orderNo || order.id}`, size: "xl", aspectRatio: "1:1", margin: "md" },
                  { type: "box", layout: "vertical", margin: "lg", spacing: "sm",
                    contents: [
-                     { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "รหัสออเดอร์", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: String(order.orderNo || order.id).substring(0, 8).toUpperCase(), wrap: true, color: "#666666", size: "sm", flex: 5 }] },
+                     { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "รหัสออเดอร์", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: String(order.orderNo || order.id).substring(0, 12).toUpperCase(), wrap: true, color: "#666666", size: "sm", flex: 5 }] },
                      { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "สถานะ", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: newStatus, wrap: true, color: color, weight: "bold", size: "sm", flex: 5 }] },
-                     { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "ยอดสุทธิ", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: `฿${(Number(order.totalPrice || order.price || order.itemPrice || 0)).toLocaleString()}`, wrap: true, color: "#666666", size: "sm", flex: 5 }] }
+                     { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "ยอดสุทธิ", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: `฿${(Number(order.totalPrice || order.price || order.itemPrice || 0)).toLocaleString()}`, wrap: true, color: "#666666", size: "sm", flex: 5 }] },
+                     ...(extraMeta?.refundAmount > 0 ? [
+                       { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "ยอดคืนเงิน", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: `฿${Number(extraMeta.refundAmount).toLocaleString()} (${extraMeta.refundMethodLabel || 'คืนเงิน'})`, wrap: true, color: "#7c3aed", weight: "bold", size: "sm", flex: 5 }] }
+                     ] : []),
+                     ...(extraMeta?.refundReason ? [
+                       { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "หมายเหตุ", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: String(extraMeta.refundReason), wrap: true, color: "#666666", size: "sm", flex: 5 }] }
+                     ] : []),
+                     ...(order.trackingNo ? [
+                       { type: "box", layout: "baseline", spacing: "sm", contents: [{ type: "text", text: "เลขพัสดุ", color: "#aaaaaa", size: "sm", flex: 2 }, { type: "text", text: String(order.trackingNo), wrap: true, color: "#0284c7", weight: "bold", size: "sm", flex: 5 }] }
+                     ] : [])
                    ]
                  },
                  { type: "separator", margin: "xl" },

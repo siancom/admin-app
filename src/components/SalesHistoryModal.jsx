@@ -1,27 +1,46 @@
 import React, { useState, useEffect } from 'react';
-import { X, Search, FileText, AlertCircle, Trash2, Clock, CheckCircle, DollarSign, Banknote, Smartphone, CreditCard, Package, Truck, Wallet, Camera } from 'lucide-react';
+import { X, Search, FileText, AlertCircle, Trash2, Clock, CheckCircle, DollarSign, Banknote, Smartphone, CreditCard, Package, Truck, Wallet, Camera, RotateCcw } from 'lucide-react';
 import { query, where, orderBy, getDocs, doc, writeBatch, getDoc, limit } from 'firebase/firestore';
 import { db, getCol } from '../config/firebase';
-import { getBranchStock, getLocalYYYYMMDD, normalizeBranchName } from '../utils/parse';
+import { getBranchStock, getLocalYYYYMMDD, normalizeBranchName, parseNumber } from '../utils/parse';
 import { findAutoMatchedProduct } from '../utils/courseUtils';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import { sendOrderLineNotification } from '../utils/lineUtils';
 import ClearMonthlyPosSalesModal from './ClearMonthlyPosSalesModal';
-import { cancelOrderAndRevertAll } from '../utils/orderCancellation';
+import CancelRefundModal from './CancelRefundModal';
 
 export default function SalesHistoryModal({ 
-  isOpen, onClose, showToast, globalBranch, products = [], activeStaff = null,
+  isOpen, onClose, showToast, globalBranch, products = [], activeStaff = null, employees = [],
   appSettings, currentMonthSales, todaySales, todaySalesBreakdown, setShowEodModal, setShowEodPreviewA4,
   posFilterDate, setPosFilterDate, globalRole, onPrintReceipt, eodData, setEodData,
   onUpdateFloatCash, dailySales = []
 }) {
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [cancellingId, setCancellingId] = useState(null);
+  const [cancelRefundTarget, setCancelRefundTarget] = useState(null);
+  const [channelFilter, setChannelFilter] = useState('all'); // 'all' | 'pos' | 'liff' | 'refunded'
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState('sales');
   const [showScanner, setShowScanner] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
+
+  const filterPosAndLiffOrders = (data) => {
+    let filtered = data.filter(o =>
+      o.source === 'POS' ||
+      o.source === 'LIFF' ||
+      o.source === 'SHOPEE' ||
+      o.channel === 'liff' ||
+      o.orderChannel === 'liff' ||
+      Boolean(o.orderNo && String(o.orderNo).startsWith('LIFF')) ||
+      Boolean(o.paymentMethod && String(o.paymentMethod).includes('omise')) ||
+      Boolean(o.lineUid)
+    );
+
+    if (globalBranch && normalizeBranchName(globalBranch) !== 'สำนักงานใหญ่') {
+      filtered = filtered.filter(o => !o.branch || normalizeBranchName(o.branch) === normalizeBranchName(globalBranch));
+    }
+    return filtered;
+  };
 
   useEffect(() => {
     let isMounted = true;
@@ -37,12 +56,7 @@ export default function SalesHistoryModal({
         
         const snapshot = await getDocs(q);
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        
-        let filtered = data.filter(o => o.source === 'POS' || o.source === 'SHOPEE' || Boolean(o.orderNo && o.orderNo.startsWith('LIFF')) || Boolean(o.paymentMethod && o.paymentMethod.includes('omise')) || o.channel === 'liff');
-        
-        if (globalBranch && normalizeBranchName(globalBranch) !== 'สำนักงานใหญ่') {
-          filtered = filtered.filter(o => normalizeBranchName(o.branch) === normalizeBranchName(globalBranch));
-        }
+        const filtered = filterPosAndLiffOrders(data);
           
         if (isMounted) setOrders(filtered);
       } catch (err) {
@@ -78,14 +92,7 @@ export default function SalesHistoryModal({
         
         const snapshot = await getDocs(q);
         const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-        
-        let filtered = data.filter(o => o.source === 'POS' || o.source === 'SHOPEE' || Boolean(o.orderNo && o.orderNo.startsWith('LIFF')) || Boolean(o.paymentMethod && o.paymentMethod.includes('omise')) || o.channel === 'liff');
-        
-        if (globalBranch && normalizeBranchName(globalBranch) !== 'สำนักงานใหญ่') {
-          filtered = filtered.filter(o => normalizeBranchName(o.branch) === normalizeBranchName(globalBranch));
-        }
-          
-        setOrders(filtered);
+        setOrders(filterPosAndLiffOrders(data));
       } catch (err) {
         console.error(err);
         showToast('ไม่สามารถโหลดประวัติการขายได้', 'error');
@@ -93,30 +100,8 @@ export default function SalesHistoryModal({
       setIsLoading(false);
   };
 
-  const handleCancelBill = async (order) => {
-    if (!window.confirm(`คุณแน่ใจหรือไม่ว่าต้องการยกเลิกบิล ${order.orderNo}?\n(การกระทำนี้จะคืนสต๊อก เครดิต และสิทธิ์คอร์สที่ถูกหักไปทั้งหมด)`)) return;
-    
-    setCancellingId(order.id);
-    try {
-      const res = await cancelOrderAndRevertAll({
-        order,
-        products,
-        globalBranch,
-        activeStaffName: activeStaff?.name || ''
-      });
-
-      let detailMsg = `ยกเลิกบิล ${order.orderNo} สำเร็จ`;
-      if (res.restoredCoursesCount > 0) {
-        detailMsg += ` (คืนสิทธิ์คอร์สแล้ว ${res.restoredCoursesCount} รายการ)`;
-      }
-      showToast(detailMsg, 'success');
-      fetchOrders();
-    } catch (err) {
-      console.error(err);
-      showToast(err.message || 'เกิดข้อผิดพลาดในการยกเลิกบิล', 'error');
-    } finally {
-      setCancellingId(null);
-    }
+  const handleCancelBill = (order) => {
+    setCancelRefundTarget(order);
   };
 
   if (!isOpen) return null;
@@ -129,8 +114,15 @@ export default function SalesHistoryModal({
     if (viewMode === 'sales' && isPO) return false;
     if (viewMode === 'po' && !isPO) return false;
 
-    // กรองตามวันที่ที่เลือกเมื่อไม่ได้พิมพ์คำค้นหา (เฉพาะกรณีเลือกวันย้อนหลัง)
-    if (!searchTerm && posFilterDate && globalRole === 'owner') {
+    const isLiff = o.source === 'LIFF' || o.channel === 'liff' || o.orderChannel === 'liff' || Boolean(o.orderNo && String(o.orderNo).startsWith('LIFF')) || Boolean(o.lineUid && o.source !== 'POS');
+    const isCancelledOrRefunded = o.isCancelled === true || o.isRefunded === true || o.status === 'ยกเลิก' || o.status === 'คืนเงินแล้ว' || o['สถานะ'] === 'ยกเลิก' || o['สถานะ'] === 'คืนเงินแล้ว';
+
+    if (channelFilter === 'pos' && isLiff) return false;
+    if (channelFilter === 'liff' && !isLiff) return false;
+    if (channelFilter === 'refunded' && !isCancelledOrRefunded) return false;
+
+    // กรองตามวันที่ที่เลือกเมื่อไม่ได้พิมพ์คำค้นหา (ทั้งพนักงานและเจ้าของเลือกดูย้อนหลังได้)
+    if (!searchTerm && channelFilter !== 'refunded' && posFilterDate) {
       const orderDateIso = getLocalYYYYMMDD(o.createdAt);
       if (orderDateIso && orderDateIso !== posFilterDate) return false;
     }
@@ -194,21 +186,30 @@ export default function SalesHistoryModal({
           </button>
         </div>
         <div className="p-4 bg-white border-b border-slate-100 shadow-sm z-0 shrink-0 overflow-y-auto max-h-[40vh]">
-          {/* Owner Date Filter */}
-          {globalRole === 'owner' && (
-            <div className="mb-4 bg-orange-50 border border-orange-100 p-3 rounded-xl flex items-center justify-between gap-4 shadow-sm">
-               <div className="flex flex-col">
-                 <span className="text-sm font-bold text-orange-800">วันที่สรุปยอด (เฉพาะเจ้าของ)</span>
-                 <span className="text-[10px] text-orange-600 font-medium">ใช้สำหรับดูประวัติย้อนหลังและส่งยอดของวันนั้นๆ</span>
-               </div>
+          {/* Date Filter (เปิดให้ทั้งพนักงานและเจ้าของดูบิลย้อนหลังเพื่อตรวจสอบ/คืนเงินได้) */}
+          <div className="mb-4 bg-orange-50 border border-orange-100 p-3 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-sm">
+             <div className="flex flex-col">
+               <span className="text-sm font-bold text-orange-800">เลือกวันที่ดูบิล / ประวัติการขาย</span>
+               <span className="text-[10px] text-orange-600 font-medium">เลือกดูบิลย้อนหลังเพื่อพิมพ์ใบเสร็จ หรือทำรายการยกเลิกบิล/คืนเงินให้ลูกค้าได้ทันที</span>
+             </div>
+             <div className="flex items-center gap-2">
+               {posFilterDate && (
+                 <button
+                   type="button"
+                   onClick={() => setPosFilterDate('')}
+                   className="px-2.5 py-1.5 bg-white border border-orange-200 rounded-lg text-xs font-bold text-orange-700 hover:bg-orange-100 cursor-pointer"
+                 >
+                   ดูทุกวันล่าสุด
+                 </button>
+               )}
                <input 
                  type="date"
-                 value={posFilterDate}
+                 value={posFilterDate || ''}
                  onChange={(e) => setPosFilterDate(e.target.value)}
-                 className="p-2 border border-orange-200 rounded-lg text-sm font-bold text-orange-800 focus:ring-2 focus:ring-orange-500 focus:outline-none"
+                 className="p-2 border border-orange-200 rounded-lg text-sm font-bold text-orange-800 focus:ring-2 focus:ring-orange-500 focus:outline-none bg-white"
                />
-            </div>
-          )}
+             </div>
+          </div>
           
           {/* Tabs */}
           <div className="flex gap-2 mb-4 bg-slate-100 p-1.5 rounded-xl">
@@ -430,13 +431,13 @@ export default function SalesHistoryModal({
           )}
         </div>
         
-        <div className="p-4 border-b border-slate-100 bg-white">
+        <div className="p-4 border-b border-slate-100 bg-white space-y-2.5">
           <div className="flex gap-2">
             <div className="relative flex-1 max-w-md">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
               <input 
                 type="text"
-                placeholder="ค้นหาเลขบิล, ชื่อ, เบอร์โทร..."
+                placeholder="ค้นหาเลขบิล, ชื่อ, เบอร์โทร (ค้นข้ามวันได้ทันที)..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all font-bold"
@@ -449,6 +450,29 @@ export default function SalesHistoryModal({
               <Camera size={20} />
             </button>
           </div>
+          {viewMode === 'sales' && (
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'all', label: 'ทั้งหมด' },
+                { id: 'pos', label: '🏪 หน้าร้าน POS' },
+                { id: 'liff', label: '📱 แอปลูกค้า (LIFF)' },
+                { id: 'refunded', label: '💸 ยกเลิก / คืนเงินแล้ว' }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setChannelFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                    channelFilter === tab.id
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 bg-slate-50/50">
@@ -465,42 +489,72 @@ export default function SalesHistoryModal({
           ) : (
             <div className="space-y-3">
               {displayedOrders.map(order => {
-                const isCancelled = order.status === 'ยกเลิก' || order['สถานะ'] === 'ยกเลิก' || order.status === 'cancelled' || order.isCancelled === true;
+                const isRefunded = order.isRefunded === true || order.status === 'คืนเงินแล้ว' || order['สถานะ'] === 'คืนเงินแล้ว';
+                const isCancelled = isRefunded || order.status === 'ยกเลิก' || order['สถานะ'] === 'ยกเลิก' || order.status === 'cancelled' || order.isCancelled === true;
+                const isPendingUnpaid = ['รอชำระเงิน', 'รอตรวจสอบ', 'รอตรวจสอบยอดโอน', 'รอดำเนินการ'].includes(String(order.status || '').trim());
                 const canCancel = !isCancelled;
+                const isLiff = order.source === 'LIFF' || order.channel === 'liff' || order.orderChannel === 'liff' || Boolean(order.orderNo && String(order.orderNo).startsWith('LIFF'));
+                const itemSummaryText = order.courseName || (Array.isArray(order.cartItems) && order.cartItems.length > 0 ? order.cartItems.map(i => `${i.name || 'สินค้า'} x${i.qty || 1}`).join(', ') : (order.itemName || 'รายการสินค้า/บริการ'));
                 
                 return (
-                  <div key={order.id} className={`bg-white border rounded-2xl p-4 transition-all hover:shadow-md ${isCancelled ? 'border-red-200 bg-red-50/30 opacity-75' : 'border-slate-200 shadow-sm'}`}>
+                  <div key={order.id} className={`bg-white border rounded-2xl p-4 transition-all hover:shadow-md ${isRefunded ? 'border-purple-200 bg-purple-50/30 opacity-90' : isCancelled ? 'border-red-200 bg-red-50/30 opacity-75' : 'border-slate-200 shadow-sm'}`}>
                     <div className="flex flex-col sm:flex-row justify-between gap-4">
                       <div className="flex-1 space-y-2">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-slate-800 text-lg">#{order.orderNo}</span>
+                          <span className="font-bold text-slate-800 text-lg">#{order.orderNo || order.id}</span>
+                          {isLiff && (
+                            <span className="bg-teal-50 text-teal-700 px-2 py-0.5 rounded text-xs font-bold border border-teal-200">📱 แอปลูกค้า (LIFF)</span>
+                          )}
                           {(order.transactionType === 'store_use' || order.isStoreUse || (order.courseName || '').includes('[เบิกใช้')) && (
                             <span className="bg-purple-100 text-purple-700 px-2 py-0.5 rounded text-xs font-bold border border-purple-200">เบิกใช้ในร้าน</span>
                           )}
-                          {((Number(order.splitPayment?.credit || order.creditPaidAmount || 0) >= Number(order.price) && Number(order.price) > 0) || order.isCreditRequisition || order.isCreditPaid || (Number(order.splitPayment?.credit || 0) > 0 && Number(order.price) === 0)) && (
+                          {((Number(order.splitPayment?.credit || order.creditPaidAmount || 0) >= parseNumber(order.price ?? order.totalPrice) && parseNumber(order.price ?? order.totalPrice) > 0) || order.isCreditRequisition || order.isCreditPaid || (Number(order.splitPayment?.credit || 0) > 0 && parseNumber(order.price ?? 0) === 0)) && (
                             <span className="bg-purple-100 text-purple-700 px-2 py-0.5 rounded text-xs font-bold border border-purple-200">เบิกใช้เครดิต (฿0)</span>
                           )}
-                          {isCancelled ? (
+                          {isRefunded ? (
+                            <span className="bg-purple-100 text-purple-800 px-2 py-0.5 rounded text-xs font-black border border-purple-300">
+                              💸 คืนเงินแล้ว ฿{parseNumber(order.refundAmount).toLocaleString()}
+                            </span>
+                          ) : isCancelled ? (
                             <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-bold border border-red-200">ยกเลิกแล้ว</span>
+                          ) : isPendingUnpaid ? (
+                            <span className="bg-amber-100 text-amber-800 px-2 py-0.5 rounded text-xs font-bold border border-amber-200">{order.status}</span>
                           ) : (
-                            <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold border border-emerald-200">สำเร็จ</span>
+                            <span className="bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded text-xs font-bold border border-emerald-200">{order.status || 'สำเร็จ'}</span>
                           )}
                           <span className="text-xs text-slate-500 flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded"><Clock size={12}/> {new Date(order.createdAt).toLocaleString('th-TH')}</span>
                         </div>
                         
                         <div className="flex items-center gap-4 text-sm text-slate-600 flex-wrap">
-                           <div><span className="text-slate-400">ลูกค้า:</span> <span className="font-semibold">{order.customerName || '-'}</span></div>
-                           <div><span className="text-slate-400">ช่องทาง:</span> <span className="font-semibold bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded">{order.orderChannel || 'หน้าร้าน'}</span></div>
+                           <div><span className="text-slate-400">ลูกค้า:</span> <span className="font-semibold">{order.customerName || '-'}</span> {order.customerPhone ? <span className="text-xs text-slate-400">({order.customerPhone})</span> : null}</div>
+                           <div><span className="text-slate-400">ช่องทาง:</span> <span className="font-semibold bg-indigo-50 text-indigo-600 px-1.5 py-0.5 rounded">{isLiff ? 'แอปลูกค้า (LIFF)' : (order.orderChannel || 'หน้าร้าน')}</span></div>
+                           {order.paymentMethod && (
+                             <div><span className="text-slate-400">ชำระ:</span> <span className="font-semibold text-slate-700">{order.paymentMethod}</span></div>
+                           )}
                            {Number(order.transferTip) > 0 && (
                              <div className="text-xs bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md font-bold flex items-center gap-1">
-                               🎁 ทิปโอน: ฿{Number(order.transferTip).toLocaleString()} (สลิป ฿{(Number(order.transferSlipAmount) || (Number(order.price) + Number(order.transferTip))).toLocaleString()})
+                               🎁 ทิปโอน: ฿{Number(order.transferTip).toLocaleString()} (สลิป ฿{(Number(order.transferSlipAmount) || (parseNumber(order.price) + Number(order.transferTip))).toLocaleString()})
                              </div>
                            )}
                         </div>
                         
-                        <div className="text-sm bg-slate-50 p-2 rounded-lg border border-slate-100 text-slate-600 line-clamp-2" title={order.courseName}>
-                           <span className="font-semibold text-slate-700">รายการ:</span> {order.courseName}
+                        <div className="text-sm bg-slate-50 p-2 rounded-lg border border-slate-100 text-slate-600 line-clamp-2" title={itemSummaryText}>
+                           <span className="font-semibold text-slate-700">รายการ:</span> {itemSummaryText}
                         </div>
+
+                        {isCancelled && (order.refundReason || order.cancelledBy || order.refundMethodLabel) && (
+                          <div className="text-xs bg-white/80 p-2 rounded-lg border border-purple-100 text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+                            {order.refundMethodLabel && isRefunded && (
+                              <span><strong className="text-purple-700">วิธีคืนเงิน:</strong> {order.refundMethodLabel}</span>
+                            )}
+                            {order.refundReason && (
+                              <span><strong>เหตุผล:</strong> {order.refundReason}</span>
+                            )}
+                            {(order.refundedBy || order.cancelledBy) && (
+                              <span><strong>ผู้ทำรายการ:</strong> {order.refundedBy || order.cancelledBy}</span>
+                            )}
+                          </div>
+                        )}
                         
                         {!order.cartItems && !isCancelled && (
                             <div className="text-[10px] text-amber-600 bg-amber-50 px-2 py-1 rounded border border-amber-100 flex items-center gap-1 inline-flex">
@@ -512,9 +566,10 @@ export default function SalesHistoryModal({
                       <div className="flex flex-col items-end justify-between shrink-0 border-l border-slate-100 pl-4">
                          <div className="text-right mb-4">
                            {(() => {
+                             const baseOrderPrice = parseNumber(order.price ?? order.totalPrice ?? 0);
                              const orderCredit = Number(order.splitPayment?.credit || order.creditPaidAmount || 0);
-                             const isCreditPaidBill = (orderCredit >= Number(order.price) && Number(order.price) > 0) || order.isCreditRequisition || order.isCreditPaid || (orderCredit > 0 && Number(order.price) === 0);
-                             const displayOrderPrice = isCreditPaidBill ? 0 : Math.max(0, Number(order.price) - orderCredit);
+                             const isCreditPaidBill = (orderCredit >= baseOrderPrice && baseOrderPrice > 0) || order.isCreditRequisition || order.isCreditPaid || (orderCredit > 0 && baseOrderPrice === 0);
+                             const displayOrderPrice = isCreditPaidBill ? 0 : Math.max(0, baseOrderPrice - (order.price !== undefined ? 0 : orderCredit));
                              return (
                                <>
                                  <div className="text-sm text-slate-500">{isCreditPaidBill ? 'ยอดชำระ' : 'ยอดรวม'}</div>
@@ -523,7 +578,7 @@ export default function SalesHistoryModal({
                                  </div>
                                  {isCreditPaidBill && (
                                    <div className="text-[11px] font-bold text-purple-600 mt-0.5">
-                                     เบิกเครดิต ฿{(orderCredit || Number(order.originalPrice || order.price)).toLocaleString()}
+                                     เบิกเครดิต ฿{(orderCredit || parseNumber(order.originalPrice || order.totalPrice || order.price)).toLocaleString()}
                                    </div>
                                  )}
                                  {viewMode === 'sales' && !isCancelled && !isCreditPaidBill && order.totalCost !== undefined && (
@@ -539,8 +594,12 @@ export default function SalesHistoryModal({
                          <div className="flex flex-col gap-2 w-full sm:w-auto">
                            {canCancel && onPrintReceipt && (
                              <button 
-                               onClick={() => onPrintReceipt(order)}
-                               className="w-full sm:w-auto text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-1 bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white border border-indigo-200 hover:border-indigo-600 transition-all shadow-sm active:scale-95"
+                               onClick={() => onPrintReceipt({
+                                 ...order,
+                                 price: order.price ?? order.totalPrice ?? 0,
+                                 courseName: itemSummaryText
+                               })}
+                               className="w-full sm:w-auto text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-1 bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white border border-indigo-200 hover:border-indigo-600 transition-all shadow-sm active:scale-95 cursor-pointer"
                              >
                                <FileText size={14} /> {order.transactionType === 'store_use' || order.isStoreUse || (order.courseName || '').includes('[เบิกใช้') ? 'พิมพ์ใบเบิกใช้ในร้าน' : (order.transactionType === 'owner_purchase' || order.transactionType === 'branch_requisition' || (order.courseName || '').includes('[ซื้อเข้า') || (order.courseName || '').includes('[เบิกจาก') ? 'พิมพ์ใบสั่งซื้อ/ใบเบิก' : 'พิมพ์ใบเสร็จ')}
                              </button>
@@ -548,16 +607,12 @@ export default function SalesHistoryModal({
                            
                            {canCancel && (
                              <button 
+                               type="button"
                                onClick={() => handleCancelBill(order)}
-                               disabled={cancellingId === order.id}
-                               className={`w-full sm:w-auto text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-1 transition-all shadow-sm active:scale-95 ${cancellingId === order.id ? 'bg-slate-200 text-slate-500' : 'bg-red-50 text-red-600 hover:bg-red-500 hover:text-white border border-red-200 hover:border-red-500'}`}
+                               className="w-full sm:w-auto text-xs font-bold px-4 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-sm active:scale-95 bg-rose-50 text-rose-600 hover:bg-rose-600 hover:text-white border border-rose-200 hover:border-rose-600 cursor-pointer"
                              >
-                               {cancellingId === order.id ? (
-                                 <span className="animate-spin rounded-full h-3 w-3 border-b-2 border-slate-500"></span>
-                               ) : (
-                                 <Trash2 size={14} />
-                               )}
-                               {cancellingId === order.id ? 'กำลังยกเลิก...' : 'ยกเลิกบิล'}
+                               <RotateCcw size={14} />
+                               <span>ยกเลิกบิล / คืนเงิน</span>
                              </button>
                            )}
                          </div>
@@ -603,6 +658,20 @@ export default function SalesHistoryModal({
         onSuccess={() => {
           fetchOrders();
         }}
+      />
+
+      <CancelRefundModal
+        isOpen={Boolean(cancelRefundTarget)}
+        order={cancelRefundTarget}
+        onClose={() => setCancelRefundTarget(null)}
+        onSuccess={() => {
+          fetchOrders();
+        }}
+        products={products}
+        globalBranch={globalBranch}
+        activeStaffName={activeStaff?.name || ''}
+        employees={employees}
+        showToast={showToast}
       />
     </div>
   );
