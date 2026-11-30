@@ -13,22 +13,36 @@ export default function SalesHistoryModal({
   isOpen, onClose, showToast, globalBranch, products = [], activeStaff = null, employees = [],
   appSettings, currentMonthSales, todaySales, todaySalesBreakdown, setShowEodModal, setShowEodPreviewA4,
   posFilterDate, setPosFilterDate, globalRole, onPrintReceipt, eodData, setEodData,
-  onUpdateFloatCash, dailySales = []
+  onUpdateFloatCash, dailySales = [], liveOrders = null
 }) {
   const [orders, setOrders] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [cancelRefundTarget, setCancelRefundTarget] = useState(null);
-  const [channelFilter, setChannelFilter] = useState('all'); // 'all' | 'pos' | 'liff' | 'refunded'
+  const [channelFilter, setChannelFilter] = useState('all'); // 'all' | 'pos' | 'liff' | 'shopee' | 'refunded'
   const [searchTerm, setSearchTerm] = useState('');
   const [viewMode, setViewMode] = useState('sales');
   const [showScanner, setShowScanner] = useState(false);
   const [showClearModal, setShowClearModal] = useState(false);
 
+  const isShopeeOrderObj = (o) => {
+    if (!o) return false;
+    const pay = String(o.paymentMethod || '').toLowerCase();
+    return (
+      o.source === 'SHOPEE' ||
+      o.orderChannel === 'shopee' ||
+      String(o.orderChannel || '').toLowerCase().includes('shopee') ||
+      Boolean(o.shopeeNetReceived !== undefined && o.shopeeNetReceived !== '') ||
+      pay.includes('shopee') ||
+      pay.includes('ช้อปปี้') ||
+      pay.includes('ช็อปปี้')
+    );
+  };
+
   const filterPosAndLiffOrders = (data) => {
     let filtered = data.filter(o =>
       o.source === 'POS' ||
       o.source === 'LIFF' ||
-      o.source === 'SHOPEE' ||
+      isShopeeOrderObj(o) ||
       o.channel === 'liff' ||
       o.orderChannel === 'liff' ||
       Boolean(o.orderNo && String(o.orderNo).startsWith('LIFF')) ||
@@ -39,19 +53,24 @@ export default function SalesHistoryModal({
     if (globalBranch && normalizeBranchName(globalBranch) !== 'สำนักงานใหญ่') {
       filtered = filtered.filter(o => !o.branch || normalizeBranchName(o.branch) === normalizeBranchName(globalBranch));
     }
+    filtered.sort((a, b) => new Date(b.createdAt || b.orderDateIso || 0).getTime() - new Date(a.createdAt || a.orderDateIso || 0).getTime());
     return filtered;
   };
 
   useEffect(() => {
+    if (!isOpen) return;
+    if (Array.isArray(liveOrders) && liveOrders.length > 0) {
+      setOrders(filterPosAndLiffOrders(liveOrders));
+      return;
+    }
     let isMounted = true;
     const loadOrders = async () => {
-      if (!isOpen) return;
       setIsLoading(true);
       try {
         const q = query(
           getCol('orders'),
           orderBy('createdAt', 'desc'),
-          limit(300)
+          limit(1000)
         );
         
         const snapshot = await getDocs(q);
@@ -69,7 +88,7 @@ export default function SalesHistoryModal({
     loadOrders();
     
     return () => { isMounted = false; };
-  }, [isOpen, globalBranch, showToast]);
+  }, [isOpen, globalBranch, showToast, liveOrders]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -114,16 +133,18 @@ export default function SalesHistoryModal({
     if (viewMode === 'sales' && isPO) return false;
     if (viewMode === 'po' && !isPO) return false;
 
-    const isLiff = o.source === 'LIFF' || o.channel === 'liff' || o.orderChannel === 'liff' || Boolean(o.orderNo && String(o.orderNo).startsWith('LIFF')) || Boolean(o.lineUid && o.source !== 'POS');
+    const isShopee = isShopeeOrderObj(o);
+    const isLiff = !isShopee && (o.source === 'LIFF' || o.channel === 'liff' || o.orderChannel === 'liff' || Boolean(o.orderNo && String(o.orderNo).startsWith('LIFF')) || Boolean(o.lineUid && o.source !== 'POS'));
     const isCancelledOrRefunded = o.isCancelled === true || o.isRefunded === true || o.status === 'ยกเลิก' || o.status === 'คืนเงินแล้ว' || o['สถานะ'] === 'ยกเลิก' || o['สถานะ'] === 'คืนเงินแล้ว';
 
-    if (channelFilter === 'pos' && isLiff) return false;
+    if (channelFilter === 'pos' && (isLiff || isShopee)) return false;
     if (channelFilter === 'liff' && !isLiff) return false;
+    if (channelFilter === 'shopee' && !isShopee) return false;
     if (channelFilter === 'refunded' && !isCancelledOrRefunded) return false;
 
     // กรองตามวันที่ที่เลือกเมื่อไม่ได้พิมพ์คำค้นหา (ทั้งพนักงานและเจ้าของเลือกดูย้อนหลังได้)
     if (!searchTerm && channelFilter !== 'refunded' && posFilterDate) {
-      const orderDateIso = getLocalYYYYMMDD(o.createdAt);
+      const orderDateIso = o.orderDateIso || getLocalYYYYMMDD(o.createdAt);
       if (orderDateIso && orderDateIso !== posFilterDate) return false;
     }
 
@@ -272,10 +293,12 @@ export default function SalesHistoryModal({
               {/* Unified Beautiful Sales Dashboard Banner */}
               {(() => {
                 const expectedCash = (todaySalesBreakdown?.cash || 0) + (Number(String(eodData?.floatCash).replace(/,/g, '')) || 0);
-                const nonCashSales = (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
-                const actualSales = (todaySalesBreakdown?.cash || 0) + nonCashSales;
+                const shopeeSales = todaySalesBreakdown?.online || 0;
+                const pureCodSales = Math.max(0, (todaySalesBreakdown?.cod || 0) - shopeeSales);
+                const inStoreNonCash = (todaySalesBreakdown?.transfer || 0) + pureCodSales;
+                const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
                 
-                const totalSystemBalance = expectedCash + nonCashSales;
+                const totalSystemBalance = expectedCash + inStoreNonCash;
                 const floatCashNum = Number(String(eodData?.floatCash).replace(/,/g, '')) || 0;
                 const baseFloat = Math.floor(floatCashNum / 100) * 100;
                 const expectedDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
@@ -294,8 +317,13 @@ export default function SalesHistoryModal({
                           <DollarSign size={32} strokeWidth={2.5} />
                         </div>
                         <div>
-                          <div className="text-indigo-600/80 text-xs font-bold tracking-wide mb-1 flex items-center gap-2">
+                          <div className="text-indigo-600/80 text-xs font-bold tracking-wide mb-1 flex items-center gap-2 flex-wrap">
                             <span>ยอดขายจริงวันนี้ ({globalBranch || 'ทุกสาขา'})</span>
+                            {shopeeSales > 0 && (
+                              <span className="text-[10px] text-orange-700 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-full font-bold">
+                                รวม Shopee ฿{shopeeSales.toLocaleString()}
+                              </span>
+                            )}
                             {todaySalesBreakdown?.credit > 0 && (
                               <span className="text-[10px] text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-full font-bold">
                                 เบิกเครดิต ฿{todaySalesBreakdown.credit.toLocaleString()} (ตัดสต็อก ไม่รวมยอดขาย)
@@ -307,7 +335,7 @@ export default function SalesHistoryModal({
                       </div>
 
                       {/* Right: Breakdowns */}
-                      <div className="grid grid-cols-4 gap-1.5 sm:gap-2 w-full xl:max-w-[500px]">
+                      <div className={`grid ${pureCodSales > 0 && shopeeSales > 0 ? 'grid-cols-5' : 'grid-cols-4'} gap-1.5 sm:gap-2 w-full xl:max-w-[560px]`}>
                         {/* 1. ยอดรวมฝาก */}
                         <div className="bg-white/80 backdrop-blur-sm rounded-xl p-2 border border-indigo-100 flex flex-col items-center justify-center text-center shadow-sm">
                           <div className="text-[9px] sm:text-[10px] font-bold text-indigo-500 mb-0.5">ยอดรวมฝาก</div>
@@ -318,11 +346,20 @@ export default function SalesHistoryModal({
                           <div className="text-[9px] sm:text-[10px] font-bold text-rose-500 mb-0.5">นำฝากจริง(สด)</div>
                           <div className="text-xs sm:text-sm font-black text-rose-700">฿{expectedRemit.toLocaleString()}</div>
                         </div>
-                        {/* 3. ปลายทาง/ค้าง */}
-                        <div className="bg-orange-50/80 backdrop-blur-sm rounded-xl p-2 border border-orange-100 flex flex-col items-center justify-center text-center shadow-sm">
-                          <div className="text-[9px] sm:text-[10px] font-bold text-orange-500 mb-0.5 leading-tight">ปลายทาง/ค้าง</div>
-                          <div className="text-xs sm:text-sm font-black text-orange-700">฿{(todaySalesBreakdown?.cod || 0).toLocaleString()}</div>
-                        </div>
+                        {/* 3. Shopee สุทธิ (แสดงเมื่อมียอด Shopee หรือแทนช่องค้างเมื่อไม่มี COD) */}
+                        {(shopeeSales > 0 || pureCodSales === 0) && (
+                          <div className="bg-orange-50/90 backdrop-blur-sm rounded-xl p-2 border border-orange-200 flex flex-col items-center justify-center text-center shadow-sm">
+                            <div className="text-[9px] sm:text-[10px] font-bold text-orange-600 mb-0.5 leading-tight">Shopee (สุทธิ)</div>
+                            <div className="text-xs sm:text-sm font-black text-orange-700">฿{shopeeSales.toLocaleString()}</div>
+                          </div>
+                        )}
+                        {/* 3b. ปลายทาง/ค้าง (แสดงเมื่อมี COD จริง) */}
+                        {pureCodSales > 0 && (
+                          <div className="bg-amber-50/80 backdrop-blur-sm rounded-xl p-2 border border-amber-200 flex flex-col items-center justify-center text-center shadow-sm">
+                            <div className="text-[9px] sm:text-[10px] font-bold text-amber-600 mb-0.5 leading-tight">ปลายทาง/ค้าง</div>
+                            <div className="text-xs sm:text-sm font-black text-amber-700">฿{pureCodSales.toLocaleString()}</div>
+                          </div>
+                        )}
                         {/* 4. โอนเงิน */}
                         <div className="bg-blue-50/80 backdrop-blur-sm rounded-xl p-2 border border-blue-100 flex flex-col items-center justify-center text-center shadow-sm">
                           <div className="text-[9px] sm:text-[10px] font-bold text-blue-500 mb-0.5">โอนเงิน</div>
@@ -456,6 +493,7 @@ export default function SalesHistoryModal({
                 { id: 'all', label: 'ทั้งหมด' },
                 { id: 'pos', label: '🏪 หน้าร้าน POS' },
                 { id: 'liff', label: '📱 แอปลูกค้า (LIFF)' },
+                { id: 'shopee', label: '🧡 Shopee' },
                 { id: 'refunded', label: '💸 ยกเลิก / คืนเงินแล้ว' }
               ].map((tab) => (
                 <button
@@ -493,15 +531,19 @@ export default function SalesHistoryModal({
                 const isCancelled = isRefunded || order.status === 'ยกเลิก' || order['สถานะ'] === 'ยกเลิก' || order.status === 'cancelled' || order.isCancelled === true;
                 const isPendingUnpaid = ['รอชำระเงิน', 'รอตรวจสอบ', 'รอตรวจสอบยอดโอน', 'รอดำเนินการ'].includes(String(order.status || '').trim());
                 const canCancel = !isCancelled;
-                const isLiff = order.source === 'LIFF' || order.channel === 'liff' || order.orderChannel === 'liff' || Boolean(order.orderNo && String(order.orderNo).startsWith('LIFF'));
+                const isShopee = isShopeeOrderObj(order);
+                const isLiff = !isShopee && (order.source === 'LIFF' || order.channel === 'liff' || order.orderChannel === 'liff' || Boolean(order.orderNo && String(order.orderNo).startsWith('LIFF')));
                 const itemSummaryText = order.courseName || (Array.isArray(order.cartItems) && order.cartItems.length > 0 ? order.cartItems.map(i => `${i.name || 'สินค้า'} x${i.qty || 1}`).join(', ') : (order.itemName || 'รายการสินค้า/บริการ'));
                 
                 return (
-                  <div key={order.id} className={`bg-white border rounded-2xl p-4 transition-all hover:shadow-md ${isRefunded ? 'border-purple-200 bg-purple-50/30 opacity-90' : isCancelled ? 'border-red-200 bg-red-50/30 opacity-75' : 'border-slate-200 shadow-sm'}`}>
+                  <div key={order.id} className={`bg-white border rounded-2xl p-4 transition-all hover:shadow-md ${isRefunded ? 'border-purple-200 bg-purple-50/30 opacity-90' : isCancelled ? 'border-red-200 bg-red-50/30 opacity-75' : isShopee ? 'border-orange-200/80 shadow-sm' : 'border-slate-200 shadow-sm'}`}>
                     <div className="flex flex-col sm:flex-row justify-between gap-4">
                       <div className="flex-1 space-y-2">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-slate-800 text-lg">#{order.orderNo || order.id}</span>
+                          {isShopee && (
+                            <span className="bg-orange-500 text-white px-2 py-0.5 rounded text-xs font-black shadow-2xs">🧡 Shopee</span>
+                          )}
                           {isLiff && (
                             <span className="bg-teal-50 text-teal-700 px-2 py-0.5 rounded text-xs font-bold border border-teal-200">📱 แอปลูกค้า (LIFF)</span>
                           )}
@@ -566,16 +608,23 @@ export default function SalesHistoryModal({
                       <div className="flex flex-col items-end justify-between shrink-0 border-l border-slate-100 pl-4">
                          <div className="text-right mb-4">
                            {(() => {
-                             const baseOrderPrice = parseNumber(order.price ?? order.totalPrice ?? 0);
+                             const baseOrderPrice = isShopee && order.shopeeNetReceived !== undefined && order.shopeeNetReceived !== ''
+                               ? parseNumber(order.shopeeNetReceived)
+                               : parseNumber(order.price ?? order.totalPrice ?? 0);
                              const orderCredit = Number(order.splitPayment?.credit || order.creditPaidAmount || 0);
-                             const isCreditPaidBill = (orderCredit >= baseOrderPrice && baseOrderPrice > 0) || order.isCreditRequisition || order.isCreditPaid || (orderCredit > 0 && baseOrderPrice === 0);
+                             const isCreditPaidBill = !isShopee && ((orderCredit >= baseOrderPrice && baseOrderPrice > 0) || order.isCreditRequisition || order.isCreditPaid || (orderCredit > 0 && baseOrderPrice === 0));
                              const displayOrderPrice = isCreditPaidBill ? 0 : Math.max(0, baseOrderPrice - (order.price !== undefined ? 0 : orderCredit));
                              return (
                                <>
-                                 <div className="text-sm text-slate-500">{isCreditPaidBill ? 'ยอดชำระ' : 'ยอดรวม'}</div>
-                                 <div className={`text-2xl font-black ${isCancelled ? 'text-red-500 line-through' : isCreditPaidBill ? 'text-purple-600' : 'text-indigo-600'}`}>
+                                 <div className="text-sm text-slate-500">{isShopee ? 'ยอดรับสุทธิ Shopee' : (isCreditPaidBill ? 'ยอดชำระ' : 'ยอดรวม')}</div>
+                                 <div className={`text-2xl font-black ${isCancelled ? 'text-red-500 line-through' : isShopee ? 'text-orange-600' : isCreditPaidBill ? 'text-purple-600' : 'text-indigo-600'}`}>
                                    ฿{displayOrderPrice.toLocaleString()}
                                  </div>
+                                 {isShopee && parseNumber(order.shopeeFees) > 0 && (
+                                   <div className="text-[10px] font-bold text-slate-400 mt-0.5">
+                                     ยอดขายเต็ม ฿{parseNumber(order.price).toLocaleString()} (หักค่าธรรมเนียม ฿{parseNumber(order.shopeeFees).toLocaleString()})
+                                   </div>
+                                 )}
                                  {isCreditPaidBill && (
                                    <div className="text-[11px] font-bold text-purple-600 mt-0.5">
                                      เบิกเครดิต ฿{(orderCredit || parseNumber(order.originalPrice || order.totalPrice || order.price)).toLocaleString()}
