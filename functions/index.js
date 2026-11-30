@@ -321,21 +321,21 @@ exports.omiseWebhook = functions.region('asia-southeast1').https.onRequest(async
         const batch = db.batch();
         
         if (!historiesSnapshot.empty) {
-          historiesSnapshot.docs.forEach(doc => {
+          for (const doc of historiesSnapshot.docs) {
             const data = doc.data();
             const statusCol = (data['สถานะ'] !== undefined) ? 'สถานะ' : 'col_22';
             const currentStatus = data[statusCol];
             if (currentStatus === 'รอชำระเงิน' || currentStatus === 'รอตรวจสอบ' || currentStatus === 'รอดำเนินการ') {
                batch.update(doc.ref, { [statusCol]: 'สำเร็จ', updatedAt: new Date().toISOString() });
             }
-          });
+          }
         }
 
         // Update orders
         const ordersRef = db.collection('orders');
         const ordersSnapshot = await ordersRef.where('chargeId', '==', chargeId).get();
         if (!ordersSnapshot.empty) {
-          ordersSnapshot.docs.forEach(doc => {
+          for (const doc of ordersSnapshot.docs) {
             const data = doc.data();
             const currentStatus = data.status;
             const now = new Date();
@@ -476,7 +476,7 @@ exports.omiseWebhook = functions.region('asia-southeast1').https.onRequest(async
                 console.error('Error sending LINE message from omiseWebhook:', lineErr);
               }
             }
-          });
+          }
         }
         
         await batch.commit();
