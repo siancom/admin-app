@@ -70,14 +70,56 @@ const isCartItemCourse = (it) => {
   return /^c\.\s*/i.test(nm);
 };
 
+const isCourseNameText = (rawName) => {
+  const name = String(rawName || '').trim();
+  if (!name) return false;
+  const lowerName = name.toLowerCase();
+  return (
+    /^c\.\s*/i.test(name) ||
+    lowerName.includes('คอร์ส') ||
+    lowerName.includes('คอส') ||
+    lowerName.includes('ทรีทเม้น') ||
+    lowerName.includes('ทรีตเมนต์') ||
+    lowerName.includes('เคลียร์สิว') ||
+    lowerName.includes('กดสิว') ||
+    lowerName.includes('ทำหน้า') ||
+    lowerName.includes('จี้ไฝ') ||
+    lowerName.includes('ipl')
+  );
+};
+
 /**
  * ตรวจสอบว่ารายการประวัติเป็นคอร์สหรือบริการหรือไม่ (ตามกฎ: สะสมยอดซื้อสินค้าเท่านั้น ไม่นับคอร์ส)
+ * หมายเหตุ: หากเป็นรายการระบบเก่าที่มีชื่อสินค้าเบิก/ซื้อจริงในช่อง สินค้า/col_18 (เช่น สบู่ลอก+โทนเนอร์, เซรั่ม)
+ * ให้นับเป็นยอดสะสมสินค้า แม้ในแถวเดียวกันจะมีประเภทเป็น "ใช้บริการ" หรือ "เบิกสินค้า"
  */
 export function isCourseOrServiceHistory(h, type = '', displayName = '') {
   if (!h) return true;
   if (h.isCourse === true) return true;
 
+  const cart = Array.isArray(h.cartItems) ? h.cartItems : (Array.isArray(h.items) ? h.items : null);
+  if (cart && cart.length > 0) {
+    const hasRealProduct = cart.some((it) => !isCartItemCourse(it));
+    return !hasRealProduct;
+  }
+
   const t = String(type || '').trim().toLowerCase();
+  const isPureCoursePurchaseType =
+    t.includes('ซื้อคอร์ส') ||
+    t.includes('ซื้อคอส') ||
+    t.includes('สั่งซื้อคอร์ส') ||
+    t.includes('เปิดคอร์ส') ||
+    t.includes('อัพคอร์ส') ||
+    t.includes('อัปคอร์ส');
+
+  if (isPureCoursePurchaseType) return true;
+
+  // 🌟 ระบบเก่า (AppSheet): แถวที่ใช้บริการควบคู่กับการเบิกสินค้าจริง (col_18 / สินค้า) ต้องนับยอดสินค้าเข้าสะสม!
+  const rawProd = String(getFuzzyKey(h, ['สินค้า', 'col_18', 'รายการสินค้า', 'รายการเบิก']) || '').trim();
+  if (isRealProductRequisition(rawProd) && !isCourseNameText(rawProd)) {
+    return false;
+  }
+
   if (
     t.includes('คอร์ส') ||
     t.includes('คอส') ||
@@ -90,27 +132,7 @@ export function isCourseOrServiceHistory(h, type = '', displayName = '') {
     return true;
   }
 
-  const cart = Array.isArray(h.cartItems) ? h.cartItems : (Array.isArray(h.items) ? h.items : null);
-  if (cart && cart.length > 0) {
-    const hasRealProduct = cart.some((it) => !isCartItemCourse(it));
-    if (!hasRealProduct) return true;
-    return false;
-  }
-
-  const name = String(displayName || '').trim();
-  const lowerName = name.toLowerCase();
-  if (
-    /^c\.\s*/i.test(name) ||
-    lowerName.includes('คอร์ส') ||
-    lowerName.includes('คอส') ||
-    lowerName.includes('ทรีทเม้น') ||
-    lowerName.includes('ทรีตเมนต์') ||
-    lowerName.includes('เคลียร์สิว') ||
-    lowerName.includes('กดสิว') ||
-    lowerName.includes('ทำหน้า') ||
-    lowerName.includes('จี้ไฝ') ||
-    lowerName.includes('ipl')
-  ) {
+  if (isCourseNameText(displayName)) {
     return true;
   }
 
