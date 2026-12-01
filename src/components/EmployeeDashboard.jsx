@@ -1583,8 +1583,21 @@ export default function EmployeeDashboard({ employees = [], attendance = [], his
                           <input type="number" value={employeeForm.baseSalary} onChange={e => setEmployeeForm({...employeeForm, baseSalary: e.target.value})} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2 font-medium focus:border-indigo-500 outline-none" />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-slate-500 mb-1">เปอร์เซ็นต์ค่าคอมมิชชั่นคอร์ส (%)</label>
-                          <input type="number" value={employeeForm.commissionRate} onChange={e => setEmployeeForm({...employeeForm, commissionRate: e.target.value})} placeholder="เช่น 5 หรือ 10" className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2 font-medium focus:border-indigo-500 outline-none" />
+                          <label className="block text-xs font-bold text-slate-500 mb-1 flex items-center justify-between gap-2">
+                            <span>เปอร์เซ็นต์ค่าคอมมิชชั่นคอร์ส (%)</span>
+                            {appSettings?.tieredCourseCommission?.enabled !== false && (
+                              <span className="text-[10px] font-black text-indigo-600 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                                🏆 ใช้แบบขั้นบันไดอยู่ (ช่องนี้เป็นค่าสำรอง)
+                              </span>
+                            )}
+                          </label>
+                          <input
+                            type="number"
+                            value={employeeForm.commissionRate}
+                            onChange={e => setEmployeeForm({...employeeForm, commissionRate: e.target.value})}
+                            placeholder={appSettings?.tieredCourseCommission?.enabled !== false ? 'ใช้เมื่อปิดโหมดขั้นบันได' : 'เช่น 5 หรือ 10'}
+                            className={`w-full border border-slate-200 rounded-xl px-4 py-2 font-medium focus:border-indigo-500 outline-none ${appSettings?.tieredCourseCommission?.enabled !== false ? 'bg-slate-100 text-slate-400' : 'bg-slate-50'}`}
+                          />
                         </div>
                         <div>
                           <label className="block text-xs font-bold text-slate-500 mb-1">เปอร์เซ็นต์ค่าคอมมิชชั่นสินค้า (%)</label>
@@ -1724,7 +1737,11 @@ export default function EmployeeDashboard({ employees = [], attendance = [], his
                         </td>
                         <td className="px-6 py-4 text-slate-500">{emp.branch}</td>
                         <td className="px-6 py-4 text-slate-500">
-                          ฿{(emp.baseSalary || 0).toLocaleString()} / <span className="font-bold text-indigo-500">C:{emp.commissionRate || 0}%</span> | <span className="font-bold text-pink-500">P:{emp.productCommissionRate || 0}%</span>
+                          ฿{(emp.baseSalary || 0).toLocaleString()} /{' '}
+                          <span className="font-bold text-indigo-500">
+                            {appSettings?.tieredCourseCommission?.enabled !== false ? 'C:ขั้นบันได' : `C:${emp.commissionRate || 0}%`}
+                          </span>{' '}
+                          | <span className="font-bold text-pink-500">P:{emp.productCommissionRate || 0}%</span>
                         </td>
                         <td className="px-6 py-4 text-right whitespace-nowrap">
                           <button 

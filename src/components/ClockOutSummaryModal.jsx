@@ -39,8 +39,12 @@ export default function ClockOutSummaryModal({
   histories = [],
   bookings = [],
   dailySales = [],
+  courseTierInfo = null,
   onGoToPOS
 }) {
+  const effectiveCourseRate = courseTierInfo?.enabled
+    ? (courseTierInfo.currentTier?.rate || 0)
+    : (parseFloat(employee?.commissionRate) || 0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeTab, setActiveTab] = useState('summary'); // 'summary' | 'breakdown' | 'bookings'
 
@@ -184,7 +188,7 @@ export default function ClockOutSummaryModal({
           const prodBase = parseNumber(h.productCommissionBase ?? (h.productPrice ? parseNumber(h.productPrice) * parseQty(h['จำนวน'] || 1) : null));
 
           if (courseBase > 0 || prodBase > 0) {
-            comm += (courseBase * ((parseFloat(employee.commissionRate) || 0) / 100)) / shareCount;
+            comm += (courseBase * (effectiveCourseRate / 100)) / shareCount;
             comm += (prodBase * ((parseFloat(employee.productCommissionRate) || 0) / 100)) / shareCount;
           } else {
             const cleanItemStr = (itemStr || '').toLowerCase();
@@ -203,13 +207,13 @@ export default function ClockOutSummaryModal({
               if (baseCoursePrice > 0 && price > baseCoursePrice) {
                 const cPart = baseCoursePrice;
                 const pPart = price - baseCoursePrice;
-                comm += (cPart * ((parseFloat(employee.commissionRate) || 0) / 100)) / shareCount;
+                comm += (cPart * (effectiveCourseRate / 100)) / shareCount;
                 comm += (pPart * ((parseFloat(employee.productCommissionRate) || 0) / 100)) / shareCount;
               } else {
-                comm += (price * ((parseFloat(employee.commissionRate) || 0) / 100)) / shareCount;
+                comm += (price * (effectiveCourseRate / 100)) / shareCount;
               }
             } else {
-              comm += (price * ((parseFloat(employee.commissionRate) || 0) / 100)) / shareCount;
+              comm += (price * (effectiveCourseRate / 100)) / shareCount;
             }
           }
         }
@@ -442,7 +446,7 @@ export default function ClockOutSummaryModal({
                     ฿{todayCommission.toLocaleString()}
                   </div>
                   <div className="text-[11px] font-bold text-indigo-600/80 mt-1 truncate">
-                    คอมคอร์ส {employee.commissionRate || 0}% / สินค้า {employee.productCommissionRate || 0}%
+                    คอมคอร์ส {courseTierInfo?.enabled ? `ขั้นบันได ${effectiveCourseRate}%` : `${employee.commissionRate || 0}%`} / สินค้า {employee.productCommissionRate || 0}%
                   </div>
                 </div>
 

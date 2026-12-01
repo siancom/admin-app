@@ -1011,7 +1011,11 @@ export default function EmployeePortal({
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs md:text-sm">
                            <div className="bg-white/60 p-3 rounded-xl border border-blue-100 flex justify-between items-center">
                               <span className="font-bold text-slate-700">💆‍♀️ ค่าคอมมิชชันหัตถการ/คอร์ส</span>
-                              <span className="font-black text-indigo-600">{employee.commissionRate || 0}%</span>
+                              <span className="font-black text-indigo-600">
+                                {commissionDetails?.courseTierInfo?.enabled
+                                  ? `ขั้นบันได (${commissionDetails.courseTierInfo.currentTier?.rate || 0}%)`
+                                  : `${employee.commissionRate || 0}%`}
+                              </span>
                            </div>
                            <div className="bg-white/60 p-3 rounded-xl border border-blue-100 flex justify-between items-center">
                               <span className="font-bold text-slate-700">🧴 ค่าคอมมิชชันสินค้า</span>
@@ -1594,7 +1598,7 @@ export default function EmployeePortal({
                               <div>
                                  <h2 className="text-xl md:text-2xl font-black text-slate-800">ดูรายได้และค่าตอบแทน</h2>
                                  <p className="text-xs font-bold text-slate-500 mt-0.5">
-                                    พนักงาน: <span className="text-slate-800 font-extrabold">{employee.name}</span> ({employee.branch || 'สาขาหลัก'}) • คอมคอร์ส <span className="text-indigo-600 font-extrabold">{employee.commissionRate || 0}%</span> • คอมสินค้า <span className="text-amber-600 font-extrabold">{employee.productCommissionRate || 0}%</span>
+                                    พนักงาน: <span className="text-slate-800 font-extrabold">{employee.name}</span> ({employee.branch || 'สาขาหลัก'}) • คอมคอร์ส <span className="text-indigo-600 font-extrabold">{commissionDetails?.courseTierInfo?.enabled ? `ขั้นบันได (${commissionDetails.courseTierInfo.currentTier?.rate || 0}%)` : `${employee.commissionRate || 0}%`}</span> • คอมสินค้า <span className="text-amber-600 font-extrabold">{employee.productCommissionRate || 0}%</span>
                                  </p>
                               </div>
                            </div>
@@ -1746,7 +1750,9 @@ export default function EmployeePortal({
                                           <Sparkles size={14} /> คอมมิชชั่นคอร์ส
                                        </span>
                                        <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">
-                                          {employee.commissionRate || 0}%
+                                          {commissionDetails?.courseTierInfo?.enabled
+                                            ? `ขั้นบันได ${commissionDetails.courseTierInfo.currentTier?.rate || 0}%`
+                                            : `${employee.commissionRate || 0}%`}
                                        </span>
                                     </div>
                                     <h3 className="text-2xl font-black text-indigo-600">฿{commissionDetails.totalCourseCommission.toLocaleString()}</h3>
@@ -1934,7 +1940,9 @@ export default function EmployeePortal({
                                              </div>
                                           </td>
                                           <td className="py-4 px-4 text-center text-indigo-700 font-black">
-                                             {employee.commissionRate || 0}%
+                                             {commissionDetails?.courseTierInfo?.enabled
+                                               ? `ขั้นบันได (${commissionDetails.courseTierInfo.effectiveRate}%)`
+                                               : `${employee.commissionRate || 0}%`}
                                           </td>
                                           <td className="py-4 px-4 text-right text-slate-700">
                                              ฿{commissionDetails.totalCourseSales.toLocaleString()}
@@ -2269,7 +2277,9 @@ export default function EmployeePortal({
                                  <div>
                                     <h3 className="text-lg font-black text-indigo-950">ประวัติค่าคอมมิชชั่นคอร์ส</h3>
                                     <p className="text-xs font-bold text-indigo-800/80 mt-0.5">
-                                       อัตรา {employee.commissionRate || 0}% • ยอดขายคอร์สรวม ฿{commissionDetails.totalCourseSales.toLocaleString()} ({commissionDetails.courseItems.length} รายการ)
+                                       {commissionDetails?.courseTierInfo?.enabled
+                                         ? `แบบขั้นบันได (เฉลี่ย ${commissionDetails.courseTierInfo.effectiveRate}% · ขั้นปัจจุบัน ${commissionDetails.courseTierInfo.currentTier?.rate || 0}%)`
+                                         : `อัตรา ${employee.commissionRate || 0}%`} • ยอดขายคอร์สรวม ฿{commissionDetails.totalCourseSales.toLocaleString()} ({commissionDetails.courseItems.length} รายการ)
                                     </p>
                                  </div>
                               </div>
@@ -3178,6 +3188,7 @@ export default function EmployeePortal({
       {showClockOutSummary && (
         <ClockOutSummaryModal
           isOpen={showClockOutSummary}
+          courseTierInfo={commissionDetails?.courseTierInfo}
           onClose={() => setShowClockOutSummary(false)}
           onConfirmClockOut={async () => {
             setShowClockOutSummary(false);

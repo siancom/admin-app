@@ -495,6 +495,12 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
   if (tierCfg && tierCfg.enabled !== false) {
     courseTierInfo = calculateTieredCommission(totalCourseSales, tierCfg);
     finalCourseCommission = courseTierInfo.totalCommission;
+    const effRate = courseTierInfo.effectiveRate || 0;
+    courseItems.forEach((item) => {
+      item.rate = effRate;
+      item.isTiered = true;
+      item.commission = Math.round((Number(item.salesShare) || 0) * (effRate / 100));
+    });
   }
 
   return {
