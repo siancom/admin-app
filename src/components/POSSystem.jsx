@@ -5701,7 +5701,7 @@ export default function POSSystem({
     try {
       const expectedCash = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
       const pureCodSales = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-      const nonCashSales = (eodBreakdown.transfer || 0) + pureCodSales;
+      const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
       
       const expectedTotalSystemBalance = expectedCash + nonCashSales;
       const floatCashNum = parseNumber(eodData.floatCash) || 0;
@@ -12614,8 +12614,7 @@ export default function POSSystem({
                 </div>
                 {(() => {
                   const expectedCash = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                  const pureCodSales = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-                  const nonCashSales = (eodBreakdown.transfer || 0) + pureCodSales;
+                  const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                   
                   // Expected calculations based on perfect system balance
                   const expectedTotalSystemBalance = expectedCash + nonCashSales;
@@ -12804,7 +12803,7 @@ export default function POSSystem({
             {eodTab === 'confirm' && (() => {
               const expectedCash = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
               const pureCodSales = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-              const nonCashSales = (eodBreakdown.transfer || 0) + pureCodSales;
+              const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
               const expectedTotalSystemBalance = expectedCash + nonCashSales;
               const floatCashNum = parseNumber(eodData.floatCash) || 0;
               const baseFloat = Math.floor(floatCashNum / 100) * 100;
@@ -12853,7 +12852,7 @@ export default function POSSystem({
                       </div>
                     )}
                     <div className="pt-2 mt-2 border-t border-indigo-400/50 flex justify-between items-center">
-                      <span className="font-bold text-sm">ยอดนำฝากหน้าร้านรวม:</span>
+                      <span className="font-bold text-sm">ยอดนำฝากรวม{(eodBreakdown.online || 0) > 0 ? " (รวม Shopee)" : ""}:</span>
                       <span className="font-black text-lg">฿{totalTheoreticalDeposit.toLocaleString()}</span>
                     </div>
                     {(eodBreakdown.online || 0) > 0 && (
@@ -13061,7 +13060,7 @@ export default function POSSystem({
                 </div>
 
                 <div className="mt-6 break-inside-avoid">
-                   <h3 className="font-bold text-lg mb-3 bg-slate-100 p-2 border-l-4 border-slate-800">สรุปกระแสเงินสดหน้าร้าน (Cash Flow)</h3>
+                   <h3 className="font-bold text-lg mb-3 bg-slate-100 p-2 border-l-4 border-slate-800">สรุปกระแสเงินสด (Cash Flow)</h3>
                    <table className="w-full text-base border-collapse border border-slate-300">
                      <tbody>
                        <tr>
@@ -13076,8 +13075,7 @@ export default function POSSystem({
                          <td className="border border-slate-300 p-3 w-2/3">ยอดรวมเงินสดในลิ้นชัก (รวมเงินทอน)</td>
                          <td className="border border-slate-300 p-3 text-right font-bold text-emerald-600">฿{(() => {
                             const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const pureCod = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
                             const expTotalTemp = expected + nonCashTemp;
                             const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
@@ -13088,56 +13086,53 @@ export default function POSSystem({
                          })()}</td>
                        </tr>
                        <tr>
-                         <td className="border border-slate-300 p-3">ยอดขายหน้าร้านช่องทางอื่น (โอน/COD)</td>
-                         <td className="border border-slate-300 p-3 text-right font-bold text-blue-600">฿{((eodBreakdown.transfer || 0) + Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0))).toLocaleString()}</td>
+                         <td className="border border-slate-300 p-3">ยอดขายช่องทางอื่น (โอน/Shopee/COD)</td>
+                         <td className="border border-slate-300 p-3 text-right font-bold text-blue-600">฿{((eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0)).toLocaleString()}</td>
                        </tr>
                        <tr className="bg-slate-50 font-bold text-lg">
-                         <td className="border border-slate-300 p-3 text-right">ยอดรวมหน้าร้านสุทธิ</td>
+                         <td className="border border-slate-300 p-3 text-right">ยอดรวมสุทธิทั้งระบบ</td>
                          <td className="border border-slate-300 p-3 text-right text-indigo-700">฿{(() => {
                             const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const pureCod = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
                             const expTotalTemp = expected + nonCashTemp;
                             const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
                             const expFloatTemp = expTotalTemp - expDepTemp;
                             const actualRemitted = parseNumber(eodData.actualCash);
                             const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            const nonCash = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             return (actual + nonCash).toLocaleString();
                          })()}</td>
                        </tr>
                        <tr>
-                         <td className="border border-slate-300 p-3">ยอดรวมที่ต้องฝากธนาคารหน้าร้าน (ปัดเศษหลักร้อย)</td>
+                         <td className="border border-slate-300 p-3">ยอดรวมที่ต้องฝากธนาคารทั้งหมด (ปัดเศษหลักร้อย)</td>
                          <td className="border border-slate-300 p-3 text-right font-bold text-slate-700">฿{(() => {
                             const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const pureCod = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
                             const expTotalTemp = expected + nonCashTemp;
                             const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
                             const expFloatTemp = expTotalTemp - expDepTemp;
                             const actualRemitted = parseNumber(eodData.actualCash);
                             const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            const nonCash = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             const totalSystemBalance = actual + nonCash;
                             const baseFloat = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
                             return (Math.floor(totalSystemBalance / 100) * 100 - baseFloat).toLocaleString();
                          })()}</td>
                        </tr>
                        <tr>
-                         <td className="border border-slate-300 p-3 text-rose-600">ยอดส่งเงินสดจริง (หักยอดโอน/COD)</td>
+                         <td className="border border-slate-300 p-3 text-rose-600">ยอดส่งเงินสดจริง (หักยอดโอน/Shopee/COD)</td>
                          <td className="border border-slate-300 p-3 text-right font-bold text-rose-600">- ฿{(() => {
                             const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const pureCod = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
                             const expTotalTemp = expected + nonCashTemp;
                             const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
                             const expFloatTemp = expTotalTemp - expDepTemp;
                             const actualRemitted = parseNumber(eodData.actualCash);
                             const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            const nonCash = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             const totalSystemBalance = actual + nonCash;
                             const baseFloat = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
                             const totalTheoreticalDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
@@ -13149,15 +13144,14 @@ export default function POSSystem({
                          <td className="border border-slate-300 p-3 text-right">ยอดเหลือ / เงินทอนยกไปพรุ่งนี้</td>
                          <td className="border border-slate-300 p-3 text-right text-indigo-700">฿{(() => {
                             const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const pureCod = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
                             const expTotalTemp = expected + nonCashTemp;
                             const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
                             const expFloatTemp = expTotalTemp - expDepTemp;
                             const actualRemitted = parseNumber(eodData.actualCash);
                             const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            const nonCash = (eodBreakdown.transfer || 0) + pureCod;
+                            const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
                             const totalSystemBalance = actual + nonCash;
                             const baseFloat = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
                             const totalTheoreticalDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;

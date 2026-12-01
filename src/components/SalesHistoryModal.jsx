@@ -295,10 +295,10 @@ export default function SalesHistoryModal({
                 const expectedCash = (todaySalesBreakdown?.cash || 0) + (Number(String(eodData?.floatCash).replace(/,/g, '')) || 0);
                 const shopeeSales = todaySalesBreakdown?.online || 0;
                 const pureCodSales = Math.max(0, (todaySalesBreakdown?.cod || 0) - shopeeSales);
-                const inStoreNonCash = (todaySalesBreakdown?.transfer || 0) + pureCodSales;
+                const nonCashSales = (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
                 const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
                 
-                const totalSystemBalance = expectedCash + inStoreNonCash;
+                const totalSystemBalance = expectedCash + nonCashSales;
                 const floatCashNum = Number(String(eodData?.floatCash).replace(/,/g, '')) || 0;
                 const baseFloat = Math.floor(floatCashNum / 100) * 100;
                 const expectedDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
