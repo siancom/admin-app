@@ -8,7 +8,12 @@ import { QRCodeSVG } from 'qrcode.react';
 import { useReactToPrint } from 'react-to-print';
 import { getFuzzyKey } from '../utils/fuzzy';
 import { parseNumber } from '../utils/parse';
-import { isRealProductRequisition } from '../utils/courseUtils';
+import {
+  isRealProductRequisition,
+  isUnpaidOrExcludedStatus,
+  isCourseOrServiceHistory,
+  getProductAccumulationAmount
+} from '../utils/courseUtils';
 
 export default function MemberCardPrintModal({
   isOpen,
@@ -93,7 +98,7 @@ export default function MemberCardPrintModal({
       if (!h) return false;
       if (h.isCancelled || h.isRefunded || h.isRefund || h.isCreditRefund || Boolean(h.transactionType)) return false;
       const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
-      if (st.includes('ยกเลิก') || st.includes('คืนเงิน')) return false;
+      if (isUnpaidOrExcludedStatus(st)) return false;
       const hType = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
       if (hType.includes('คืนเงิน') || hType === 'รับเครดิต' || hType === 'รับโอนเครดิต' || hType === 'หักเครดิต' || hType.includes('เติมเครดิต') || hType.includes('จ่ายเงินคืน')) return false;
       const hItem = String(getFuzzyKey(h, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').trim();
@@ -128,12 +133,14 @@ export default function MemberCardPrintModal({
       const validProd = isRealProductRequisition(rawProduct) ? rawProduct : '';
       const displayName = validProd || rawService || rawAction || (amt > 0 ? 'สินค้า' : 'รายการ');
 
-      // ตรวจสอบการหักเงิน/จ่ายเงินคืน
+      // ตรวจสอบการหักเงิน/จ่ายเงินคืน และตัดคอร์ส/บริการออก (สะสมเฉพาะสินค้าเท่านั้น)
       const isDeductionOrSpent = type.includes('จ่ายเงินคืน') || h.isRefund === true;
+      if (isCourseOrServiceHistory(h, type, displayName)) return;
+      const prodAmt = getProductAccumulationAmount(h, amt);
 
       // ในระบบเก่า (AppSheet) ทุกยอดเงินที่บันทึกไว้ในประวัติ (col_19 = ยอดสินค้า) คือยอดซื้อสินค้าทั้งหมด
       // ในระบบใหม่รวมรายการที่มีสินค้า, type สินค้า, หรือ amt > 0
-      const isProduct = amt > 0 && !isDeductionOrSpent && (
+      const isProduct = prodAmt > 0 && !isDeductionOrSpent && (
         isLegacy ||
         type.includes('สินค้า') ||
         type.includes('จัดซื้อ') ||
@@ -148,7 +155,7 @@ export default function MemberCardPrintModal({
         id: h.id || `h_${idx}`,
         date: dateStr,
         name: displayName,
-        amount: amt,
+        amount: prodAmt,
         recorder: staff || 'IRIS',
         type: isProduct ? 'product' : 'other',
         isProduct: isProduct,

@@ -49,7 +49,8 @@ import { getFuzzyKey } from './utils/fuzzy';
 import { 
   isUsageType, isAddType, isFreeUsageApp as isFreeUsage, extractHistoryQty, 
   isMoleHistoryRecord, checkWarranty, getHistoryDateKey, getHistorySortTime, 
-  getHistoryBranch, isHistoryUsageRecord, isLegacyHistory, isLegacyCustomer, isRealProductRequisition
+  getHistoryBranch, isHistoryUsageRecord, isLegacyHistory, isLegacyCustomer, isRealProductRequisition,
+  isUnpaidOrExcludedStatus, isCourseOrServiceHistory, getProductAccumulationAmount
 } from './utils/courseUtils';
 import { handleProfileImgError, parseImageUrl, getProfilePicData } from './utils/imageUtils';
 import { getSafeDateTime, getBookingStatus, getOrderStatus } from './utils/dateUtils';
@@ -1825,11 +1826,11 @@ export default function App() {
     const historiesByName = new Map();
     const historiesByPhone = new Map();
 
-    // 🌟 ชุดเลขบิลที่ถูกยกเลิกหรือคืนเงินแล้ว เพื่อไม่ให้นำมาแสดงหรือคำนวณในยอดสะสม
+    // 🌟 ชุดเลขบิลที่ถูกยกเลิก คืนเงิน หรือยังไม่ชำระเงิน (เช่น รอชำระที่สาขา) เพื่อไม่ให้นำมาแสดงหรือคำนวณในยอดสะสม
     const cancelledOrRefundedOrderNos = new Set();
     (orders || []).forEach(o => {
       const oSt = String(o.status || o['สถานะ'] || '').trim();
-      if (o.isCancelled || o.isRefunded || oSt.includes('ยกเลิก') || oSt.includes('คืนเงิน')) {
+      if (o.isCancelled || o.isRefunded || isUnpaidOrExcludedStatus(oSt)) {
         if (o.orderNo) cancelledOrRefundedOrderNos.add(String(o.orderNo).trim());
         if (o.id) cancelledOrRefundedOrderNos.add(String(o.id).trim());
       }
@@ -1839,7 +1840,7 @@ export default function App() {
       if (!h) return true;
       if (h.isCancelled || h.isRefunded || h.isRefund || h.isCreditRefund || Boolean(h.transactionType)) return true;
       const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
-      if (st.includes('ยกเลิก') || st.includes('คืนเงิน')) return true;
+      if (isUnpaidOrExcludedStatus(st)) return true;
       const hType = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
       if (hType.includes('คืนเงิน') || hType === 'รับเครดิต' || hType === 'รับโอนเครดิต' || hType === 'หักเครดิต' || hType.includes('เติมเครดิต')) return true;
       const hItem = String(getFuzzyKey(h, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').trim();
@@ -2051,31 +2052,34 @@ export default function App() {
          const amt = parseNumber(getFuzzyKey(h, ["ยอดสินค้า", "ยอดจัดซื้อ", "ยอดเงิน", "ยอด", "col_19"]));
          const isLegacy = !h.courseId;
          const rawProduct = String(getFuzzyKey(h, ["สินค้า", "col_18", "รายการสินค้า", "รายการเบิก"]) || '').trim();
+         const rawAction = String(getFuzzyKey(h, ["รายการที่ทำ", "บริการ", "รายการ", "col_23"]) || '').trim();
+         const displayName = rawProduct || rawAction;
          
          if (amt > 0) {
              if (type.includes('จ่ายเงินคืน') || h.isRefund === true) {
                  historySpent += amt;
-             } else {
-                 historyEarned += amt;
-                 // ในระบบเก่าทุกยอดที่มียอดเงินคือยอดซื้อสินค้า (col_19 = ยอดสินค้า)
-                 // และรวมรายการจัดซื้อ เบิกสินค้า หรือที่มีชื่อสินค้า
+             } else if (!isCourseOrServiceHistory(h, type, displayName)) {
+                 const prodAmt = getProductAccumulationAmount(h, amt);
                  if (
-                   isLegacy || 
-                   type.includes('สินค้า') || 
-                   type.includes('จัดซื้อ') || 
-                   type.includes('เบิก') || 
-                   isRealProductRequisition(rawProduct) || 
-                   rawProduct.length > 0
+                   prodAmt > 0 && (
+                     isLegacy || 
+                     type.includes('สินค้า') || 
+                     type.includes('จัดซื้อ') || 
+                     type.includes('เบิก') || 
+                     isRealProductRequisition(rawProduct) || 
+                     rawProduct.length > 0
+                   )
                  ) {
-                     productEarned += amt;
+                     historyEarned += prodAmt;
+                     productEarned += prodAmt;
                  }
              }
          }
       });
 
-      // ปรับปรุงยอดสะสมสินค้า: รวมยอดจากประวัติ และยอดเครดิตคอร์สที่เบิกใช้ (เช่น เครดิต 5,000 ใช้ครบ 5,000)
-      const productAccumulatedAmount = Math.max(oldAmount + productEarned, courseCreditUsed);
-      const totalAccumulated = Math.max(oldAmount + historyEarned - historySpent, productAccumulatedAmount);
+      // ปรับปรุงยอดสะสมสินค้า: สะสมเฉพาะยอดซื้อสินค้า (ไม่รวมคอร์สและไม่รวมบิลที่ยังไม่ชำระเงิน)
+      const productAccumulatedAmount = Math.max(oldAmount + productEarned - historySpent, courseCreditUsed, 0);
+      const totalAccumulated = productAccumulatedAmount;
       
       // 🌟 ตรวจสอบสิทธิ์พนักงาน (Staff Privilege)
       const cleanPhoneForEmp = String(getFuzzyKey(c, ["เบอร์โทร", "col_3", "phone", "cleanPhone"]) || c.phone || '').replace(/\D/g, '');
@@ -3093,11 +3097,11 @@ export default function App() {
     let totalCount = 0;
     let totalQty = 0;
     let totalAmount = 0;
-    // 🌟 ชุดเลขบิลที่ถูกยกเลิกหรือคืนเงินแล้ว เพื่อไม่ให้นำมาแสดงหรือคำนวณในยอดสะสม
+    // 🌟 ชุดเลขบิลที่ถูกยกเลิก คืนเงิน หรือยังไม่ชำระเงิน (เช่น รอชำระที่สาขา) เพื่อไม่ให้นำมาแสดงหรือคำนวณในยอดสะสม
     const cancelledOrRefundedOrderNos = new Set();
     (orders || []).forEach(o => {
       const oSt = String(o.status || o['สถานะ'] || '').trim();
-      if (o.isCancelled || o.isRefunded || oSt.includes('ยกเลิก') || oSt.includes('คืนเงิน')) {
+      if (o.isCancelled || o.isRefunded || isUnpaidOrExcludedStatus(oSt)) {
         if (o.orderNo) cancelledOrRefundedOrderNos.add(String(o.orderNo).trim());
         if (o.id) cancelledOrRefundedOrderNos.add(String(o.id).trim());
       }
@@ -3107,7 +3111,7 @@ export default function App() {
       if (!h) return true;
       if (h.isCancelled || h.isRefunded || h.isRefund || h.isCreditRefund || Boolean(h.transactionType)) return true;
       const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
-      if (st.includes('ยกเลิก') || st.includes('คืนเงิน')) return true;
+      if (isUnpaidOrExcludedStatus(st)) return true;
       const hType = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
       if (hType.includes('คืนเงิน') || hType === 'รับเครดิต' || hType === 'รับโอนเครดิต' || hType === 'หักเครดิต' || hType.includes('เติมเครดิต')) return true;
       const hItem = String(getFuzzyKey(h, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').trim();

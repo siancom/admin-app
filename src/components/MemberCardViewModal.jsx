@@ -6,7 +6,12 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { getFuzzyKey } from '../utils/fuzzy';
 import { parseNumber } from '../utils/parse';
-import { isRealProductRequisition } from '../utils/courseUtils';
+import {
+  isRealProductRequisition,
+  isUnpaidOrExcludedStatus,
+  isCourseOrServiceHistory,
+  getProductAccumulationAmount
+} from '../utils/courseUtils';
 
 export default function MemberCardViewModal({
   isOpen,
@@ -67,7 +72,7 @@ export default function MemberCardViewModal({
       if (!h) return false;
       if (h.isCancelled || h.isRefunded || h.isRefund || h.isCreditRefund || Boolean(h.transactionType)) return false;
       const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
-      if (st.includes('ยกเลิก') || st.includes('คืนเงิน')) return false;
+      if (isUnpaidOrExcludedStatus(st)) return false;
       const hType = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
       if (hType.includes('คืนเงิน') || hType === 'รับเครดิต' || hType === 'รับโอนเครดิต' || hType === 'หักเครดิต' || hType.includes('เติมเครดิต') || hType.includes('จ่ายเงินคืน')) return false;
       const hItem = String(getFuzzyKey(h, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').trim();
@@ -100,7 +105,10 @@ export default function MemberCardViewModal({
       const isDeductionOrSpent = type.includes('จ่ายเงินคืน') || h.isRefund === true;
       const isLegacy = !h.courseId;
 
-      const isProduct = amt > 0 && !isDeductionOrSpent && (
+      if (isCourseOrServiceHistory(h, type, displayName)) return;
+      const prodAmt = getProductAccumulationAmount(h, amt);
+
+      const isProduct = prodAmt > 0 && !isDeductionOrSpent && (
         isLegacy ||
         type.includes('สินค้า') ||
         type.includes('จัดซื้อ') ||
@@ -116,7 +124,7 @@ export default function MemberCardViewModal({
           id: h.id || `h_${idx}`,
           date: dateStr,
           name: displayName,
-          amount: amt,
+          amount: prodAmt,
           recorder: staff || 'IRIS',
           type: isProduct ? 'product' : 'other',
           isProduct: isProduct,

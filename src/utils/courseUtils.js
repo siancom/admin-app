@@ -31,6 +31,112 @@ export function isRealProductRequisition(prod) {
   return true;
 }
 
+/**
+ * ตรวจสอบสถานะที่ยังไม่ชำระเงิน / รอชำระที่สาขา / ยกเลิก / คืนเงิน (ห้ามนำมาสะสมยอด)
+ */
+export function isUnpaidOrExcludedStatus(statusStr) {
+  const s = String(statusStr || '').trim().toLowerCase();
+  if (!s) return false;
+  return (
+    s.includes('ยกเลิก') ||
+    s.includes('คืนเงิน') ||
+    s.includes('รอชำระ') ||
+    s.includes('รอตรวจสอบ') ||
+    s.includes('รอดำเนินการ') ||
+    s.includes('ยังไม่ชำระ') ||
+    s.includes('ค้างชำระ') ||
+    s.includes('ชำระที่สาขา') ||
+    s.includes('จ่ายหน้าคลินิก') ||
+    s === 'pending' ||
+    s === 'unpaid'
+  );
+}
+
+const isCartItemCourse = (it) => {
+  if (!it) return true;
+  if (
+    it.type === 'course' ||
+    it.type === 'single_course' ||
+    it.isCourse === true ||
+    it.isAddon === true ||
+    Boolean(it.sessions) ||
+    it.category === 'ลงเครื่อง' ||
+    String(it.category || '').includes('คอร์ส') ||
+    String(it.category || '').includes('คอส')
+  ) {
+    return true;
+  }
+  const nm = String(it.name || it.productName || it.title || '').trim();
+  return /^c\.\s*/i.test(nm);
+};
+
+/**
+ * ตรวจสอบว่ารายการประวัติเป็นคอร์สหรือบริการหรือไม่ (ตามกฎ: สะสมยอดซื้อสินค้าเท่านั้น ไม่นับคอร์ส)
+ */
+export function isCourseOrServiceHistory(h, type = '', displayName = '') {
+  if (!h) return true;
+  if (h.isCourse === true) return true;
+
+  const t = String(type || '').trim().toLowerCase();
+  if (
+    t.includes('คอร์ส') ||
+    t.includes('คอส') ||
+    t.includes('บริการ') ||
+    t.includes('รับบริการ') ||
+    t.includes('ตัดคอร์ส') ||
+    t.includes('ใช้คอร์ส') ||
+    t.includes('จี้ไฝ')
+  ) {
+    return true;
+  }
+
+  const cart = Array.isArray(h.cartItems) ? h.cartItems : (Array.isArray(h.items) ? h.items : null);
+  if (cart && cart.length > 0) {
+    const hasRealProduct = cart.some((it) => !isCartItemCourse(it));
+    if (!hasRealProduct) return true;
+    return false;
+  }
+
+  const name = String(displayName || '').trim();
+  const lowerName = name.toLowerCase();
+  if (
+    /^c\.\s*/i.test(name) ||
+    lowerName.includes('คอร์ส') ||
+    lowerName.includes('คอส') ||
+    lowerName.includes('ทรีทเม้น') ||
+    lowerName.includes('ทรีตเมนต์') ||
+    lowerName.includes('เคลียร์สิว') ||
+    lowerName.includes('กดสิว') ||
+    lowerName.includes('ทำหน้า') ||
+    lowerName.includes('จี้ไฝ') ||
+    lowerName.includes('ipl')
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * คำนวณยอดเงินเฉพาะส่วนที่เป็น "สินค้า" สำหรับสะสมยอด (หากบิลมีทั้งสินค้าและคอร์ส จะคิดเฉพาะยอดสินค้า)
+ */
+export function getProductAccumulationAmount(h, totalAmt) {
+  const amt = Number(totalAmt) || 0;
+  if (amt <= 0) return 0;
+  const cart = Array.isArray(h?.cartItems) ? h.cartItems : (Array.isArray(h?.items) ? h.items : null);
+  if (cart && cart.length > 0) {
+    const productItems = cart.filter((it) => !isCartItemCourse(it));
+    if (productItems.length === 0) return 0;
+    if (productItems.length === cart.length) return amt;
+    const prodSum = productItems.reduce(
+      (sum, it) => sum + (Number(it.price || it.unitPrice || 0) * Number(it.qty || it.quantity || 1)),
+      0
+    );
+    return Math.min(amt, Math.max(0, prodSum));
+  }
+  return amt;
+}
+
 export function extractHistoryQty(h) {
   // 🛡️ Note: col_15 in AppSheet histories is the photo path (รูปใบคอส/สินค้า), NOT quantity!
   const rawQty = getFuzzyKey(h, ["จำนวน", "จำนวนที่ใช้", "จำนวนที่ได้", "ตัดคอร์ส", "จำนวนครั้งที่ใช้", "qty"]);
