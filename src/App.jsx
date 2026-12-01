@@ -142,6 +142,7 @@ import MemberCardViewModal from './components/MemberCardViewModal';
 import CloseCourseModal from './components/CloseCourseModal';
 import CourseDataInspectorModal from './components/CourseDataInspectorModal';
 import AddressManagerModal from './components/AddressManagerModal';
+import CustomerTablePrintView from './components/CustomerTablePrintView';
 import StandardAddressForm from './components/StandardAddressForm';
 import {
   extractCustomerStandardAddress,
@@ -576,6 +577,7 @@ export default function App() {
   const [isPrintSingleCourseMode, setIsPrintSingleCourseMode] = useState(false);
   const [isPrintMultiCourseMode, setIsPrintMultiCourseMode] = useState(false);
   const [isPrintCourseSummaryMode, setIsPrintCourseSummaryMode] = useState(false);
+  const [isPrintCustomerTableMode, setIsPrintCustomerTableMode] = useState(false);
   const [isSelectCoursesToPrintOpen, setIsSelectCoursesToPrintOpen] = useState(false);
   const [selectedCoursesForPrint, setSelectedCoursesForPrint] = useState([]);
   const [closeCourseModalData, setCloseCourseModalData] = useState({ isOpen: false, course: null });
@@ -7390,6 +7392,20 @@ const flexMessage = {
     );
   }
 
+  if (isPrintCustomerTableMode) {
+    return (
+      <CustomerTablePrintView
+        customers={filteredCustomers}
+        getCustomerCourses={getCustomerCourses}
+        shopName={appSettings?.shopName || 'IrisCare Clinic'}
+        filterStatus={filterCustomerStatus}
+        sortMode={customerSortMode}
+        searchTerm={searchTerm}
+        onBack={() => setIsPrintCustomerTableMode(false)}
+      />
+    );
+  }
+
   const dbInfo = [
     { id: 'master_courses', len: masterCourses.length, icon: Layers, color: 'text-cyan-500', label: 'คอร์สตั้งต้น' },
     { id: 'courses', len: courses.length, icon: FileText, color: 'text-teal-500', label: 'ใบคอร์ส' },
@@ -9786,6 +9802,7 @@ const flexMessage = {
                       <option value="accumulated">💰 ยอดสะสมสูงสุด</option>
                       <option value="name">🔤 ชื่อ (ก-ฮ)</option>
                     </select>
+                    <button onClick={() => setIsPrintCustomerTableMode(true)} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center shadow-sm active:scale-95 shrink-0 transition-colors border border-gray-200 cursor-pointer"><Printer size={16} className="mr-1"/> พิมพ์ตาราง</button>
                     <button onClick={() => setIsAddressManagerOpen(true)} className="bg-purple-600 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center shadow-lg active:scale-95 shrink-0"><MapPin size={16} className="mr-1"/> จัดการที่อยู่จัดส่ง</button>
                     <button onClick={() => setIsAddCustomerOpen(true)} className="bg-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center shadow-lg active:scale-95 shrink-0"><UserPlus size={16} className="mr-1"/> เพิ่มลูกค้า</button>
                  </div>
