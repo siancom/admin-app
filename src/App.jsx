@@ -143,6 +143,7 @@ import CloseCourseModal from './components/CloseCourseModal';
 import CourseDataInspectorModal from './components/CourseDataInspectorModal';
 import AddressManagerModal from './components/AddressManagerModal';
 import CustomerTablePrintView from './components/CustomerTablePrintView';
+import CustomerProductsGalleryModal from './components/CustomerProductsGalleryModal';
 import StandardAddressForm from './components/StandardAddressForm';
 import {
   extractCustomerStandardAddress,
@@ -583,6 +584,7 @@ export default function App() {
   const [closeCourseModalData, setCloseCourseModalData] = useState({ isOpen: false, course: null });
   const [inspectorCourse, setInspectorCourse] = useState(null);
   const [selectedAccumCardCustomer, setSelectedAccumCardCustomer] = useState(null);
+  const [selectedProductGalleryCustomer, setSelectedProductGalleryCustomer] = useState(null);
 
   const [bookingTicket, setBookingTicket] = useState(null);
   const [rescheduleBookingModal, setRescheduleBookingModal] = useState({
@@ -9990,23 +9992,37 @@ const flexMessage = {
                                   )}
                               </div>
                           </div>
-                          <div className="pt-3 border-t border-gray-50 flex justify-between items-center pl-2 mt-auto">
-                            <div>
+                          <div className="pt-3 border-t border-gray-50 flex justify-between items-center gap-2 pl-2 mt-auto">
+                            <div className="shrink-0">
                               <p className="text-[10px] text-gray-400 font-bold uppercase">ยอดสะสมสุทธิ</p>
                               <p className={`font-black text-lg ${customer.isApproved ? 'text-orange-600' : 'text-indigo-700'}`}>฿{customer.realAccumulatedAmount?.toLocaleString() || '0'}</p>
                             </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedAccumCardCustomer(customer);
-                              }}
-                              className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition-all flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
-                              title="คลิกเพื่อดูหลังบัตรสะสมยอด (ตารางสะสมยอดสินค้า)"
-                            >
-                              <FileText size={12} className="text-teal-600" />
-                              <span>บัตรสะสมยอด</span>
-                            </button>
+                            <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedProductGalleryCustomer(customer);
+                                }}
+                                className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
+                                title="ดูรูปสินค้า/ครีมที่ลูกค้าเคยได้รับหรือซื้อทั้งหมด"
+                              >
+                                <ShoppingBag size={12} className="text-rose-600" />
+                                <span>ครีมที่ใช้</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedAccumCardCustomer(customer);
+                                }}
+                                className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition-all flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
+                                title="คลิกเพื่อดูหลังบัตรสะสมยอด (ตารางสะสมยอดสินค้า)"
+                              >
+                                <FileText size={12} className="text-teal-600" />
+                                <span>บัตรสะสมยอด</span>
+                              </button>
+                            </div>
                          </div>
                       </div>
                       );
@@ -11352,6 +11368,9 @@ const flexMessage = {
                           setIsCreditModalOpen(true); 
                         }} className="p-1.5 sm:p-2.5 bg-blue-500 hover:bg-blue-600 transition-colors text-white shadow-sm flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-full cursor-pointer" title="จัดการวงเงินเครดิต">
                             <Wallet size={14} className="sm:w-4 sm:h-4"/><span className="text-[10px] sm:text-[11px] font-bold tracking-wider hidden sm:inline">จัดการวงเงินเครดิต</span>
+                        </button>
+                        <button onClick={() => setSelectedProductGalleryCustomer(selectedCustomer)} className="p-1.5 sm:p-2.5 bg-rose-500 hover:bg-rose-600 transition-colors text-white shadow-sm flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-full cursor-pointer" title="ดูรูปสินค้า/ครีมที่ลูกค้าเคยได้รับหรือซื้อทั้งหมด">
+                            <ShoppingBag size={14} className="sm:w-4 sm:h-4"/><span className="text-[10px] sm:text-[11px] font-bold tracking-wider hidden sm:inline">ครีมที่ใช้</span>
                         </button>
                         <button onClick={() => setSelectedAccumCardCustomer(selectedCustomer)} className="p-1.5 sm:p-2.5 bg-teal-600 hover:bg-teal-700 transition-colors text-white shadow-sm flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 rounded-full cursor-pointer" title="ดูหลังบัตรสะสมยอด (ตารางสะสมยอดสินค้า)">
                             <FileText size={14} className="sm:w-4 sm:h-4"/><span className="text-[10px] sm:text-[11px] font-bold tracking-wider hidden sm:inline">บัตรสะสมยอด</span>
@@ -13568,6 +13587,17 @@ const flexMessage = {
             setSelectedCustomer(cust);
             setIsPrintMode(true);
           }}
+        />
+      )}
+
+      {/* 🌟 หน้าต่างดูรูปสินค้า/ครีมที่ลูกค้าได้รับหรือซื้อทั้งหมด 🌟 */}
+      {selectedProductGalleryCustomer && (
+        <CustomerProductsGalleryModal
+          isOpen={Boolean(selectedProductGalleryCustomer)}
+          customer={selectedProductGalleryCustomer}
+          products={products}
+          orders={orders}
+          onClose={() => setSelectedProductGalleryCustomer(null)}
         />
       )}
 
