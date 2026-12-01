@@ -32,6 +32,7 @@ export default function SettingsPage({
   isBroadcasting, sendLineBroadcast,
   broadcastResult,
   // System / DB
+  appSettings,
   isDbConnected, dbInfo,
   branches,
   setMapPinTarget, setIsMapPinModalOpen,
@@ -62,6 +63,58 @@ export default function SettingsPage({
   const [isDataMgmtExpanded, setIsDataMgmtExpanded] = useState(false);
   const [newBranchName, setNewBranchName] = useState('');
   const [isAddingBranch, setIsAddingBranch] = useState(false);
+
+  // 👑 เปลี่ยนรหัสผ่านเจ้าของร้าน (Owner Passcode)
+  const [currentOwnerPass, setCurrentOwnerPass] = useState('');
+  const [newOwnerPass, setNewOwnerPass] = useState('');
+  const [confirmOwnerPass, setConfirmOwnerPass] = useState('');
+  const [showOwnerPass, setShowOwnerPass] = useState(false);
+  const [isSavingOwnerPass, setIsSavingOwnerPass] = useState(false);
+
+  const handleSaveOwnerPasscode = async (e) => {
+    e.preventDefault();
+    const expectedPass = String(appSettings?.masterPasscode || '999999');
+    const cur = currentOwnerPass.trim();
+    const next = newOwnerPass.trim();
+    const conf = confirmOwnerPass.trim();
+
+    if (cur !== expectedPass) {
+      showToast('รหัสผ่านปัจจุบันไม่ถูกต้อง', 'error');
+      return;
+    }
+    if (!/^\d{4,6}$/.test(next)) {
+      showToast('กรุณากรอกรหัสผ่านใหม่เป็นตัวเลข 4–6 หลัก', 'error');
+      return;
+    }
+    if (next !== conf) {
+      showToast('ยืนยันรหัสผ่านใหม่ไม่ตรงกัน', 'error');
+      return;
+    }
+    if (next === cur) {
+      showToast('รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม', 'error');
+      return;
+    }
+
+    setIsSavingOwnerPass(true);
+    try {
+      await setDoc(
+        doc(db, 'app_settings', 'financial'),
+        {
+          masterPasscode: next,
+          masterPasscodeUpdatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      setCurrentOwnerPass('');
+      setNewOwnerPass('');
+      setConfirmOwnerPass('');
+      showToast('เปลี่ยนรหัสผ่านเจ้าของร้านเรียบร้อยแล้ว', 'success');
+    } catch (err) {
+      showToast('บันทึกรหัสผ่านไม่สำเร็จ: ' + err.message, 'error');
+    } finally {
+      setIsSavingOwnerPass(false);
+    }
+  };
 
   const handleAddBranch = async () => {
     if (!newBranchName.trim()) return;
@@ -1329,6 +1382,83 @@ export default function SettingsPage({
           🏪 TAB: ระบบ & สาขา (รวม 2 บล็อกเดิมเข้าด้วยกัน)
           ═══════════════════════════════════════════ */}
       {settingsSection === 'system' && (<>
+        {/* 👑 เปลี่ยนรหัสผ่านเจ้าของร้าน (Owner Passcode) */}
+        <div className="bg-white p-6 sm:p-8 rounded-[32px] shadow-sm border border-amber-200/80">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+            <h3 className="text-xl font-black text-gray-800 flex items-center">
+              <Key className="mr-3 text-amber-500" /> เปลี่ยนรหัสผ่านเจ้าของร้าน
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowOwnerPass((v) => !v)}
+              className="text-xs font-bold text-gray-500 hover:text-gray-700 bg-gray-100 hover:bg-gray-200 px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              {showOwnerPass ? <EyeOff size={14} /> : <Eye size={14} />}
+              {showOwnerPass ? 'ซ่อนรหัส' : 'แสดงรหัส'}
+            </button>
+          </div>
+          <p className="text-sm text-gray-500 mb-5">
+            ใช้ตัวเลข 4–6 หลัก สำหรับเข้าสู่ระบบเจ้าของร้านและยืนยันสิทธิ์แก้ไขข้อมูลสำคัญ
+            {appSettings?.masterPasscodeUpdatedAt && (
+              <span className="ml-2 text-xs text-amber-600 font-bold">
+                (เปลี่ยนล่าสุด: {new Date(appSettings.masterPasscodeUpdatedAt).toLocaleString('th-TH')})
+              </span>
+            )}
+          </p>
+
+          <form onSubmit={handleSaveOwnerPasscode} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-gray-600 mb-1.5">รหัสผ่านปัจจุบัน</label>
+              <input
+                type={showOwnerPass ? 'text' : 'password'}
+                inputMode="numeric"
+                maxLength={6}
+                value={currentOwnerPass}
+                onChange={(e) => setCurrentOwnerPass(e.target.value.replace(/\D/g, ''))}
+                placeholder="กรอกรหัสเดิม"
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-amber-400 outline-none font-mono font-bold text-base tracking-widest"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-600 mb-1.5">รหัสผ่านใหม่ (4–6 หลัก)</label>
+              <input
+                type={showOwnerPass ? 'text' : 'password'}
+                inputMode="numeric"
+                maxLength={6}
+                value={newOwnerPass}
+                onChange={(e) => setNewOwnerPass(e.target.value.replace(/\D/g, ''))}
+                placeholder="ตัวเลข 4–6 หลัก"
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-amber-400 outline-none font-mono font-bold text-base tracking-widest"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-600 mb-1.5">ยืนยันรหัสผ่านใหม่</label>
+              <input
+                type={showOwnerPass ? 'text' : 'password'}
+                inputMode="numeric"
+                maxLength={6}
+                value={confirmOwnerPass}
+                onChange={(e) => setConfirmOwnerPass(e.target.value.replace(/\D/g, ''))}
+                placeholder="กรอกรหัสใหม่อีกครั้ง"
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-amber-400 outline-none font-mono font-bold text-base tracking-widest"
+                required
+              />
+            </div>
+            <div className="sm:col-span-3 flex justify-end pt-1">
+              <button
+                type="submit"
+                disabled={isSavingOwnerPass}
+                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-black text-sm shadow-md active:scale-95 transition-all flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingOwnerPass ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                บันทึกรหัสผ่านเจ้าของร้านใหม่
+              </button>
+            </div>
+          </form>
+        </div>
+
         {/* ข้อมูลระบบฐานข้อมูล (Firebase) */}
         <div className="bg-white p-6 sm:p-8 rounded-[32px] shadow-sm border border-gray-100">
           <h3 className="text-xl font-black text-gray-800 mb-6 flex items-center">

@@ -10686,6 +10686,7 @@ const flexMessage = {
 
           {activeTab === 'settings' && (
             <SettingsPage
+              appSettings={appSettings}
               adminNotifConfig={adminNotifConfig}
               setAdminNotifConfig={setAdminNotifConfig}
               featureFlags={featureFlags}
