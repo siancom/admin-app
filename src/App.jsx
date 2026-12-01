@@ -2324,11 +2324,12 @@ export default function App() {
       myHistories.forEach(h => {
           if (h.isCancelled || String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9"]) || '').trim() === 'ยกเลิก') return;
           const type = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
-          if (isAddType(type) || type.includes('ซื้อคอส') || type.includes('ซื้อคอร์ส') || type.includes('เปิดคอร์ส')) return;
-
           const rawProd = String(getFuzzyKey(h, ["สินค้า", "col_18", "รายการสินค้า", "รายการเบิก"]) || '').trim();
           const itemDesc = String(getFuzzyKey(h, ["รายการ", "สินค้า", "col_23", "col_18"]) || '').trim();
           const amt = parseNumber(getFuzzyKey(h, ["ยอดสินค้า", "ยอดจัดซื้อ", "ยอดเงิน", "ยอดรวม", "ยอดเบิก", "ยอดหัก", "จำนวนเงิน", "ราคา", "ยอดหักเครดิต", "col_19"]));
+
+          const hasRealProdOnPurchaseRow = isRealProductRequisition(rawProd) && !isCourseOrServiceHistory(h, '', rawProd);
+          if ((isAddType(type) || type.includes('ซื้อคอส') || type.includes('ซื้อคอร์ส') || type.includes('เปิดคอร์ส')) && !hasRealProdOnPurchaseRow) return;
 
           if (amt <= 0) return;
 
@@ -2554,6 +2555,49 @@ export default function App() {
       // ห้ามดึง col_16 (ชำระงวด2) จากคอร์สทั่วไปมาเป็นยอดเบิกเครดิตเด็ดขาด
       let finalBerqAmount = 0;
       if (initialCredit > 0) {
+        // 🌟 สำหรับคอร์สระบบเก่าที่มีวงเงินเครดิต: จับคู่ประวัติเบิกครีม/สินค้าที่ยังไม่ได้ผูกเลขคอร์ส (เช่น เบิกครีมวันแรกที่เปิดคอร์ส)
+        if (!isPosCourse && cleanCustomerName) {
+          const custPool = precomputedHistories.byCustomer[cleanCustomerName] || [];
+          const pTime = pDate ? pDate.getTime() - 24 * 60 * 60 * 1000 : 0;
+          const expTime = expireDateObj ? expireDateObj.getTime() + 24 * 60 * 60 * 1000 : Infinity;
+          let addedAny = false;
+
+          custPool.forEach((h) => {
+            const hId = getHistoryId(h);
+            if (existingIds.has(hId) || consumedHistoryIds.has(hId)) return;
+            if (h.courseId || h.isCancelled || h.isRefunded || h.isRefund) return;
+            const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
+            if (isUnpaidOrExcludedStatus(st)) return;
+
+            const hRef = String(getFuzzyKey(h, ["เลขที่ใบคอส", "รหัสใบคอส", "อ้างอิง", "col_6"]) || '').replace(/\s+/g, '').toLowerCase();
+            if (hRef && hRef !== '-' && cleanCourseNo && hRef !== cleanCourseNo && !hRef.startsWith(cleanCourseNo)) return;
+
+            const hRawProd = String(getFuzzyKey(h, ["สินค้า", "col_18", "รายการสินค้า", "รายการเบิก"]) || '').trim();
+            if (!isRealProductRequisition(hRawProd) || isCourseOrServiceHistory(h, '', hRawProd)) return;
+
+            const hAmt = parseNumber(getFuzzyKey(h, ["ยอดสินค้า", "ยอดจัดซื้อ", "ยอดเงิน", "ยอดรวม", "ยอดเบิก", "ยอดหัก", "จำนวนเงิน", "ราคา", "ยอดหักเครดิต", "col_19"]));
+            if (hAmt <= 0 || hAmt > initialCredit) return;
+            if (legacyDrawnAmount + modernDrawnAmount + hAmt > initialCredit) return;
+
+            const hDateObj = parseThaiDate(getFuzzyKey(h, ["วันที่", "col_1"]));
+            if (hDateObj && pTime > 0) {
+              const hTime = hDateObj.getTime();
+              if (hTime < pTime || hTime > expTime) return;
+            }
+
+            existingIds.add(hId);
+            consumedHistoryIds.add(hId);
+            myHistories.push(h);
+            legacyDrawnAmount += hAmt;
+            totalAmountLinkedToCourse += hAmt;
+            addedAny = true;
+          });
+
+          if (addedAny) {
+            myHistories.sort((a, b) => getHistorySortTime(b) - getHistorySortTime(a));
+          }
+        }
+
         const courseOldBerq = parseNumber(getFuzzyKey(course, ["ยอดเบิกดิบ", "เบิกไปแล้ว", "ยอดเบิก", "ใช้เครดิต", "หักเครดิต", "ใช้เครดิตแล้ว", "col_28"]));
         const effectiveLegacyBerq = Math.max(courseOldBerq, legacyDrawnAmount);
         finalBerqAmount = Math.min(initialCredit, effectiveLegacyBerq + modernDrawnAmount);
