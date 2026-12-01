@@ -1046,8 +1046,8 @@ function parseSlotRequestFromText(rawText, activeBranches) {
   const text = String(rawText || '').trim();
   const lower = text.toLowerCase();
 
-  // Trigger only on availability / booking slot keywords so normal admin chat is untouched
-  const isSlotIntent = /(คิวว่าง|เช็คคิว|เช็กคิว|ว่างไหม|ว่างมั้ย|ว่างมั๊ย|มีคิว|ดูคิว|ตารางคิว|รอบว่าง|เวลาว่าง|คิววันนี้|คิวพรุ่งนี้|จองคิว)/.test(lower);
+  // Trigger on natural Thai/EN availability & booking slot questions
+  const isSlotIntent = /(คิวว่าง|เช็คคิว|เช็กคิว|เชคคิว|สอบถามคิว|ถามคิว|ขอคิว|นัดคิว|ว่างไหม|ว่างมั้ย|ว่างมั๊ย|ว่างมัย|ว่างป่าว|ว่างเปล่า|มีคิว|ดูคิว|ตารางคิว|รอบว่าง|เวลาว่าง|รอบไหน|กี่โมง|คิววันนี้|คิวพรุ่งนี้|จองคิว|จองทำหน้า|นัดทำหน้า|เปิดกี่โมง|slots?|booking|^คิว$)/.test(lower);
   if (!isSlotIntent) return null;
 
   const bkkNow = getBangkokNow();
@@ -1247,7 +1247,16 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
     const holidays = holidaysSnap ? holidaysSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
 
     for (const event of events) {
-      if (!event.replyToken) continue;
+      const targetId = event.source?.userId || event.source?.groupId || event.source?.roomId || null;
+      console.log('lineWebhook event:', JSON.stringify({
+        type: event.type,
+        msgType: event.message?.type,
+        text: event.message?.text ? String(event.message.text).slice(0, 80) : undefined,
+        postback: event.postback?.data,
+        hasReplyToken: Boolean(event.replyToken),
+        hasTargetId: Boolean(targetId)
+      }));
+      if (!event.replyToken && !targetId) continue;
 
       let parsedReq = null;
       if (event.type === 'message' && event.message?.type === 'text') {
@@ -1262,7 +1271,11 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
         }
       }
 
-      if (!parsedReq) continue;
+      if (!parsedReq) {
+        console.log('lineWebhook skipped (no slot intent)');
+        continue;
+      }
+      console.log('lineWebhook matched:', JSON.stringify(parsedReq));
 
       const { dateStr, branch } = parsedReq;
       const targetBranches = branch !== 'all' && branchList.includes(branch) ? [branch] : branchList;
@@ -1322,29 +1335,37 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
       ];
 
       const flexContents = bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles };
-      const replyPayload = {
-        replyToken: event.replyToken,
-        messages: [
-          {
-            type: 'flex',
-            altText: `ตารางคิวว่าง ${formatThaiDateShort(dateStr)}`,
-            contents: flexContents,
-            quickReply: { items: quickReplyItems }
-          }
-        ]
-      };
+      const messageObjects = [
+        {
+          type: 'flex',
+          altText: `ตารางคิวว่าง ${formatThaiDateShort(dateStr)}`,
+          contents: flexContents,
+          quickReply: { items: quickReplyItems }
+        }
+      ];
 
-      const lineRes = await fetch('https://api.line.me/v2/bot/message/reply', {
+      // Use free Reply API when replyToken is present; fall back to Push API in LINE OA Manual Chat mode
+      const useReply = Boolean(event.replyToken);
+      const lineEndpoint = useReply
+        ? 'https://api.line.me/v2/bot/message/reply'
+        : 'https://api.line.me/v2/bot/message/push';
+      const linePayload = useReply
+        ? { replyToken: event.replyToken, messages: messageObjects }
+        : { to: targetId, messages: messageObjects };
+
+      const lineRes = await fetch(lineEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${WEBHOOK_LINE_TOKEN}`
         },
-        body: JSON.stringify(replyPayload)
+        body: JSON.stringify(linePayload)
       });
       if (!lineRes.ok) {
         const errText = await lineRes.text();
-        console.error('LINE reply error:', lineRes.status, errText);
+        console.error('LINE send error:', useReply ? 'reply' : 'push', lineRes.status, errText);
+      } else {
+        console.log('LINE send OK:', useReply ? 'reply' : 'push', lineRes.status, 'bubbles:', bubbles.length);
       }
     }
 
