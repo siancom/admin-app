@@ -586,6 +586,7 @@ export default function App() {
   const [inspectorCourse, setInspectorCourse] = useState(null);
   const [selectedAccumCardCustomer, setSelectedAccumCardCustomer] = useState(null);
   const [selectedProductGalleryCustomer, setSelectedProductGalleryCustomer] = useState(null);
+  const [zoomedCustomerPhoto, setZoomedCustomerPhoto] = useState(null);
 
   const [bookingTicket, setBookingTicket] = useState(null);
   const [rescheduleBookingModal, setRescheduleBookingModal] = useState({
@@ -9904,15 +9905,19 @@ const flexMessage = {
                              <div 
                                onClick={(e) => {
                                  e.stopPropagation();
-                                 handleOpenEditCustomer(customer);
+                                 if (customer.profilePicData?.primary) {
+                                   setZoomedCustomerPhoto(customer);
+                                 } else {
+                                   handleOpenEditCustomer(customer);
+                                 }
                                }}
                                className={`w-12 h-12 rounded-full flex items-center justify-center font-black text-lg shadow-inner shrink-0 overflow-hidden border border-gray-100 relative group/avatar cursor-pointer hover:ring-2 hover:ring-indigo-400 hover:scale-105 active:scale-95 transition-all ${customer.isApproved ? "bg-orange-50 text-orange-600" : customer.createdAtTimestamp > 0 ? "bg-emerald-50 text-emerald-700" : "bg-indigo-50 text-indigo-700"}`}
-                               title="คลิกรูปเพื่อแก้ไขข้อมูลลงทะเบียนลูกค้า"
+                               title={customer.profilePicData?.primary ? "คลิกเพื่อขยายดูรูปลูกค้า" : "คลิกรูปเพื่อเพิ่มรูปลูกค้า / แก้ไขข้อมูล"}
                              >
                                 {customer.profilePicData ? <img src={customer.profilePicData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, customer.profilePicData.fallback, "flex")} /> : null}
                                 <span className={customer.profilePicData ? "hidden" : "flex items-center justify-center w-full h-full"}>{String(customer.computedName || "U")[0]}</span>
                                 <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/avatar:opacity-100 transition-opacity flex items-center justify-center rounded-full text-white">
-                                  <PenTool size={16} />
+                                  {customer.profilePicData?.primary ? <Eye size={16} /> : <PenTool size={16} />}
                                 </div>
                              </div>
                              <div className="flex-1 min-w-0">
@@ -11465,14 +11470,20 @@ const flexMessage = {
                     {/* ซ้าย: Avatar + ข้อมูลและ Badges */}
                     <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1 w-full">
                         <div 
-                            onClick={() => handleOpenEditCustomer(selectedCustomer)}
+                            onClick={() => {
+                              if (selectedCustomer.profilePicData?.primary) {
+                                setZoomedCustomerPhoto(selectedCustomer);
+                              } else {
+                                handleOpenEditCustomer(selectedCustomer);
+                              }
+                            }}
                             className="w-13 h-13 sm:w-16 sm:h-16 lg:w-18 lg:h-18 bg-white/20 backdrop-blur-md rounded-full flex items-center justify-center text-white shadow-inner border-2 border-white/40 text-xl sm:text-2xl lg:text-3xl font-black overflow-hidden shrink-0 cursor-pointer hover:ring-2 hover:ring-white/80 hover:scale-105 active:scale-95 transition-all relative group/avatar"
-                            title="คลิกรูปเพื่อแก้ไขข้อมูลลงทะเบียนลูกค้า"
+                            title={selectedCustomer.profilePicData?.primary ? "คลิกเพื่อขยายดูรูปลูกค้า" : "คลิกรูปเพื่อเพิ่มรูปลูกค้า / แก้ไขข้อมูล"}
                         >
                             {selectedCustomer.profilePicData ? <img src={selectedCustomer.profilePicData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, selectedCustomer.profilePicData.fallback, "flex")} /> : null}
                             <span className={selectedCustomer.profilePicData ? "hidden" : "flex items-center justify-center w-full h-full"}>{String(selectedCustomer.computedName || "U")[0]}</span>
                             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/avatar:opacity-100 transition-opacity flex items-center justify-center rounded-full text-white">
-                                <PenTool size={22} />
+                                {selectedCustomer.profilePicData?.primary ? <Eye size={22} /> : <PenTool size={22} />}
                             </div>
                         </div>
                         
@@ -13676,6 +13687,61 @@ const flexMessage = {
           orders={orders}
           onClose={() => setSelectedProductGalleryCustomer(null)}
         />
+      )}
+
+      {/* 🌟 หน้าต่างขยายดูรูปลูกค้า (Lightbox) 🌟 */}
+      {zoomedCustomerPhoto && (
+        <div
+          className="fixed inset-0 z-[260] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setZoomedCustomerPhoto(null)}
+        >
+          <div
+            className="relative max-w-lg w-full bg-white rounded-3xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedCustomerPhoto(null)}
+              className="absolute top-3 right-3 z-10 w-9 h-9 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center transition-colors cursor-pointer"
+              title="ปิด"
+            >
+              <X size={18} />
+            </button>
+            <div className="bg-slate-900 flex items-center justify-center min-h-[280px] max-h-[72vh]">
+              <img
+                src={zoomedCustomerPhoto.profilePicData?.primary}
+                alt={zoomedCustomerPhoto.computedName || 'Customer'}
+                className="w-full max-h-[72vh] object-contain"
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (zoomedCustomerPhoto.profilePicData?.fallback && e.target.src !== zoomedCustomerPhoto.profilePicData.fallback) {
+                    e.target.src = zoomedCustomerPhoto.profilePicData.fallback;
+                  }
+                }}
+              />
+            </div>
+            <div className="p-4 flex items-center justify-between gap-3 bg-white border-t border-gray-100">
+              <div className="min-w-0">
+                <h4 className="font-black text-gray-900 text-base truncate">
+                  {zoomedCustomerPhoto.computedName}
+                  {zoomedCustomerPhoto.computedNickname ? ` (${zoomedCustomerPhoto.computedNickname})` : ''}
+                </h4>
+                <p className="text-xs text-gray-500 font-mono">{zoomedCustomerPhoto.computedPhone || '-'}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = zoomedCustomerPhoto;
+                  setZoomedCustomerPhoto(null);
+                  handleOpenEditCustomer(target);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+              >
+                <PenTool size={13} /> เปลี่ยนรูป / แก้ไข
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Add Product Modal */}
