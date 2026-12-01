@@ -1791,9 +1791,10 @@ export default function App() {
 
   // --- COMPUTED DATA ---
   const precomputedHistories = useMemo(() => {
-    if (loginGate || histories.length === 0) return { byCourseRef: {}, byCustomer: {} };
+    if (loginGate || histories.length === 0) return { byCourseRef: {}, byCustomer: {}, byPhone: {} };
     const byCourseRef = {};
-    const byCustomer = {}; 
+    const byCustomer = {};
+    const byPhone = {};
     const prefixRegex = /^(iriscourse\d+(?:-[a-z0-9]+)?|ic\d+|\d+)/i;
     
     histories.forEach(h => {
@@ -1825,8 +1826,14 @@ export default function App() {
             if (!byCustomer[hCust]) byCustomer[hCust] = [];
             byCustomer[hCust].push(h);
         }
+
+        const hPhone = String(getFuzzyKey(h, ["cleanPhone", "เบอร์โทร", "เบอร์โทรลูกค้า", "col_3", "phone"]) || '').replace(/\D/g, '');
+        if (hPhone && hPhone.length >= 9 && hPhone !== '0000000000') {
+            if (!byPhone[hPhone]) byPhone[hPhone] = [];
+            byPhone[hPhone].push(h);
+        }
     });
-    return { byCourseRef, byCustomer };
+    return { byCourseRef, byCustomer, byPhone };
   }, [histories]);
 
   const customers = useMemo(() => {
@@ -2256,8 +2263,9 @@ export default function App() {
       const idHist = (course.id && precomputedHistories.byCourseRef[course.id]) || [];
       const noHist = (cleanCourseNo && cleanCourseNo.length > 2 && precomputedHistories.byCourseRef[cleanCourseNo]) || [];
       const custHist = (!isPosCourse && cleanCustomerName && precomputedHistories.byCustomer[cleanCustomerName]) || [];
-      const histCount = idHist.length + noHist.length + (custHist ? custHist.length : 0);
-      const lastHistKey = idHist[0]?.id || noHist[0]?.id || custHist[0]?.id || (idHist[0]?._fastKey || noHist[0]?._fastKey || custHist[0]?._fastKey || '');
+      const phoneHist = (!isPosCourse && cleanCoursePhone && precomputedHistories.byPhone?.[cleanCoursePhone]) || [];
+      const histCount = idHist.length + noHist.length + (custHist ? custHist.length : 0) + (phoneHist ? phoneHist.length : 0);
+      const lastHistKey = idHist[0]?.id || noHist[0]?.id || custHist[0]?.id || phoneHist[0]?.id || (idHist[0]?._fastKey || noHist[0]?._fastKey || custHist[0]?._fastKey || phoneHist[0]?._fastKey || '');
 
       const cacheKey = `${course.id}_${course.updatedAt || ''}_${course['ครั้งที่ใช้'] || ''}_${course['คงเหลือ'] || ''}_${course['สถานะ'] || ''}_${course.isClosed ? '1' : '0'}_${course.paperUsedQty || ''}_${(course.claimedItems || []).length}_${cleanCourseNo}_${cleanCourseName}_${histCount}_${lastHistKey}`;
 
@@ -2555,9 +2563,14 @@ export default function App() {
       // ห้ามดึง col_16 (ชำระงวด2) จากคอร์สทั่วไปมาเป็นยอดเบิกเครดิตเด็ดขาด
       let finalBerqAmount = 0;
       if (initialCredit > 0) {
-        // 🌟 สำหรับคอร์สระบบเก่าที่มีวงเงินเครดิต: จับคู่ประวัติเบิกครีม/สินค้าที่ยังไม่ได้ผูกเลขคอร์ส (เช่น เบิกครีมวันแรกที่เปิดคอร์ส)
-        if (!isPosCourse && cleanCustomerName) {
-          const custPool = precomputedHistories.byCustomer[cleanCustomerName] || [];
+        // 🌟 สำหรับคอร์สระบบเก่าที่มีวงเงินเครดิต: จับคู่ประวัติเบิกครีม/สินค้าที่ยังไม่ได้ผูกเลขคอร์ส (ค้นทั้งชื่อและเบอร์โทร)
+        if (!isPosCourse && (cleanCustomerName || cleanCoursePhone)) {
+          const poolMap = new Map();
+          const pushPool = (arr) => (arr || []).forEach((h) => poolMap.set(getHistoryId(h), h));
+          if (cleanCustomerName) pushPool(precomputedHistories.byCustomer[cleanCustomerName]);
+          if (cleanCoursePhone && cleanCoursePhone.length >= 9) pushPool(precomputedHistories.byPhone?.[cleanCoursePhone]);
+          const custPool = Array.from(poolMap.values());
+
           const pTime = pDate ? pDate.getTime() - 24 * 60 * 60 * 1000 : 0;
           const expTime = expireDateObj ? expireDateObj.getTime() + 24 * 60 * 60 * 1000 : Infinity;
           let addedAny = false;
@@ -2569,8 +2582,9 @@ export default function App() {
             const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
             if (isUnpaidOrExcludedStatus(st)) return;
 
+            // ข้ามเฉพาะกรณีที่ระบุเลขอ้างอิงเป็นใบคอร์สอื่นอย่างชัดเจน (เช่น iriscourseXXXX หรือ icXXXX ที่ไม่ตรงกับใบนี้)
             const hRef = String(getFuzzyKey(h, ["เลขที่ใบคอส", "รหัสใบคอส", "อ้างอิง", "col_6"]) || '').replace(/\s+/g, '').toLowerCase();
-            if (hRef && hRef !== '-' && cleanCourseNo && hRef !== cleanCourseNo && !hRef.startsWith(cleanCourseNo)) return;
+            if (hRef && /^(iriscourse|ic)\d/i.test(hRef) && cleanCourseNo && hRef !== cleanCourseNo && !hRef.startsWith(cleanCourseNo)) return;
 
             const hRawProd = String(getFuzzyKey(h, ["สินค้า", "col_18", "รายการสินค้า", "รายการเบิก"]) || '').trim();
             if (!isRealProductRequisition(hRawProd) || isCourseOrServiceHistory(h, '', hRawProd)) return;
