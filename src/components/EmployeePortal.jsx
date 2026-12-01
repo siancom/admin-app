@@ -10,6 +10,7 @@ import { calculateEmployeeMonthlyPayroll, calculateServiceLogFee, calculateEmplo
 import { isExpensePaid } from './FinancialDashboard';
 import EmploymentContractModal from './EmploymentContractModal';
 import ClockOutSummaryModal from './ClockOutSummaryModal';
+import DailyInspirationCard from './DailyInspirationCard';
 
 export default function EmployeePortal({
   employee,
@@ -842,6 +843,7 @@ export default function EmployeePortal({
             {/* Dashboard / Clock In-Out — 🌟 พื้นที่ทำงานวันนี้: สถานะกะ + ปุ่มหลักปุ่มเดียวตามสถานะ */}
             {activeTab === 'dashboard' && (
                <div className="flex flex-col gap-6">
+                  <DailyInspirationCard employee={employee} />
                   <div className="bg-white p-4 md:p-6 rounded-3xl border border-slate-200 shadow-sm">
                      {/* Hero สถานะกะ */}
                      <div className={`rounded-2xl p-4 mb-4 border ${neverClockedInToday ? 'bg-slate-50 border-slate-200' : todayAtt?.clockOut ? (hasSubmittedEOD ? 'bg-blue-50 border-blue-100' : 'bg-amber-50 border-amber-100') : 'bg-emerald-50 border-emerald-200'}`}>
