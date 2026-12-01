@@ -144,7 +144,25 @@ export default function MemberCardViewModal({
     return displayItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
   }, [displayItems]);
 
-  const activeTotal = customer?.productAccumulatedAmount || calculatedTotal;
+  const activeTotal = Math.max(Number(customer?.productAccumulatedAmount || 0), calculatedTotal);
+  const tableItems = useMemo(() => {
+    const gap = activeTotal - calculatedTotal;
+    if (gap > 0) {
+      return [
+        ...displayItems,
+        {
+          id: 'course_product_set_row',
+          date: 'ชุดคอร์ส',
+          name: 'ชุดผลิตภัณฑ์ในคอร์สรักษา / เครดิตเบิกใช้',
+          amount: gap,
+          recorder: 'IRIS',
+          type: 'product',
+          isProduct: true,
+        },
+      ];
+    }
+    return displayItems;
+  }, [displayItems, activeTotal, calculatedTotal]);
   const vipTarget = 5000;
   const progressPercent = Math.min(100, Math.round((activeTotal / vipTarget) * 100));
   const remainingToVip = Math.max(0, vipTarget - activeTotal);
@@ -309,7 +327,7 @@ export default function MemberCardViewModal({
                     <CheckCircle size={13} /> ด้านหลังบัตร (ตารางสะสมยอดซื้อสินค้า)
                   </p>
                   <BackCardView 
-                    displayItems={displayItems}
+                    displayItems={tableItems}
                     activeTotal={activeTotal}
                     vipTarget={vipTarget}
                   />
@@ -332,7 +350,7 @@ export default function MemberCardViewModal({
                 >
                   {isFlipped ? (
                     <BackCardView 
-                      displayItems={displayItems}
+                      displayItems={tableItems}
                       activeTotal={activeTotal}
                       vipTarget={vipTarget}
                     />
@@ -385,7 +403,7 @@ export default function MemberCardViewModal({
                   )}
                 </span>
                 <span className="font-bold text-slate-400 shrink-0">
-                  {displayItems.length} รายการ
+                  {tableItems.length} รายการ
                 </span>
               </div>
             </div>

@@ -1924,7 +1924,23 @@ export default function App() {
         initialCredit = 0;
       }
 
-      // 🌟 คำนวณเครดิตที่ใช้ไป: เฉพาะคอร์สที่มีวงเงินเครดิตจริงเท่านั้น (initialCredit > 0)
+      // 🌟 คอร์สรักษา 9,500 / 12,900 (SET.B / SET.C) ที่ชำระครบแล้ว มาพร้อมชุดผลิตภัณฑ์ 5,000 บ. + สิทธิ์สะสมครบ 5,000 (VIP)
+      // กรณีข้อมูลระบบเก่าไม่ได้กรอก col_27 (initialCredit = 0) ให้นับยอดชุดผลิตภัณฑ์ 5,000 บ. เข้าสะสมยอดด้วย
+      const crsPayNote = String(getFuzzyKey(crs, ["หมายเหตุ", "ประเภทการชำระ", "col_14", "col_37"]) || '').trim();
+      const crsPending = parseNumber(getFuzzyKey(crs, ["ยอดค้างชำระ", "pending", "col_pending"]));
+      const isPaidFullSet = crsPending <= 0 && (
+        crsPayNote.includes('จ่ายเต็ม') ||
+        crsPayNote.includes('จ่ายครบ') ||
+        (coursePrice > 0 && parseNumber(getFuzzyKey(crs, ["ยอดชำระแล้วทั้งหมด", "ยอดจ่ายเต็ม", "col_21", "col_22"])) >= coursePrice)
+      );
+      const is5000ProductSetCourse =
+        cleanCourseName.includes('9500') ||
+        cleanCourseName.includes('12900') ||
+        cleanCourseName.includes('set.b') ||
+        cleanCourseName.includes('set.c') ||
+        (cleanCourseName.includes('คอสรักษา') && coursePrice >= 9500);
+
+      // 🌟 คำนวณเครดิตที่ใช้ไป: เฉพาะคอร์สที่มีวงเงินเครดิตจริงเท่านั้น (initialCredit > 0) หรือคอร์สรักษา 9,500/12,900 ที่จ่ายครบแล้ว
       // ห้ามดึงคอร์สรายครั้งทั่วไป (initialCredit = 0) และห้ามดึง col_16 (ชำระงวด2) มาคิดเป็นเครดิต
       let creditUsed = 0;
       if (initialCredit > 0) {
@@ -1940,6 +1956,8 @@ export default function App() {
           }
         }
         creditUsed = Math.min(initialCredit, Math.max(0, creditUsed));
+      } else if (is5000ProductSetCourse && isPaidFullSet) {
+        creditUsed = 5000;
       }
 
       if (creditUsed > 0) {
