@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { ADMIN_FEATURE_GROUPS } from '../App';
 import { DEFAULT_BOOKING_CONFIG, calculateBookingDuration } from '../utils/bookingConfig';
+import TieredCommissionSettingsCard from './TieredCommissionSettingsCard';
 
 // ─────────────────────────────────────────────
 // SettingsPage — หน้าตั้งค่าระบบ (แยกจาก App.jsx)
@@ -1458,6 +1459,9 @@ export default function SettingsPage({
             </div>
           </form>
         </div>
+
+        {/* 🏆 ตั้งค่าค่าคอมมิชชันคอร์สแบบขั้นบันได */}
+        <TieredCommissionSettingsCard appSettings={appSettings} showToast={showToast} />
 
         {/* ข้อมูลระบบฐานข้อมูล (Firebase) */}
         <div className="bg-white p-6 sm:p-8 rounded-[32px] shadow-sm border border-gray-100">

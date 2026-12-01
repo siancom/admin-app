@@ -11,6 +11,7 @@ import { isExpensePaid } from './FinancialDashboard';
 import EmploymentContractModal from './EmploymentContractModal';
 import ClockOutSummaryModal from './ClockOutSummaryModal';
 import DailyInspirationCard from './DailyInspirationCard';
+import TieredCommissionProgressCard from './TieredCommissionProgressCard';
 
 export default function EmployeePortal({
   employee,
@@ -237,17 +238,19 @@ export default function EmployeePortal({
         localOverrides,
         masterCourses,
         courses,
-        orders
+        orders,
+        appSettings
      });
-  }, [histories, serviceLogs, advancePayments, attendance, leaves, employee, payrollMonth, localOverrides, masterCourses, courses, orders]);
+  }, [histories, serviceLogs, advancePayments, attendance, leaves, employee, payrollMonth, localOverrides, masterCourses, courses, orders, appSettings]);
 
   const commissionDetails = useMemo(() => {
     return calculateEmployeeCommissionDetails(employee, payrollMonth, {
       histories,
       orders,
-      masterCourses
+      masterCourses,
+      tieredCourseCommission: appSettings?.tieredCourseCommission || null
     });
-  }, [employee, payrollMonth, histories, orders, masterCourses]);
+  }, [employee, payrollMonth, histories, orders, masterCourses, appSettings]);
 
   const myFilteredServiceLogs = useMemo(() => {
     return (serviceLogs || [])
@@ -844,6 +847,10 @@ export default function EmployeePortal({
             {activeTab === 'dashboard' && (
                <div className="flex flex-col gap-6">
                   <DailyInspirationCard employee={employee} />
+                  <TieredCommissionProgressCard
+                     courseTierInfo={commissionDetails?.courseTierInfo}
+                     onOpenIncome={() => setActiveTab('income')}
+                  />
                   <div className="bg-white p-4 md:p-6 rounded-3xl border border-slate-200 shadow-sm">
                      {/* Hero สถานะกะ */}
                      <div className={`rounded-2xl p-4 mb-4 border ${neverClockedInToday ? 'bg-slate-50 border-slate-200' : todayAtt?.clockOut ? (hasSubmittedEOD ? 'bg-blue-50 border-blue-100' : 'bg-amber-50 border-amber-100') : 'bg-emerald-50 border-emerald-200'}`}>

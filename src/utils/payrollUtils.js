@@ -2,6 +2,105 @@ import { getFuzzyKey } from './fuzzy';
 import { parseNumber, parseQty, getLocalYYYYMMDD } from './parse';
 import { isInPayrollMonth, getOrderStatus } from './dateUtils';
 
+export const DEFAULT_TIERED_COURSE_COMMISSION = {
+  enabled: true,
+  mode: 'progressive', // 'progressive' (ขั้นบันไดสะสม) | 'retroactive' (เหมารวมทุกบาท)
+  tiers: [
+    { min: 0, max: 50000, rate: 3 },
+    { min: 50000, max: 100000, rate: 5 },
+    { min: 100000, max: 150000, rate: 7 },
+    { min: 150000, max: null, rate: 10 },
+  ],
+};
+
+/**
+ * คำนวณค่าคอมมิชชันแบบขั้นบันได (Progressive หรือ Retroactive) พร้อมข้อมูลแถบความคืบหน้า
+ */
+export function calculateTieredCommission(salesAmount, rawConfig = DEFAULT_TIERED_COURSE_COMMISSION) {
+  const cfg = {
+    ...DEFAULT_TIERED_COURSE_COMMISSION,
+    ...(rawConfig || {}),
+  };
+  const sales = Math.max(0, Number(salesAmount) || 0);
+  const rawTiers = Array.isArray(cfg.tiers) && cfg.tiers.length > 0
+    ? cfg.tiers
+    : DEFAULT_TIERED_COURSE_COMMISSION.tiers;
+
+  const tiers = rawTiers
+    .map((t) => ({
+      min: Math.max(0, Number(t.min) || 0),
+      max: t.max === null || t.max === '' || t.max === undefined ? null : Math.max(0, Number(t.max) || 0),
+      rate: Math.max(0, Number(t.rate) || 0),
+    }))
+    .sort((a, b) => a.min - b.min);
+
+  let currentTierIndex = 0;
+  for (let i = 0; i < tiers.length; i += 1) {
+    if (sales >= tiers[i].min) {
+      currentTierIndex = i;
+    }
+  }
+  const currentTier = tiers[currentTierIndex] || tiers[0];
+  const nextTier = tiers[currentTierIndex + 1] || null;
+
+  const breakdown = [];
+  let totalCommission = 0;
+
+  if (cfg.mode === 'retroactive') {
+    const rate = currentTier?.rate || 0;
+    totalCommission = sales * (rate / 100);
+    tiers.forEach((t, idx) => {
+      breakdown.push({
+        index: idx,
+        min: t.min,
+        max: t.max,
+        rate: t.rate,
+        taxableAmount: idx === currentTierIndex ? sales : 0,
+        commission: idx === currentTierIndex ? Math.ceil(totalCommission) : 0,
+        isActive: idx === currentTierIndex,
+      });
+    });
+  } else {
+    // Progressive (ขั้นบันไดสะสม — คิด % สูงขึ้นเฉพาะส่วนที่เกินแต่ละขั้น)
+    tiers.forEach((t, idx) => {
+      const upper = t.max !== null ? t.max : Infinity;
+      const taxable = sales > t.min ? Math.max(0, Math.min(sales, upper) - t.min) : 0;
+      const comm = taxable * (t.rate / 100);
+      totalCommission += comm;
+      breakdown.push({
+        index: idx,
+        min: t.min,
+        max: t.max,
+        rate: t.rate,
+        taxableAmount: Math.round(taxable),
+        commission: Math.ceil(comm),
+        isActive: idx === currentTierIndex,
+      });
+    });
+  }
+
+  const amountToNextTier = nextTier ? Math.max(0, Math.ceil(nextTier.min - sales)) : 0;
+  const tierSpan = nextTier ? Math.max(1, nextTier.min - currentTier.min) : 1;
+  const progressPercent = nextTier
+    ? Math.min(100, Math.max(0, Math.round(((sales - currentTier.min) / tierSpan) * 100)))
+    : 100;
+
+  return {
+    enabled: cfg.enabled !== false,
+    mode: cfg.mode === 'retroactive' ? 'retroactive' : 'progressive',
+    sales: Math.round(sales),
+    totalCommission: Math.ceil(totalCommission),
+    effectiveRate: sales > 0 ? Number(((totalCommission / sales) * 100).toFixed(2)) : (currentTier?.rate || 0),
+    currentTierIndex,
+    currentTier,
+    nextTier,
+    amountToNextTier,
+    progressPercent,
+    tiers,
+    breakdown,
+  };
+}
+
 export function isHistoryValidForCommission(h) {
   if (!h || h.isCancelled) return false;
   const st = String(getFuzzyKey(h, ['สถานะ', 'status', 'col_7', 'col_8', 'col_9', 'col_22']) || '').trim().toLowerCase();
@@ -55,7 +154,7 @@ export function calculateServiceLogFee(s) {
 /**
  * Returns itemized lists of product commission items and course commission items for an employee.
  */
-export function calculateEmployeeCommissionDetails(emp, payrollMonth, { histories = [], orders = [], masterCourses = [] } = {}) {
+export function calculateEmployeeCommissionDetails(emp, payrollMonth, { histories = [], orders = [], masterCourses = [], tieredCourseCommission = null } = {}) {
   if (!emp) {
     return {
       productItems: [],
@@ -389,11 +488,22 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
     }
   });
 
+  const tierCfg = tieredCourseCommission || DEFAULT_TIERED_COURSE_COMMISSION;
+  let courseTierInfo = null;
+  let finalCourseCommission = Math.ceil(totalCourseCommission);
+
+  if (tierCfg && tierCfg.enabled !== false) {
+    courseTierInfo = calculateTieredCommission(totalCourseSales, tierCfg);
+    finalCourseCommission = courseTierInfo.totalCommission;
+  }
+
   return {
     productItems,
     courseItems,
     totalProductCommission: Math.ceil(totalProductCommission),
-    totalCourseCommission: Math.ceil(totalCourseCommission),
+    totalCourseCommission: finalCourseCommission,
+    flatCourseCommission: Math.ceil(totalCourseCommission),
+    courseTierInfo,
     totalProductSales: Math.round(totalProductSales),
     totalCourseSales: Math.round(totalCourseSales),
   };
@@ -417,6 +527,7 @@ export function calculateEmployeeMonthlyPayroll(
     masterCourses = [],
     courses = [],
     orders = [],
+    appSettings = null,
   } = {}
 ) {
   if (!emp) return null;
@@ -435,7 +546,8 @@ export function calculateEmployeeMonthlyPayroll(
   const commDetails = calculateEmployeeCommissionDetails(emp, payrollMonth, {
     histories,
     orders,
-    masterCourses
+    masterCourses,
+    tieredCourseCommission: appSettings?.tieredCourseCommission || null,
   });
   const rawProductCommission = commDetails.totalProductCommission;
   const rawCourseCommission = commDetails.totalCourseCommission;
@@ -716,6 +828,7 @@ export function calculateEmployeeMonthlyPayroll(
     pendingDebtCourses,
     pendingDebtOrders,
     commissionDetails: commDetails,
+    courseTierInfo: commDetails.courseTierInfo,
     productItems: commDetails.productItems,
     courseItems: commDetails.courseItems,
     autoRawBaseSalary: rawBaseSalary,

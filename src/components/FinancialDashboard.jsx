@@ -894,7 +894,8 @@ export default function FinancialDashboard({ orders = [], dailySales = [], appSe
            leaves,
            masterCourses,
            courses,
-           orders
+           orders,
+           appSettings
         });
         totalBase += p.baseSalary;
         totalComm += p.totalCommission;
@@ -940,7 +941,8 @@ export default function FinancialDashboard({ orders = [], dailySales = [], appSe
       leaves,
       masterCourses,
       courses,
-      orders
+      orders,
+      appSettings
     });
     
     const parts = [
@@ -2624,7 +2626,8 @@ export default function FinancialDashboard({ orders = [], dailySales = [], appSe
                                   leaves,
                                   masterCourses,
                                   courses,
-                                  orders
+                                  orders,
+                                  appSettings
                                });
                                return (
                                <button 

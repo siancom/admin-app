@@ -459,10 +459,11 @@ export default function EmployeeDashboard({ employees = [], attendance = [], his
         leaves,
         masterCourses,
         courses,
-        orders
+        orders,
+        appSettings
       })
     );
-  }, [filteredEmployees, payrollMonth, histories, serviceLogs, advancePayments, attendance, leaves, masterCourses, courses, orders]);
+  }, [filteredEmployees, payrollMonth, histories, serviceLogs, advancePayments, attendance, leaves, masterCourses, courses, orders, appSettings]);
   const attendanceHistoryData = getAttendanceHistory();
 
   return (
