@@ -10679,6 +10679,7 @@ const flexMessage = {
               bookings={bookings} 
               storeHolidays={storeHolidays} 
               branches={branches} 
+              customers={customers}
               onSelectBooking={setBookingTicket}
             />
           )}

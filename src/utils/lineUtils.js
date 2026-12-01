@@ -461,3 +461,90 @@ export const sendRewardLineNotification = async (rewardName, pointsUsed, type, l
     };
     await sendToProxy(flexMessage);
 };
+
+// 8. Send Real-Time Available Booking Slots Flex Message to a Customer via LINE
+export const sendAvailableSlotsLineNotification = async (lineUid, dateStr, thaiDateLabel, branchSummaries = []) => {
+    if (!lineUid || String(lineUid).includes('mock') || !branchSummaries.length) return false;
+    const LIFF_BASE = 'https://liff.line.me/1657901378-jqDBnplK';
+
+    const bubbles = branchSummaries.slice(0, 10).map((br) => {
+        const cleanBranch = String(br.branchName || '').replace(/^สาขา/, '').trim();
+        const bookingUrl = `${LIFF_BASE}?page=booking&branch=${encodeURIComponent(cleanBranch)}&date=${encodeURIComponent(dateStr)}`;
+        const availableSlots = (br.slots || []).filter((s) => !s.isPassed && s.remaining > 0);
+        const bodyContents = [];
+
+        if (br.isHoliday) {
+            bodyContents.push({
+                type: 'box', layout: 'vertical', backgroundColor: '#fef2f2', cornerRadius: '12px', paddingAll: '16px',
+                contents: [
+                    { type: 'text', text: '🔴 ร้านหยุดให้บริการในวันนี้', color: '#dc2626', weight: 'bold', size: 'sm', align: 'center' }
+                ]
+            });
+        } else if (availableSlots.length === 0) {
+            bodyContents.push({
+                type: 'box', layout: 'vertical', backgroundColor: '#f8fafc', cornerRadius: '12px', paddingAll: '16px',
+                contents: [
+                    { type: 'text', text: '😔 คิวว่างวันนี้เต็มหมดแล้วค่ะ', color: '#475569', weight: 'bold', size: 'sm', align: 'center' }
+                ]
+            });
+        } else {
+            bodyContents.push({
+                type: 'text',
+                text: `🟢 ว่าง ${availableSlots.length} รอบเวลา (แตะเวลาเพื่อจองทันที)`,
+                size: 'xs', color: '#0f766e', weight: 'bold'
+            });
+            for (let i = 0; i < availableSlots.length; i += 3) {
+                const chunk = availableSlots.slice(i, i + 3);
+                const rowItems = chunk.map((slot) => ({
+                    type: 'box', layout: 'vertical', flex: 1,
+                    backgroundColor: '#ecfdf5', borderColor: '#6ee7b7', borderWidth: '1px',
+                    cornerRadius: '10px', paddingAll: '6px', alignItems: 'center',
+                    action: {
+                        type: 'uri',
+                        label: `จอง ${slot.time}`,
+                        uri: `${bookingUrl}&time=${encodeURIComponent(slot.time)}`
+                    },
+                    contents: [
+                        { type: 'text', text: slot.time, size: 'sm', weight: 'bold', color: '#065f46', align: 'center' },
+                        { type: 'text', text: `ว่าง ${slot.remaining}`, size: 'xxs', color: '#059669', align: 'center' }
+                    ]
+                }));
+                while (rowItems.length < 3) {
+                    rowItems.push({ type: 'box', layout: 'vertical', flex: 1, contents: [{ type: 'filler' }] });
+                }
+                bodyContents.push({ type: 'box', layout: 'horizontal', spacing: 'sm', margin: 'sm', contents: rowItems });
+            }
+        }
+
+        return {
+            type: 'bubble',
+            size: 'mega',
+            header: {
+                type: 'box', layout: 'vertical', backgroundColor: '#0d9488', paddingAll: '14px',
+                contents: [
+                    { type: 'text', text: `📅 คิวว่าง สาขา${cleanBranch}`, color: '#ffffff', weight: 'bold', size: 'md' },
+                    { type: 'text', text: thaiDateLabel || dateStr, color: '#ccfbf1', size: 'xs', margin: 'xs' }
+                ]
+            },
+            body: { type: 'box', layout: 'vertical', paddingAll: '14px', contents: bodyContents },
+            footer: {
+                type: 'box', layout: 'vertical', paddingAll: '12px',
+                contents: [{
+                    type: 'button', style: 'primary', color: '#0d9488', height: 'sm',
+                    action: { type: 'uri', label: `จองคิวสาขา${cleanBranch}`, uri: bookingUrl }
+                }]
+            }
+        };
+    });
+
+    const flexMessage = {
+        to: lineUid,
+        messages: [{
+            type: 'flex',
+            altText: `ตารางคิวว่าง ${thaiDateLabel || dateStr}`,
+            contents: bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles }
+        }]
+    };
+    await sendToProxy(flexMessage);
+    return true;
+};

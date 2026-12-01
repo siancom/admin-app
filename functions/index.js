@@ -1003,3 +1003,354 @@ ${shopCatalogJson}
     res.status(500).json({ status: false, error: err.message || 'AI processing failed' });
   }
 });
+
+// ============================================================================
+// 📅 LINE OA Webhook — ตอบกลับสล็อตคิวว่างแบบเรียลไทม์ (Flex Message + Quick Reply)
+// URL: https://asia-southeast1-iris-clinic-app.cloudfunctions.net/lineWebhook
+// ============================================================================
+const WEBHOOK_LINE_TOKEN = 'ZETupyqjlJyWxas+yaTBSDuGIkZKAwd8B6bWsZhmqfC+A00I/9LfZm8fSu31l8buhDOZbJhCivLyWiTVsxCZvOmAB0wmAYf4Q+t2jad/G1ZIzmnfo66k79bG6W9QQJIZcJxWuPEj9K5QAQKlVlXSbgdB04t89/1O/w1cDnyilFU=';
+const LIFF_BOOKING_BASE_URL = 'https://liff.line.me/1657901378-jqDBnplK';
+const CLINIC_TIME_SLOTS = [
+  '11:30', '12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30',
+  '16:00', '16:30', '17:00', '17:30', '18:00', '18:30', '19:00', '19:30', '20:00'
+];
+const CANCELLED_BOOKING_STATUSES = ['ยกเลิก', 'ยกเลิกโดยลูกค้า', 'ยกเลิกฉุกเฉิน'];
+
+function getBangkokNow() {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000);
+}
+
+function formatYYYYMMDD(utcDate) {
+  const y = utcDate.getUTCFullYear();
+  const m = String(utcDate.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(utcDate.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysBangkok(baseDate, offsetDays) {
+  const d = new Date(baseDate.getTime() + offsetDays * 24 * 60 * 60 * 1000);
+  return formatYYYYMMDD(d);
+}
+
+function formatThaiDateShort(dateStr) {
+  const [y, m, d] = String(dateStr || '').split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  const thaiDays = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.'];
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayName = thaiDays[dt.getUTCDay()];
+  return `${dayName} ${d} ${thaiMonths[m - 1]} ${y + 543}`;
+}
+
+function parseSlotRequestFromText(rawText, activeBranches) {
+  const text = String(rawText || '').trim();
+  const lower = text.toLowerCase();
+
+  // Trigger only on availability / booking slot keywords so normal admin chat is untouched
+  const isSlotIntent = /(คิวว่าง|เช็คคิว|เช็กคิว|ว่างไหม|ว่างมั้ย|ว่างมั๊ย|มีคิว|ดูคิว|ตารางคิว|รอบว่าง|เวลาว่าง|คิววันนี้|คิวพรุ่งนี้|จองคิว)/.test(lower);
+  if (!isSlotIntent) return null;
+
+  const bkkNow = getBangkokNow();
+  let dateStr = formatYYYYMMDD(bkkNow);
+
+  if (lower.includes('มะรืน')) {
+    dateStr = addDaysBangkok(bkkNow, 2);
+  } else if (lower.includes('พรุ่งนี้')) {
+    dateStr = addDaysBangkok(bkkNow, 1);
+  } else {
+    const dmMatch = text.match(/(\d{1,2})\s*[/.-]\s*(\d{1,2})(?:\s*[/.-]\s*(\d{2,4}))?/);
+    if (dmMatch) {
+      const dd = Math.min(31, Math.max(1, parseInt(dmMatch[1], 10)));
+      const mm = Math.min(12, Math.max(1, parseInt(dmMatch[2], 10)));
+      let yy = dmMatch[3] ? parseInt(dmMatch[3], 10) : bkkNow.getUTCFullYear();
+      if (yy > 2500) yy -= 543;
+      else if (yy < 100) yy += 2000;
+      dateStr = `${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    }
+  }
+
+  let requestedBranch = 'all';
+  for (const bName of activeBranches) {
+    const clean = String(bName || '').replace(/^สาขา/, '').trim();
+    if (clean && lower.includes(clean.toLowerCase())) {
+      requestedBranch = clean;
+      break;
+    }
+  }
+
+  return { dateStr, branch: requestedBranch };
+}
+
+function isBranchHoliday(holidays, dateStr, cleanBranch) {
+  return holidays.some((h) => {
+    const matchesDate = h.date === dateStr || h.id === dateStr || (typeof h.id === 'string' && h.id.startsWith(`${dateStr}_`));
+    if (!matchesDate) return false;
+    if (h.branch === 'all' || (Array.isArray(h.branches) && h.branches.includes('all'))) return true;
+    if (!h.branch && (!h.branches || h.branches.length === 0)) return true;
+    const list = Array.isArray(h.branches) && h.branches.length > 0 ? h.branches : (h.branch ? [h.branch] : []);
+    return list.some((b) => String(b || '').replace(/^สาขา/, '').trim() === cleanBranch);
+  });
+}
+
+function buildBranchSlotBubble({ branchName, dateStr, isHoliday, slots }) {
+  const cleanBranch = String(branchName || '').replace(/^สาขา/, '').trim();
+  const thaiDate = formatThaiDateShort(dateStr);
+  const bookingUrl = `${LIFF_BOOKING_BASE_URL}?page=booking&branch=${encodeURIComponent(cleanBranch)}&date=${encodeURIComponent(dateStr)}`;
+
+  const availableSlots = slots.filter((s) => !s.isPassed && s.remaining > 0);
+  const bodyContents = [];
+
+  if (isHoliday) {
+    bodyContents.push({
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#fef2f2',
+      cornerRadius: '12px',
+      paddingAll: '16px',
+      contents: [
+        { type: 'text', text: '🔴 ร้านหยุดให้บริการในวันนี้', color: '#dc2626', weight: 'bold', size: 'sm', align: 'center' },
+        { type: 'text', text: 'สามารถกดเลือกดูคิววันถัดไปด้านล่างได้เลยค่ะ', color: '#64748b', size: 'xs', align: 'center', margin: 'sm', wrap: true }
+      ]
+    });
+  } else if (availableSlots.length === 0) {
+    bodyContents.push({
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#f8fafc',
+      cornerRadius: '12px',
+      paddingAll: '16px',
+      contents: [
+        { type: 'text', text: '😔 คิวว่างวันนี้เต็มหมดแล้วค่ะ', color: '#475569', weight: 'bold', size: 'sm', align: 'center' },
+        { type: 'text', text: 'กดดูคิวพรุ่งนี้หรือวันถัดไปด้านล่างได้เลยนะคะ', color: '#94a3b8', size: 'xs', align: 'center', margin: 'sm', wrap: true }
+      ]
+    });
+  } else {
+    bodyContents.push({
+      type: 'text',
+      text: `🟢 ว่าง ${availableSlots.length} รอบเวลา (แตะเวลาเพื่อจองทันที)`,
+      size: 'xs',
+      color: '#0f766e',
+      weight: 'bold',
+      margin: 'none'
+    });
+
+    // Build 3-column rows of clickable available slot pills
+    const rows = [];
+    for (let i = 0; i < availableSlots.length; i += 3) {
+      const chunk = availableSlots.slice(i, i + 3);
+      const rowItems = chunk.map((slot) => ({
+        type: 'box',
+        layout: 'vertical',
+        flex: 1,
+        backgroundColor: '#ecfdf5',
+        borderColor: '#6ee7b7',
+        borderWidth: '1px',
+        cornerRadius: '10px',
+        paddingAll: '6px',
+        alignItems: 'center',
+        action: {
+          type: 'uri',
+          label: `จอง ${slot.time}`,
+          uri: `${bookingUrl}&time=${encodeURIComponent(slot.time)}`
+        },
+        contents: [
+          { type: 'text', text: slot.time, size: 'sm', weight: 'bold', color: '#065f46', align: 'center' },
+          { type: 'text', text: `ว่าง ${slot.remaining}`, size: 'xxs', color: '#059669', align: 'center' }
+        ]
+      }));
+      while (rowItems.length < 3) {
+        rowItems.push({ type: 'box', layout: 'vertical', flex: 1, contents: [{ type: 'filler' }] });
+      }
+      rows.push({
+        type: 'box',
+        layout: 'horizontal',
+        spacing: 'sm',
+        margin: 'sm',
+        contents: rowItems
+      });
+    }
+    bodyContents.push(...rows);
+  }
+
+  return {
+    type: 'bubble',
+    size: 'mega',
+    header: {
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#0d9488',
+      paddingAll: '14px',
+      contents: [
+        { type: 'text', text: `📅 คิวว่าง สาขา${cleanBranch}`, color: '#ffffff', weight: 'bold', size: 'md' },
+        { type: 'text', text: thaiDate, color: '#ccfbf1', size: 'xs', margin: 'xs' }
+      ]
+    },
+    body: {
+      type: 'box',
+      layout: 'vertical',
+      paddingAll: '14px',
+      contents: bodyContents
+    },
+    footer: {
+      type: 'box',
+      layout: 'vertical',
+      paddingAll: '12px',
+      contents: [
+        {
+          type: 'button',
+          style: 'primary',
+          color: '#0d9488',
+          height: 'sm',
+          action: {
+            type: 'uri',
+            label: `จองคิวสาขา${cleanBranch}`,
+            uri: bookingUrl
+          }
+        }
+      ]
+    }
+  };
+}
+
+exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
+  if (req.method === 'GET') {
+    return res.status(200).send('Iris Clinic LINE Webhook OK');
+  }
+  if (req.method !== 'POST') {
+    return res.status(405).send('Method Not Allowed');
+  }
+
+  const events = Array.isArray(req.body?.events) ? req.body.events : [];
+  if (events.length === 0) {
+    // LINE Developers Console verification ping
+    return res.status(200).json({ ok: true });
+  }
+
+  try {
+    const db = getFirestore('iris-care');
+
+    // Load active branches once per request
+    const [branchesSnap, configSnap, holidaysSnap] = await Promise.all([
+      db.collection('branches').get(),
+      db.collection('config').doc('booking').get().catch(() => null),
+      db.collection('store_holidays').get().catch(() => null)
+    ]);
+
+    const activeBranches = branchesSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((b) => !b.isMaintenance && (b.name || b.id))
+      .map((b) => String(b.name || b.id).replace(/^สาขา/, '').trim());
+    const branchList = activeBranches.length > 0 ? activeBranches : ['เฉวง', 'บ่อผุด'];
+    const bookingConfig = configSnap && configSnap.exists ? configSnap.data() : {};
+    const baseCap = Number(bookingConfig.maxConcurrentBookings || 2);
+    const extraSlotOverrides = bookingConfig.extraSlotOverrides || {};
+    const holidays = holidaysSnap ? holidaysSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+
+    for (const event of events) {
+      if (!event.replyToken) continue;
+
+      let parsedReq = null;
+      if (event.type === 'message' && event.message?.type === 'text') {
+        parsedReq = parseSlotRequestFromText(event.message.text, branchList);
+      } else if (event.type === 'postback' && typeof event.postback?.data === 'string') {
+        const params = new URLSearchParams(event.postback.data);
+        if (params.get('action') === 'check_slots') {
+          parsedReq = {
+            dateStr: params.get('date') || formatYYYYMMDD(getBangkokNow()),
+            branch: params.get('branch') || 'all'
+          };
+        }
+      }
+
+      if (!parsedReq) continue;
+
+      const { dateStr, branch } = parsedReq;
+      const targetBranches = branch !== 'all' && branchList.includes(branch) ? [branch] : branchList;
+
+      // Query bookings for this date
+      const bookingsSnap = await db.collection('bookings').where('date', '==', dateStr).get();
+      const dayBookings = bookingsSnap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((b) => !CANCELLED_BOOKING_STATUSES.includes(b.status));
+
+      const bkkNow = getBangkokNow();
+      const todayStr = formatYYYYMMDD(bkkNow);
+      const nowMinutes = bkkNow.getUTCHours() * 60 + bkkNow.getUTCMinutes();
+
+      const bubbles = targetBranches.slice(0, 10).map((bName) => {
+        const cleanBranch = String(bName).replace(/^สาขา/, '').trim();
+        const holiday = isBranchHoliday(holidays, dateStr, cleanBranch);
+        const slots = CLINIC_TIME_SLOTS.map((slotTime) => {
+          const [sh, sm] = slotTime.split(':').map(Number);
+          const slotMinutes = sh * 60 + sm;
+          const isPassed = dateStr === todayStr && slotMinutes <= nowMinutes + 15;
+          const extra = Number(extraSlotOverrides[`${dateStr}_${cleanBranch}_${slotTime}`] || 0);
+          const totalCap = baseCap + extra;
+          const bookedCount = dayBookings.filter((b) => {
+            const bBranch = String(b.branch || '').replace(/^สาขา/, '').trim();
+            const matchesBranch = bBranch === cleanBranch;
+            const matchesTime = b.time === slotTime || (typeof b.time === 'string' && b.time.startsWith(slotTime));
+            return matchesBranch && matchesTime;
+          }).length;
+          return {
+            time: slotTime,
+            totalCap,
+            bookedCount,
+            remaining: Math.max(0, totalCap - bookedCount),
+            isPassed
+          };
+        });
+        return buildBranchSlotBubble({ branchName: cleanBranch, dateStr, isHoliday: holiday, slots });
+      });
+
+      const tomorrowStr = addDaysBangkok(bkkNow, 1);
+      const dayAfterStr = addDaysBangkok(bkkNow, 2);
+
+      const quickReplyItems = [
+        { type: 'action', action: { type: 'postback', label: '📅 คิววันนี้', data: `action=check_slots&date=${todayStr}&branch=all`, displayText: 'ดูคิวว่างวันนี้' } },
+        { type: 'action', action: { type: 'postback', label: '📅 คิวพรุ่งนี้', data: `action=check_slots&date=${tomorrowStr}&branch=all`, displayText: 'ดูคิวว่างพรุ่งนี้' } },
+        { type: 'action', action: { type: 'postback', label: '📅 คิวมะรืน', data: `action=check_slots&date=${dayAfterStr}&branch=all`, displayText: 'ดูคิวว่างมะรืน' } },
+        ...branchList.slice(0, 4).map((bName) => ({
+          type: 'action',
+          action: {
+            type: 'postback',
+            label: `📍 สาขา${bName}`,
+            data: `action=check_slots&date=${dateStr}&branch=${encodeURIComponent(bName)}`,
+            displayText: `ดูคิวว่างสาขา${bName}`
+          }
+        }))
+      ];
+
+      const flexContents = bubbles.length === 1 ? bubbles[0] : { type: 'carousel', contents: bubbles };
+      const replyPayload = {
+        replyToken: event.replyToken,
+        messages: [
+          {
+            type: 'flex',
+            altText: `ตารางคิวว่าง ${formatThaiDateShort(dateStr)}`,
+            contents: flexContents,
+            quickReply: { items: quickReplyItems }
+          }
+        ]
+      };
+
+      const lineRes = await fetch('https://api.line.me/v2/bot/message/reply', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${WEBHOOK_LINE_TOKEN}`
+        },
+        body: JSON.stringify(replyPayload)
+      });
+      if (!lineRes.ok) {
+        const errText = await lineRes.text();
+        console.error('LINE reply error:', lineRes.status, errText);
+      }
+    }
+
+    res.status(200).json({ ok: true });
+  } catch (err) {
+    console.error('lineWebhook error:', err);
+    res.status(200).json({ ok: false, error: err.message });
+  }
+});

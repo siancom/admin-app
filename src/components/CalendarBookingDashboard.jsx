@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar, CalendarPlus, CheckCircle, Clock, X, Info, AlertCircle, Plus, Minus, Zap, Users } from 'lucide-react';
+import { Calendar, CalendarPlus, CheckCircle, Clock, X, Info, AlertCircle, Plus, Minus, Zap, Users, Share2 } from 'lucide-react';
 import { getDocRef } from '../config/firebase';
 import { deleteDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { getLocalYYYYMMDD, normalizeBranchName } from '../utils/parse';
 import { getSafeDateTime, getBookingStatus } from '../utils/dateUtils';
 import BookingCountdown from './BookingCountdown';
+import ShareSlotsModal from './ShareSlotsModal';
 import { DEFAULT_BOOKING_CONFIG } from '../utils/bookingConfig';
 
 const CLINIC_TIME_SLOTS = [
@@ -16,6 +17,7 @@ export default function CalendarBookingDashboard({
     bookings = [], 
     storeHolidays = [],
     branches = [],
+    customers = [],
     onSelectBooking
 }) {
     const [currentMonth, setCurrentMonth] = useState(new Date());
@@ -25,6 +27,7 @@ export default function CalendarBookingDashboard({
     const [selectedHolidayBranch, setSelectedHolidayBranch] = useState('all');
     const [bookingConfig, setBookingConfig] = useState(DEFAULT_BOOKING_CONFIG);
     const [extraSlotBranch, setExtraSlotBranch] = useState('all');
+    const [shareSlotsDate, setShareSlotsDate] = useState(null);
 
     useEffect(() => {
         const unsub = onSnapshot(getDocRef('config', 'booking'), (snap) => {
@@ -173,6 +176,14 @@ export default function CalendarBookingDashboard({
                             <option key={b.id || b.name} value={b.name}>{b.name}</option>
                         ))}
                     </select>
+                    <button
+                        type="button"
+                        onClick={() => setShareSlotsDate(getLocalYYYYMMDD())}
+                        className="px-3.5 py-2 rounded-xl font-bold text-sm bg-teal-600 hover:bg-teal-700 text-white shadow-sm flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+                        title="คัดลอกตารางคิวว่างส่งในแชต หรือส่งเข้า LINE ลูกค้า"
+                    >
+                        <Share2 size={15} /> แชร์คิวว่าง
+                    </button>
                 </div>
                 <div className="flex items-center gap-2 sm:gap-4 w-full sm:w-auto justify-between sm:justify-end">
                     <button onClick={handlePrevMonth} className="px-4 py-2 border rounded-xl font-bold bg-white hover:bg-slate-50">เดือนก่อนหน้า</button>
@@ -253,12 +264,21 @@ export default function CalendarBookingDashboard({
                 return (
                     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[200] flex items-center justify-center p-4">
                         <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[80vh] overflow-hidden flex flex-col shadow-2xl">
-                            <div className="p-6 border-b flex justify-between items-center bg-slate-50">
+                            <div className="p-6 border-b flex justify-between items-center gap-2 bg-slate-50">
                                 <h3 className="text-xl font-black text-slate-800 flex items-center gap-2">
                                     <CalendarPlus className="text-indigo-500"/>
                                     ข้อมูลวันที่ {new Date(`${selectedDate}T00:00:00`).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric'})}
                                 </h3>
-                                <button onClick={() => setSelectedDate(null)} className="p-2 hover:bg-slate-200 rounded-full text-slate-500"><X size={20}/></button>
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShareSlotsDate(selectedDate)}
+                                        className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center gap-1 shadow-xs cursor-pointer"
+                                    >
+                                        <Share2 size={13} /> ส่งคิวว่างวันนี้
+                                    </button>
+                                    <button onClick={() => setSelectedDate(null)} className="p-2 hover:bg-slate-200 rounded-full text-slate-500"><X size={20}/></button>
+                                </div>
                             </div>
                             
                             <div className="p-6 overflow-y-auto flex-1">
@@ -469,6 +489,18 @@ export default function CalendarBookingDashboard({
                     </div>
                 );
             })()}
+
+            <ShareSlotsModal
+                isOpen={Boolean(shareSlotsDate)}
+                initialDate={shareSlotsDate}
+                initialBranch={selectedBranch}
+                bookings={bookings}
+                storeHolidays={storeHolidays}
+                branches={branches}
+                bookingConfig={bookingConfig}
+                customers={customers}
+                onClose={() => setShareSlotsDate(null)}
+            />
         </div>
     );
 }
