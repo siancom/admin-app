@@ -9967,8 +9967,11 @@ const flexMessage = {
                                                               </span>
                                                           )}
                                                           {remainQty > 0 ? (
-                                                              <span className="font-black text-indigo-600 whitespace-nowrap bg-white px-1.5 py-0.5 rounded-md border border-indigo-100 shadow-2xs text-[10px]">
-                                                                  {totalQty > 0 ? `เหลือ ${remainQty}/${totalQty} ครั้ง` : `เหลือ ${remainQty} ครั้ง`}
+                                                              <span className="whitespace-nowrap bg-white px-2 py-0.5 rounded-md border border-emerald-200/80 shadow-2xs inline-flex items-baseline gap-0.5">
+                                                                  <span className="text-[9.5px] font-bold text-slate-500">เหลือ</span>
+                                                                  <span className={`text-xs font-black ${remainQty === 1 ? 'text-amber-600' : 'text-emerald-600'}`}>{remainQty}</span>
+                                                                  {totalQty > 0 && <span className="text-[9.5px] font-semibold text-slate-400">/{totalQty}</span>}
+                                                                  <span className="text-[9.5px] font-semibold text-slate-400">ครั้ง</span>
                                                               </span>
                                                           ) : remainCredit > 0 ? (
                                                               <span className="font-black text-amber-600 whitespace-nowrap bg-white px-1.5 py-0.5 rounded-md border border-amber-100 shadow-2xs text-[10px]">

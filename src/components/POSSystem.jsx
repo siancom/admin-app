@@ -10318,10 +10318,16 @@ export default function POSSystem({
                                     <div>
                                       <div className="flex items-start justify-between gap-2">
                                         <div className="font-bold text-slate-800 text-xs leading-tight">{cName}</div>
-                                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                                          remainQty > 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-600 border border-red-200'
+                                        <span className={`px-1.5 py-0.5 rounded-md shrink-0 inline-flex items-baseline gap-0.5 ${
+                                          remainQty > 0 ? 'bg-emerald-50 border border-emerald-200' : 'bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold'
                                         }`}>
-                                          {remainQty > 0 ? `เหลือ ${remainQty}/${totalQty} ครั้ง` : 'หมดแล้ว'}
+                                          {remainQty > 0 ? (
+                                            <>
+                                              <span className="text-[9.5px] font-bold text-slate-500">เหลือ</span>
+                                              <span className={`text-xs font-black ${remainQty === 1 ? 'text-amber-600' : 'text-emerald-600'}`}>{remainQty}</span>
+                                              <span className="text-[9.5px] font-semibold text-slate-400">/{totalQty} ครั้ง</span>
+                                            </>
+                                          ) : 'หมดแล้ว'}
                                         </span>
                                       </div>
                                       <div className="text-[10px] text-slate-400 mt-1 flex items-center justify-between">
