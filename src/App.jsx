@@ -1218,19 +1218,28 @@ export default function App() {
   const getDuplicateKey = (typeName, item) => {
     switch (typeName) {
       case 'courses':
-        return String(getFuzzyKey(item, ["เลขที่ใบคอส", "col_2"]) || '').trim().toLowerCase();
-      case 'customers':
-        return String(getFuzzyKey(item, ["เบอร์โทร", "col_3"]) || '').trim().toLowerCase();
+        return String(getFuzzyKey(item, ["เลขที่ใบคอส", "col_2"]) || '').replace(/\s+/g, '').toLowerCase();
+      case 'customers': {
+        const rawPhone = String(getFuzzyKey(item, ["เบอร์โทร", "col_3", "phone", "cleanPhone"]) || '').replace(/\D/g, '');
+        if (rawPhone.length >= 9) return `phone:${rawPhone}`;
+        const cardNo = String(getFuzzyKey(item, ["หมายเลขใบสะสม", "เลขที่ใบสะสม", "col_11"]) || item.membershipCardNo || '').replace(/\s+/g, '').toLowerCase();
+        const normName = String(getFuzzyKey(item, ["ชื่อ", "ชื่อลูกค้า", "col_1", "computedName"]) || '').replace(/\s+/g, '').toLowerCase();
+        if (cardNo && cardNo !== '-' && cardNo !== '0') return `card:${cardNo}`;
+        return normName ? `name:${normName}` : '';
+      }
       case 'histories': {
-        const orderNo = String(getFuzzyKey(item, ["หมายเลขคำสั่งซื้อ", "เลขที่บิล", "เลขที่", "col_3"]) || '').trim();
-        const date = String(getFuzzyKey(item, ["วันที่", "col_1"]) || '').trim();
-        const customer = String(getFuzzyKey(item, ["ชื่อลูกค้า", "col_2"]) || '').trim().toLowerCase();
-        return `${orderNo}|${date}|${customer}`;
+        const orderNo = String(getFuzzyKey(item, ["หมายเลขคำสั่งซื้อ", "เลขที่บิล", "เลขที่", "col_3"]) || '').replace(/\s+/g, '').toLowerCase();
+        const rawDate = String(getFuzzyKey(item, ["วันที่", "col_1"]) || '').trim();
+        const normDate = rawDate.replace(/\s+/g, '').replace(/\b0+(\d)/g, '$1');
+        const customer = String(getFuzzyKey(item, ["ชื่อลูกค้า", "col_2"]) || '').replace(/\s+/g, '').toLowerCase();
+        const amt = String(parseNumber(getFuzzyKey(item, ["ยอดสินค้า", "ยอดจัดซื้อ", "ยอดเงิน", "ยอด", "col_19"])) || 0);
+        const prod = String(getFuzzyKey(item, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').replace(/\s+/g, '').toLowerCase().slice(0, 30);
+        return orderNo ? `${orderNo}|${normDate}|${customer}` : `${normDate}|${customer}|${amt}|${prod}`;
       }
       case 'master_courses':
-        return String(getFuzzyKey(item, ["รหัสคอส", "col_1"]) || '').trim().toLowerCase();
+        return String(getFuzzyKey(item, ["รหัสคอส", "col_1"]) || '').replace(/\s+/g, '').toLowerCase();
       case 'products':
-        return String(getFuzzyKey(item, ["รหัส", "col_1"]) || '').trim().toLowerCase();
+        return String(getFuzzyKey(item, ["รหัส", "col_1"]) || '').replace(/\s+/g, '').toLowerCase();
       default:
         return JSON.stringify(item);
     }
@@ -3936,7 +3945,7 @@ export default function App() {
           parsedData.push(obj);
         }
 
-      // 🌟 ตรวจสอบรายการซ้ำ 🌟
+      // 🌟 ตรวจสอบรายการซ้ำ (ทั้งกับข้อมูลในระบบและซ้ำกันเองภายในไฟล์ CSV) 🌟
       const existingKeys = getExistingKeys(typeName);
       const newItems = [];
       const duplicateItems = [];
@@ -3946,6 +3955,7 @@ export default function App() {
         if (key && existingKeys.has(key)) {
           duplicateItems.push(item);
         } else {
+          if (key) existingKeys.add(key);
           newItems.push(item);
         }
       });
