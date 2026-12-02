@@ -9832,7 +9832,7 @@ export default function POSSystem({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs sm:text-sm font-black tracking-wide">
-                            {isSingleCourseOnly ? '⚡ บันทึกรูปบริการ (คอร์สรายครั้ง)' : '📸 รูปถ่าย & ลายเซ็นรับบริการ'}
+                            📸 รูปถ่ายรับบริการ
                           </span>
                           {hasServicePhoto ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-400 text-emerald-950 shadow-xs">
@@ -9843,26 +9843,9 @@ export default function POSSystem({
                               📸 ต้องถ่ายรูปลูกค้า 1 รูป
                             </span>
                           )}
-                          {isSingleCourseOnly ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white border border-white/30">
-                              ไม่ต้องเซ็นชื่อ
-                            </span>
-                          ) : (
-                            (custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature) && (staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature) ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/20 text-white border border-white/30">
-                                ✓ เซ็นชื่อครบแล้ว
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-amber-950">
-                                ✍️ ยังไม่ได้เซ็น
-                              </span>
-                            )
-                          )}
                         </div>
                         <p className="text-[11px] text-white/80 mt-0.5 leading-snug truncate">
-                          {isSingleCourseOnly 
-                            ? 'คอร์สรายครั้ง: ถ่ายรูปลูกค้าในการให้บริการ 1 รูป ก็เพียงพอ (ไม่ต้องเซ็นชื่อ)' 
-                            : `รูปลูกค้า: ${hasServicePhoto ? '✓ มีแล้ว 1 รูป' : 'จำเป็น 1 รูป'} • รูปก่อน/หลัง (ตัวเลือก)`}
+                          {`รูปลูกค้า: ${hasServicePhoto ? '✓ มีแล้ว 1 รูป' : 'จำเป็น 1 รูป'} • รูปก่อน/หลัง (ตัวเลือก)`}
                         </p>
                       </div>
                     </div>
@@ -9873,7 +9856,7 @@ export default function POSSystem({
                       className="px-3.5 py-2 rounded-xl text-xs font-black bg-white text-indigo-700 hover:bg-indigo-50 shadow-md active:scale-95 transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
                     >
                       <Camera size={14} />
-                      <span>{hasServicePhoto ? 'จัดการรูป / ลายเซ็น' : 'แตะถ่ายรูปลูกค้า 1 รูป'}</span>
+                      <span>{hasServicePhoto ? 'จัดการรูปถ่าย' : 'แตะถ่ายรูปลูกค้า 1 รูป'}</span>
                     </button>
                   </div>
 
@@ -11145,15 +11128,9 @@ export default function POSSystem({
                       <Camera size={14} />
                     </div>
                     <div className="min-w-0">
-                      <span className="font-bold text-violet-950 block truncate">หลักฐานรูปถ่ายและลายเซ็น</span>
+                      <span className="font-bold text-violet-950 block truncate">หลักฐานรูปถ่ายรับบริการ</span>
                       <span className="text-[10px] text-violet-600 font-medium truncate block">
-                        {hasServicePhoto ? '✓ มีรูปลูกค้า 1 รูป' : '❌ ยังไม่มีรูปลูกค้า (จำเป็น)'} • {
-                          isSingleCourseOnly
-                            ? 'คอร์สรายครั้ง (ไม่ต้องเซ็น)'
-                            : ((custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature) && (staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature)
-                                ? 'เซ็นชื่อครบแล้ว'
-                                : 'ยังไม่ได้เซ็น')
-                        }
+                        {hasServicePhoto ? '✓ มีรูปลูกค้า 1 รูป พร้อมตัดคอร์ส' : '❌ ยังไม่มีรูปลูกค้า (จำเป็น 1 รูป)'}
                       </span>
                     </div>
                   </div>
@@ -11226,15 +11203,6 @@ export default function POSSystem({
                         return showToast('กรุณาถ่ายรูปลูกค้าในการให้บริการ 1 รูป (จำเป็น)', 'warning');
                       }
 
-                      // 2. Signatures (Mandatory for standard courses, bypassed for single courses)
-                      if (!isSingleCourseOnly) {
-                        const isCustSigned = custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature;
-                        const isStaffSigned = staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature;
-                        if (!isCustSigned || !isStaffSigned) {
-                          setShowServiceProofModal(true);
-                          return showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อก่อนตัดยอด', 'warning');
-                        }
-                      }
                       handleCheckout();
                     }}
                     disabled={isProcessing}
@@ -11304,15 +11272,6 @@ export default function POSSystem({
                               setShowServiceProofModal(true);
                               return showToast('กรุณาถ่ายรูปลูกค้าในการให้บริการ 1 รูป (จำเป็น)', 'warning');
                           }
-                          // 2. Signatures (Mandatory for standard courses, bypassed for single courses)
-                          if (!isSingleCourseOnly) {
-                              const isCustSigned = custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature;
-                              const isStaffSigned = staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature;
-                              if (!isCustSigned || !isStaffSigned) {
-                                  setShowServiceProofModal(true);
-                                  return showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อก่อนตัดยอด', 'warning');
-                              }
-                          }
                       }
                       if (isOwnerDirectUsage && totalCovered === 0 && total > 0) {
                           setGlobalDiscount(subtotal - promoDiscount);
@@ -11359,12 +11318,10 @@ export default function POSSystem({
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-black text-slate-800">
-                จัดการรูปถ่ายและลายเซ็นรับบริการ
+                จัดการรูปถ่ายรับบริการ
               </h3>
               <p className="text-[11px] text-slate-500 font-medium">
-                {isSingleCourseOnly 
-                  ? '⚡ คอร์สรายครั้ง: ถ่ายรูปลูกค้าในการให้บริการ 1 รูป (ไม่ต้องเซ็นชื่อ)' 
-                  : '📸 รูปลูกค้าในการให้บริการ 1 รูป + ลายเซ็น (รูปก่อน/หลังเป็นตัวเลือก)'}
+                📸 ถ่ายรูปลูกค้าในการให้บริการ 1 รูป (รูปก่อน/หลังเป็นตัวเลือก • ไม่ต้องเซ็นชื่อ)
               </p>
             </div>
           </div>
@@ -11423,15 +11380,13 @@ export default function POSSystem({
                     )}
                   </div>
                   <p className="text-[11px] text-white/80 mt-1 leading-snug">
-                    ส่วนที่ขาดไม่ได้คือรูปลูกค้า 1 รูป และลายเซ็นลูกค้า+เจ้าหน้าที่ (รูปก่อน/หลังเป็นตัวเลือก)
+                    ถ่ายรูปลูกค้าในการให้บริการ 1 รูปก็พร้อมตัดคอร์สได้ทันที (รูปก่อน/หลังเป็นตัวเลือก)
                   </p>
                 </div>
 
                 {/* Summary Pill */}
                 <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-bold bg-white/15 px-3 py-1.5 rounded-xl border border-white/20">
                   <span>รูปลูกค้า: {hasServicePhoto ? '1 รูป' : '0 รูป'}</span>
-                  <span>•</span>
-                  <span>{(custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature) && (staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature) ? 'เซ็นครบ' : 'รอเซ็น'}</span>
                 </div>
               </div>
             </div>
@@ -11685,50 +11640,6 @@ export default function POSSystem({
               </div>
             )}
           </div>
-
-          {/* 🌟 3. SECTION: ลายเซ็นรับบริการ & ผู้ให้บริการ */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-slate-800 flex items-center gap-1.5">
-                <PenTool size={14} className="text-violet-600" />
-                <span>
-                  {isSingleCourseOnly ? '✍️ ลายเซ็นยืนยันรับบริการ:' : '✍️ ลายเซ็นลูกค้า และ ลายเซ็นเจ้าหน้าที่:'}
-                </span>
-                {!isSingleCourseOnly && (
-                  <span className="text-rose-500 font-bold">* จำเป็น</span>
-                )}
-              </span>
-              <span className="text-[10px] text-slate-400">
-                {isSingleCourseOnly ? 'คอร์สรายครั้ง ไม่ต้องเซ็นชื่อ' : 'กรุณาเซ็นชื่อเพื่อยืนยันการตัดคอร์ส'}
-              </span>
-            </div>
-
-            {isSingleCourseOnly && (
-              <div className="p-2.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-emerald-800 text-xs flex items-center gap-2">
-                <CheckCircle size={16} className="text-emerald-600 shrink-0" />
-                <span><strong>คอร์สรายครั้ง:</strong> ระบบยกเว้นการเซ็นชื่อ สามารถบันทึกด้วยรูปถ่ายการให้บริการ 1 รูปได้ทันที</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
-                <SignaturePad 
-                  canvasRef={custSigRef} 
-                  label={`✍️ ลายเซ็นลูกค้า${isSingleCourseOnly ? ' (ตัวเลือก)' : ' *'}`} 
-                  height={110}
-                  onSigned={(dataUrl) => setCustomerSignature(dataUrl)}
-                />
-              </div>
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-2.5">
-                <SignaturePad 
-                  canvasRef={staffSigRef} 
-                  label={`✍️ ลายเซ็นพนักงาน${paymentStaff ? ` (${paymentStaff})` : ''}${isSingleCourseOnly ? ' (ตัวเลือก)' : ' *'}`} 
-                  height={110}
-                  onSigned={(dataUrl) => setStaffSignature(dataUrl)}
-                />
-              </div>
-            </div>
-          </div>
         </div>
 
         {/* Modal Footer */}
@@ -11762,15 +11673,8 @@ export default function POSSystem({
                 if (!hasServicePhoto) {
                   return showToast('กรุณาถ่ายรูปลูกค้าในการให้บริการอย่างน้อย 1 รูป (จำเป็น)', 'warning');
                 }
-                if (!isSingleCourseOnly) {
-                  const isCustSigned = custSigRef.current?.dataset?.isSigned === "true" || !!customerSignature;
-                  const isStaffSigned = staffSigRef.current?.dataset?.isSigned === "true" || !!staffSignature;
-                  if (!isCustSigned || !isStaffSigned) {
-                    return showToast('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนบันทึก', 'warning');
-                  }
-                }
                 setShowServiceProofModal(false);
-                showToast('บันทึกรูปและลายเซ็นเรียบร้อย', 'success');
+                showToast('บันทึกรูปถ่ายรับบริการเรียบร้อย', 'success');
               }}
               className="px-5 py-2.5 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-black shadow-md active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
             >

@@ -295,12 +295,6 @@ export default function CourseDeductionSystem({
       return notify('กรุณาถ่ายหรืออัปโหลดรูปลูกค้าในการให้บริการ 1 รูป (จำเป็น)', 'error');
     }
 
-    // 2. Signatures (Mandatory for standard courses, bypassed for single courses)
-    if (!isCourseSingleSession) {
-      if (custSigRef.current?.dataset?.isSigned !== "true" || staffSigRef.current?.dataset?.isSigned !== "true") {
-        return notify('กรุณาให้ลูกค้าและพนักงานเซ็นชื่อให้ครบถ้วนก่อนยืนยัน', 'error');
-      }
-    }
     if (selectedServices.length === 0) {
       return notify('กรุณาเลือกบริการที่ใช้ในครั้งนี้', 'error');
     }
@@ -789,23 +783,6 @@ export default function CourseDeductionSystem({
                         placeholder="เช่น 500 ช็อต, พลังงาน 2.0, หน้าแดงนิดหน่อย"
                         className="w-full border-2 border-slate-200 rounded-xl p-3 outline-none focus:border-pink-400 font-medium h-24 resize-none"
                      ></textarea>
-                  </div>
-                  
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm font-bold text-slate-700">
-                        {isCourseSingleSession ? '✍️ ลายเซ็นยืนยันรับบริการ (ตัวเลือก):' : '✍️ ลายเซ็นลูกค้า และ ลายเซ็นพนักงาน (จำเป็น) *:'}
-                      </span>
-                      {isCourseSingleSession && (
-                        <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/90 px-2.5 py-0.5 rounded-full border border-emerald-300">
-                          คอร์สรายครั้ง ไม่ต้องเซ็นชื่อ
-                        </span>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                       <SignaturePad canvasRef={custSigRef} label={`ลายเซ็นลูกค้า${isCourseSingleSession ? ' (ตัวเลือก)' : ' *'}`} onSigned={() => {}} />
-                       <SignaturePad canvasRef={staffSigRef} label={`ลายเซ็นพนักงาน${isCourseSingleSession ? ' (ตัวเลือก)' : ' *'}`} onSigned={() => {}} />
-                    </div>
                   </div>
                 </div>
               </div>
