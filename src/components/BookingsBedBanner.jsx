@@ -17,10 +17,14 @@ import {
   ChevronRight,
   Scissors,
   Layers,
+  Search,
+  Check,
+  Play,
 } from 'lucide-react';
-import { db } from '../config/firebase';
-import { doc, updateDoc } from 'firebase/firestore';
+import { db, getCol } from '../config/firebase';
+import { addDoc, doc, updateDoc } from 'firebase/firestore';
 import { getLocalYYYYMMDD, normalizeBranchName, parseNumber } from '../utils/parse';
+import { getFuzzyKey } from '../utils/fuzzy';
 import { getSafeDateTime } from '../utils/dateUtils';
 import BookingCountdown from './BookingCountdown';
 import BedBillSplitMergeModal from './BedBillSplitMergeModal';
@@ -28,20 +32,39 @@ import BedBillSplitMergeModal from './BedBillSplitMergeModal';
 /**
  * 🛏️ BookingsBedBanner
  * แบนเนอร์แสดงสถานะแต่ละเตียงบนหน้านัดหมาย เพื่อให้ดูคิวว่าง/ไม่ว่างได้ทันที
- * และกดที่แต่ละเตียงเพื่อดูรายละเอียดว่ากำลังทำบริการอะไรอยู่ + จัดการคิว/ดึงเข้า POS ได้เลย
+ * และกดที่แต่ละเตียงเพื่อดูรายละเอียดว่ากำลังทำบริการอะไรอยู่ + จัดการคิว/เลือกตัดคอร์ส/ดึงเข้า POS ได้เลย
  */
 export default function BookingsBedBanner({
   bookings = [],
   orders = [],
+  customers = [],
+  getCustomerCourses,
   branch,
   onOpenBookingTicket,
   onPullBedToPos,
   onOpenCustomer,
   onAddWalkIn,
+  onGoToPosDeduction,
 }) {
   const [selectedBedKey, setSelectedBedKey] = useState(null);
   const [isUpdating, setIsUpdating] = useState(false);
   const [billActionModal, setBillActionModal] = useState({ mode: null, sourceOrder: null });
+
+  // 🌟 State สำหรับเลือกลูกค้า & คอร์สตัดคอร์สจากหน้าเตียงว่าง
+  const [deductSearch, setDeductSearch] = useState('');
+  const [deductCustomer, setDeductCustomer] = useState(null);
+  const [deductSelectedCourseIds, setDeductSelectedCourseIds] = useState([]);
+
+  const resetDeductPicker = () => {
+    setDeductSearch('');
+    setDeductCustomer(null);
+    setDeductSelectedCourseIds([]);
+  };
+
+  const closeBedModal = () => {
+    setSelectedBedKey(null);
+    resetDeductPicker();
+  };
 
   const todayIso = getLocalYYYYMMDD();
   const activeBranch = branch && branch !== 'all' ? branch : '';
@@ -114,6 +137,149 @@ export default function BookingsBedBanner({
     () => beds.find((b) => b.bedKey === selectedBedKey) || null,
     [beds, selectedBedKey]
   );
+
+  // 🌟 คิววันนี้ที่ยังไม่เข้าเตียง (ให้กดเลือกได้ในคลิกเดียว)
+  const todayWaitingBookings = useMemo(() => {
+    if (!selectedBed || selectedBed.isOccupied) return [];
+    return (bookings || [])
+      .filter((b) => {
+        if (!b) return false;
+        const st = String(b.status || '').trim();
+        if (!['รอการยืนยัน', 'ยืนยันแล้ว', 'รอเข้ารับบริการ', 'รอคิว'].includes(st)) return false;
+        if (normBranch && normalizeBranchName(b.branch) !== normBranch) return false;
+        const safeDt = getSafeDateTime(b);
+        if (safeDt) return safeDt.startsWith(todayIso);
+        return typeof b.date === 'string' && getLocalYYYYMMDD(b.date) === todayIso;
+      })
+      .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')))
+      .slice(0, 6);
+  }, [selectedBed, bookings, normBranch, todayIso]);
+
+  // 🌟 ค้นหาลูกค้าเพื่อเลือกตัดคอร์สบนเตียงว่าง
+  const matchedDeductCustomers = useMemo(() => {
+    const q = deductSearch.trim().toLowerCase();
+    if (!q || !selectedBed || selectedBed.isOccupied) return [];
+    const results = [];
+    for (let i = 0; i < (customers || []).length; i++) {
+      const c = customers[i];
+      if (!c || c.isWalkIn) continue;
+      const name = String(c.computedName || getFuzzyKey(c, ['ชื่อ', 'col_1', 'name']) || '').toLowerCase();
+      const nick = String(c.computedNickname || getFuzzyKey(c, ['ชื่อเล่น', 'nickname', 'col_4']) || '').toLowerCase();
+      const phone = String(c.computedPhone || c.cleanPhone || getFuzzyKey(c, ['เบอร์โทร', 'col_3', 'phone']) || '').toLowerCase();
+      if (name.includes(q) || nick.includes(q) || phone.includes(q)) {
+        results.push(c);
+        if (results.length >= 6) break;
+      }
+    }
+    return results;
+  }, [deductSearch, customers, selectedBed]);
+
+  // 🌟 คอร์สคงเหลือของลูกค้าที่เลือกไว้
+  const deductCustomerActiveCourses = useMemo(() => {
+    if (!deductCustomer || !getCustomerCourses) return [];
+    const phone = deductCustomer.computedPhone || deductCustomer.cleanPhone || getFuzzyKey(deductCustomer, ['เบอร์โทร', 'col_3', 'phone']);
+    return (getCustomerCourses(phone) || []).filter(
+      (co) =>
+        (co.computedRemainQty || 0) > 0 &&
+        !co.isClosed &&
+        co.computedStatus !== 'ปิดคอร์สแล้ว' &&
+        co.computedStatus !== 'หมดอายุ'
+    );
+  }, [deductCustomer, getCustomerCourses]);
+
+  const handleSelectCustomerForBed = (cust) => {
+    setDeductCustomer(cust);
+    setDeductSearch('');
+    if (cust && getCustomerCourses) {
+      const phone = cust.computedPhone || cust.cleanPhone || getFuzzyKey(cust, ['เบอร์โทร', 'col_3', 'phone']);
+      const actives = (getCustomerCourses(phone) || []).filter(
+        (co) =>
+          (co.computedRemainQty || 0) > 0 &&
+          !co.isClosed &&
+          co.computedStatus !== 'ปิดคอร์สแล้ว' &&
+          co.computedStatus !== 'หมดอายุ'
+      );
+      setDeductSelectedCourseIds(actives.length === 1 ? [actives[0].id] : []);
+    } else {
+      setDeductSelectedCourseIds([]);
+    }
+  };
+
+  const handlePickWaitingBooking = (b) => {
+    const rawPhone = String(b.customerPhone || b.phone || '').replace(/\D/g, '');
+    const rawName = String(b.customerName || '').trim().replace(/\s+/g, '').toLowerCase();
+    const matched = (customers || []).find((c) => {
+      const cp = String(c.cleanPhone || c.computedPhone || getFuzzyKey(c, ['เบอร์โทร', 'col_3', 'phone']) || '').replace(/\D/g, '');
+      if (rawPhone && rawPhone.length >= 9 && cp === rawPhone) return true;
+      const cn = String(c.computedName || getFuzzyKey(c, ['ชื่อ', 'col_1', 'name']) || '').trim().replace(/\s+/g, '').toLowerCase();
+      return Boolean(rawName && cn && cn === rawName);
+    });
+    if (matched) {
+      handleSelectCustomerForBed(matched);
+    } else {
+      setDeductSearch(b.customerName || b.customerPhone || '');
+    }
+  };
+
+  const handleStartCourseOnBed = async (openPosAfter = true) => {
+    if (!deductCustomer || !selectedBed) return;
+    const chosenCourses = deductCustomerActiveCourses.filter((co) =>
+      deductSelectedCourseIds.includes(co.id)
+    );
+    if (chosenCourses.length === 0) {
+      alert('กรุณาเลือกคอร์สที่ต้องการตัดอย่างน้อย 1 รายการ');
+      return;
+    }
+
+    setIsUpdating(true);
+    try {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+      const custName = String(deductCustomer.computedName || getFuzzyKey(deductCustomer, ['ชื่อ', 'col_1', 'name']) || 'ลูกค้าทั่วไป').trim();
+      const custPhone = String(deductCustomer.computedPhone || deductCustomer.cleanPhone || getFuzzyKey(deductCustomer, ['เบอร์โทร', 'col_3', 'phone']) || '').trim();
+      const courseLabel = chosenCourses
+        .map((co) => co.computedCourseName || getFuzzyKey(co, ['ชื่อคอส', 'ชื่อคอร์ส', 'col_8', 'name']) || 'ตัดคอร์ส')
+        .join(', ');
+
+      // ลงคิวเข้าเตียงเป็น "กำลังใช้บริการ" ทันทีเพื่อให้เตียงขึ้นสถานะกำลังทำ
+      await addDoc(getCol('bookings'), {
+        customerId: deductCustomer.id || '',
+        customerName: custName,
+        customerPhone: custPhone,
+        phone: custPhone,
+        courseName: courseLabel,
+        service: courseLabel,
+        branch: activeBranch || 'เฉวง',
+        date: todayIso,
+        time: timeStr,
+        dateTime: `${todayIso}T${timeStr}:00`,
+        status: 'กำลังใช้บริการ',
+        สถานะ: 'กำลังใช้บริการ',
+        bedNumber: String(selectedBed.bedKey),
+        serviceStartTime: nowIso,
+        isWalkIn: true,
+        isAdminCreated: true,
+        source: 'admin',
+        createdAt: nowIso,
+      });
+
+      const targetCustomer = deductCustomer;
+      closeBedModal();
+
+      if (openPosAfter && onGoToPosDeduction) {
+        onGoToPosDeduction({
+          customer: targetCustomer,
+          courses: chosenCourses,
+        });
+      }
+    } catch (err) {
+      console.error('Start course on bed error:', err);
+      alert('เกิดข้อผิดพลาดในการลงเตียง/ตัดคอร์ส');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
 
   const formatTime = (isoOrStr) => {
     if (!isoOrStr) return '';
@@ -326,7 +492,7 @@ export default function BookingsBedBanner({
       {selectedBed && (
         <div
           className="fixed inset-0 z-[125] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
-          onClick={() => setSelectedBedKey(null)}
+          onClick={closeBedModal}
         >
           <div
             className="bg-white rounded-3xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
@@ -361,7 +527,7 @@ export default function BookingsBedBanner({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedBedKey(null)}
+                onClick={closeBedModal}
                 className="p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors cursor-pointer"
               >
                 <X size={18} />
@@ -569,28 +735,204 @@ export default function BookingsBedBanner({
                   </div>
                 </>
               ) : (
-                <div className="text-center py-4 space-y-3">
-                  <div className="w-14 h-14 mx-auto rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center">
-                    <CheckCircle2 size={30} />
+                <div className="space-y-4">
+                  {/* ✂️ เลือกรายการตัดคอร์สเข้าเตียงนี้โดยตรง */}
+                  <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-indigo-900 flex items-center gap-1.5">
+                        <Scissors size={14} className="text-indigo-600" />
+                        เลือกรายการตัดคอร์สเข้าเตียง {selectedBed.bedKey}
+                      </span>
+                      {deductCustomer && (
+                        <button
+                          type="button"
+                          onClick={resetDeductPicker}
+                          className="text-[11px] font-bold text-slate-400 hover:text-rose-600 cursor-pointer"
+                        >
+                          เปลี่ยนลูกค้า
+                        </button>
+                      )}
+                    </div>
+
+                    {!deductCustomer ? (
+                      <>
+                        {/* Search Input */}
+                        <div className="relative">
+                          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <input
+                            type="text"
+                            value={deductSearch}
+                            onChange={(e) => setDeductSearch(e.target.value)}
+                            placeholder="ค้นหาชื่อ / ชื่อเล่น / เบอร์โทรลูกค้า..."
+                            className="w-full pl-9 pr-3 py-2.5 bg-white border border-indigo-200 rounded-xl text-xs font-bold text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
+                          />
+                        </div>
+
+                        {/* Search Results */}
+                        {matchedDeductCustomers.length > 0 && (
+                          <div className="bg-white rounded-xl border border-indigo-100 divide-y divide-slate-100 max-h-44 overflow-y-auto shadow-2xs">
+                            {matchedDeductCustomers.map((c) => {
+                              const cName = c.computedName || getFuzzyKey(c, ['ชื่อ', 'col_1', 'name']) || '-';
+                              const cNick = c.computedNickname || getFuzzyKey(c, ['ชื่อเล่น', 'nickname', 'col_4']) || '';
+                              const cPhone = c.computedPhone || c.cleanPhone || getFuzzyKey(c, ['เบอร์โทร', 'col_3', 'phone']) || '';
+                              const activeCount = getCustomerCourses
+                                ? (getCustomerCourses(cPhone) || []).filter(
+                                    (co) => (co.computedRemainQty || 0) > 0 && !co.isClosed && co.computedStatus !== 'หมดอายุ'
+                                  ).length
+                                : 0;
+                              return (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onClick={() => handleSelectCustomerForBed(c)}
+                                  className="w-full px-3 py-2 hover:bg-indigo-50 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-black text-slate-800 truncate">
+                                      {cName} {cNick ? <span className="text-indigo-500 font-bold">({cNick})</span> : null}
+                                    </div>
+                                    <div className="text-[10px] font-mono text-slate-500">{cPhone}</div>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
+                                      activeCount > 0
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : 'bg-slate-100 text-slate-400'
+                                    }`}
+                                  >
+                                    {activeCount > 0 ? `เหลือ ${activeCount} คอร์ส` : 'ไม่มีคอร์ส'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {deductSearch.trim().length > 0 && matchedDeductCustomers.length === 0 && (
+                          <p className="text-[11px] font-bold text-slate-400 text-center py-1">
+                            ไม่พบลูกค้าที่ตรงกับ &quot;{deductSearch}&quot;
+                          </p>
+                        )}
+
+                        {/* Quick-pick from today's waiting bookings */}
+                        {!deductSearch.trim() && todayWaitingBookings.length > 0 && (
+                          <div className="space-y-1.5">
+                            <span className="text-[10px] font-bold text-indigo-700/80 block">
+                              คิววันนี้ที่รอเข้ารับบริการ (แตะเลือกได้เลย):
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {todayWaitingBookings.map((b) => (
+                                <button
+                                  key={b.id}
+                                  type="button"
+                                  onClick={() => handlePickWaitingBooking(b)}
+                                  className="px-2.5 py-1 rounded-xl bg-white hover:bg-indigo-100 border border-indigo-200 text-[11px] font-bold text-slate-700 flex items-center gap-1 cursor-pointer transition-colors"
+                                >
+                                  <span className="text-indigo-600 font-black">{b.time}</span>
+                                  <span className="truncate max-w-[110px]">{b.customerName || b.customerPhone}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {/* Selected Customer Info */}
+                        <div className="p-2.5 bg-white rounded-xl border border-indigo-200 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-xs font-black text-slate-800 truncate">
+                              {deductCustomer.computedName || getFuzzyKey(deductCustomer, ['ชื่อ', 'col_1', 'name'])}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-500">
+                              {deductCustomer.computedPhone || deductCustomer.cleanPhone || '-'}
+                            </div>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black shrink-0">
+                            {deductCustomerActiveCourses.length} คอร์สพร้อมใช้
+                          </span>
+                        </div>
+
+                        {/* Active Courses List */}
+                        {deductCustomerActiveCourses.length === 0 ? (
+                          <div className="text-center py-3 text-xs font-bold text-slate-400 bg-white/70 rounded-xl border border-dashed border-slate-200">
+                            ลูกค้าท่านนี้ยังไม่มีคอร์สคงเหลือที่ใช้งานได้
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                            {deductCustomerActiveCourses.map((co) => {
+                              const checked = deductSelectedCourseIds.includes(co.id);
+                              const cName = co.computedCourseName || getFuzzyKey(co, ['ชื่อคอส', 'ชื่อคอร์ส', 'col_8', 'name']) || 'คอร์ส';
+                              return (
+                                <button
+                                  key={co.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setDeductSelectedCourseIds((prev) =>
+                                      prev.includes(co.id) ? prev.filter((id) => id !== co.id) : [...prev, co.id]
+                                    );
+                                  }}
+                                  className={`w-full p-2.5 rounded-xl border-2 text-left flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                                    checked
+                                      ? 'bg-white border-indigo-500 shadow-2xs'
+                                      : 'bg-white/80 border-slate-200 hover:border-indigo-300'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <div
+                                      className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
+                                        checked ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-300'
+                                      }`}
+                                    >
+                                      {checked && <Check size={12} strokeWidth={3} />}
+                                    </div>
+                                    <span className="text-xs font-black text-slate-800 truncate">{cName}</span>
+                                  </div>
+                                  <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black shrink-0">
+                                    เหลือ {co.computedRemainQty}/{co.computedTotalQty}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Action Buttons for Course Deduction */}
+                        {deductCustomerActiveCourses.length > 0 && (
+                          <div className="flex flex-col gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={isUpdating || deductSelectedCourseIds.length === 0}
+                              onClick={() => handleStartCourseOnBed(true)}
+                              className="w-full py-2.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 disabled:opacity-45 text-white rounded-xl text-xs font-black shadow-md flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                            >
+                              <Scissors size={14} /> ลงเตียง {selectedBed.bedKey} & ตัดคอร์สที่ POS ทันที
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdating || deductSelectedCourseIds.length === 0}
+                              onClick={() => handleStartCourseOnBed(false)}
+                              className="w-full py-2 bg-white hover:bg-purple-50 disabled:opacity-45 text-purple-700 border border-purple-200 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <Play size={13} /> ลงเตียง {selectedBed.bedKey} เริ่มบริการก่อน (ค่อยตัดทีหลัง)
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
-                  <div>
-                    <h4 className="text-base font-black text-slate-800">
-                      เตียง {selectedBed.bedKey} ว่างพร้อมรับบริการ
-                    </h4>
-                    <p className="text-xs font-medium text-slate-500 mt-1">
-                      ยังไม่มีลูกค้ากำลังรับบริการหรือพักบิลบนเตียงนี้ในขณะนี้
-                    </p>
-                  </div>
+
+                  {/* Walk-in / New Booking fallback button */}
                   {onAddWalkIn && (
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedBedKey(null);
+                        closeBedModal();
                         onAddWalkIn();
                       }}
-                      className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-black shadow-md flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                     >
-                      <Plus size={16} /> เพิ่มคิว Walk-in / นัดหมาย
+                      <Plus size={15} /> เพิ่มคิว Walk-in / นัดหมายทั่วไป
                     </button>
                   )}
                 </div>

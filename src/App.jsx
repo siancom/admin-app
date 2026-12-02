@@ -8525,10 +8525,13 @@ const flexMessage = {
                 <BookingsBedBanner
                     bookings={bookings}
                     orders={orders}
+                    customers={customers}
+                    getCustomerCourses={getCustomerCourses}
                     branch={filterBookingBranch !== 'all' ? filterBookingBranch : globalBranch}
                     onOpenBookingTicket={(b) => setBookingTicket(b)}
                     onPullBedToPos={handlePullBedToPos}
                     onOpenCustomer={handleOpenCustomerFromBooking}
+                    onGoToPosDeduction={handleGoToPosDeduction}
                     onAddWalkIn={() => {
                         const now = new Date();
                         const nowStr = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
