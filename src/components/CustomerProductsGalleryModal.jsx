@@ -775,3 +775,4 @@ export default function CustomerProductsGalleryModal({
     </div>
   );
 }
+

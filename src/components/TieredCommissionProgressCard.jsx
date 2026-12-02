@@ -113,3 +113,4 @@ export default function TieredCommissionProgressCard({ courseTierInfo, onOpenInc
     </div>
   );
 }
+

@@ -273,3 +273,4 @@ export default function TieredCommissionSettingsCard({ appSettings, showToast })
     </div>
   );
 }
+
