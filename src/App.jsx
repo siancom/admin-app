@@ -34,6 +34,7 @@ import AdminBookingForm from './components/AdminBookingForm';
 import CancelRefundModal from './components/CancelRefundModal';
 import SkinAiBanner from './components/SkinAiBanner';
 import BedQuickPullStrip from './components/BedQuickPullStrip';
+import BookingsBedBanner from './components/BookingsBedBanner';
 import { analyzeSkinIssue } from './utils/skinAiUtils';
 import { DEFAULT_BOOKING_CONFIG, calculateBookingDuration } from './utils/bookingConfig';
 import { QRCodeSVG } from 'qrcode.react';
@@ -8458,9 +8459,9 @@ const flexMessage = {
                          <button onClick={() => setBookingViewMode('cards')} className={`px-3 py-1.5 flex items-center text-xs font-bold rounded-lg transition-colors ${bookingViewMode === 'cards' ? 'bg-white shadow-sm text-blue-600' : 'text-gray-500 hover:text-gray-700'}`}><LayoutGrid size={14} className="mr-1 hidden sm:block"/> การ์ด</button>
                       </div>
                       <select value={filterBookingStatus} onChange={(e) => setFilterBookingStatus(e.target.value)} className="bg-gray-50 rounded-xl px-3 py-2 text-sm font-bold outline-none border border-gray-200 flex-1 sm:w-auto min-w-[140px]">
-                          <option value="today_upcoming">⚡ คิววันนี้ที่ยังไม่ถึงคิว (${bookingStats.todayUpcoming})</option>
-                          <option value="today_all">📅 คิววันนี้ทั้งหมด (${bookingStats.today})</option>
-                          <option value="all">📋 คิวทั้งหมดทุกวัน (${bookings.length})</option>
+                          <option value="today_upcoming">{`⚡ คิววันนี้ที่ยังไม่ถึงคิว (${bookingStats.todayUpcoming})`}</option>
+                          <option value="today_all">{`📅 คิววันนี้ทั้งหมด (${bookingStats.today})`}</option>
+                          <option value="all">{`📋 คิวทั้งหมดทุกวัน (${bookings.length})`}</option>
                           <option value="รอการยืนยัน">รอการยืนยัน</option>
                           <option value="ยืนยันแล้ว">ยืนยันแล้ว</option>
                           <option value="กำลังใช้บริการ">กำลังใช้บริการ</option>
@@ -8519,6 +8520,22 @@ const flexMessage = {
                         </span>
                     </button>
                 </div>
+
+                {/* 🛏️ แบนเนอร์สถานะแต่ละเตียง ดูคิวว่าง + แตะดูรายละเอียดว่าแต่ละเตียงทำอะไรอยู่ */}
+                <BookingsBedBanner
+                    bookings={bookings}
+                    orders={orders}
+                    branch={filterBookingBranch !== 'all' ? filterBookingBranch : globalBranch}
+                    onOpenBookingTicket={(b) => setBookingTicket(b)}
+                    onPullBedToPos={handlePullBedToPos}
+                    onOpenCustomer={handleOpenCustomerFromBooking}
+                    onAddWalkIn={() => {
+                        const now = new Date();
+                        const nowStr = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+                        setGeneralBookingForm({ name: '', phone: '', service: '', dateTime: nowStr, branch: filterBookingBranch !== 'all' ? filterBookingBranch : (globalBranch || 'เฉวง'), isWalkIn: true });
+                        setIsGeneralBookingOpen(true);
+                    }}
+                />
 
                 {bookingViewMode === 'calendar' && (() => {
                     const startOfMonth = new Date(currentCalendarDate.getFullYear(), currentCalendarDate.getMonth(), 1);
