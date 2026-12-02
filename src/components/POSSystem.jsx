@@ -1476,12 +1476,15 @@ export default function POSSystem({
   });
 
   const [serviceTimerNow, setServiceTimerNow] = useState(Date.now());
+  const hasActiveServiceTimers = Object.keys(activeServiceCourses || {}).length > 0;
   useEffect(() => {
+    if (!hasActiveServiceTimers) return;
+    setServiceTimerNow(Date.now());
     const timer = setInterval(() => {
       setServiceTimerNow(Date.now());
-    }, 10000);
+    }, 30000);
     return () => clearInterval(timer);
-  }, []);
+  }, [hasActiveServiceTimers]);
 
   const saveActiveServiceCourses = (newMap) => {
     setActiveServiceCourses(newMap);

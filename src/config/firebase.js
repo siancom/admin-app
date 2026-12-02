@@ -28,7 +28,8 @@ let db;
 try {
   db = initializeFirestore(app, {
     localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
+      tabManager: persistentMultipleTabManager(),
+      cacheSizeBytes: 50 * 1024 * 1024 // จำกัดแคช 50MB ป้องกัน Safari/iPad หน่วยความจำเต็มแล้วเด้ง
     })
   }, "iris-care");
 } catch (e) {

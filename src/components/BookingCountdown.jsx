@@ -1,5 +1,44 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, memo } from 'react';
 import { Clock, AlertCircle, CheckCircle, Flame, Sparkles } from 'lucide-react';
+
+// 🌟 Shared global clock (ป้องกันการสร้าง setInterval แยก 50-100 ตัวพร้อมกันเวลาเปิดหน้าตารางนัดหมาย)
+const fastListeners = new Set();
+let fastIntervalId = null;
+const slowListeners = new Set();
+let slowIntervalId = null;
+
+function subscribeClock(fast, cb) {
+  if (fast) {
+    fastListeners.add(cb);
+    if (!fastIntervalId) {
+      fastIntervalId = setInterval(() => {
+        const now = Date.now();
+        fastListeners.forEach((fn) => fn(now));
+      }, 1000);
+    }
+    return () => {
+      fastListeners.delete(cb);
+      if (fastListeners.size === 0 && fastIntervalId) {
+        clearInterval(fastIntervalId);
+        fastIntervalId = null;
+      }
+    };
+  }
+  slowListeners.add(cb);
+  if (!slowIntervalId) {
+    slowIntervalId = setInterval(() => {
+      const now = Date.now();
+      slowListeners.forEach((fn) => fn(now));
+    }, 30000);
+  }
+  return () => {
+    slowListeners.delete(cb);
+    if (slowListeners.size === 0 && slowIntervalId) {
+      clearInterval(slowIntervalId);
+      slowIntervalId = null;
+    }
+  };
+}
 
 export function getBookingDateObject(b) {
   if (!b) return null;
@@ -54,20 +93,28 @@ export function getBookingDateObject(b) {
   return null;
 }
 
-export default function BookingCountdown({ booking, compact = false, className = '' }) {
-  const [now, setNow] = useState(() => new Date());
+function BookingCountdown({ booking, compact = false, className = '' }) {
+  const st = String(booking?.status || '').trim();
+  const isStaticStatus =
+    !booking ||
+    st === 'เสร็จสิ้น' ||
+    st === 'ให้บริการเสร็จสิ้น' ||
+    st.includes('ยกเลิก');
+  const isInService = st === 'กำลังใช้บริการ' || st === 'กำลังให้บริการ';
+  const targetDate = !isStaticStatus && !isInService ? getBookingDateObject(booking) : null;
+  const targetMs = targetDate ? targetDate.getTime() : null;
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const needsFastTick =
+    !isStaticStatus &&
+    (isInService || (targetMs !== null && targetMs - nowMs <= 3600000 && targetMs - nowMs >= -180000));
 
   useEffect(() => {
-    // Tick every 1 second for live countdown
-    const timer = setInterval(() => {
-      setNow(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
+    if (isStaticStatus) return undefined;
+    return subscribeClock(needsFastTick, setNowMs);
+  }, [isStaticStatus, needsFastTick]);
 
   if (!booking) return null;
-
-  const st = String(booking.status || '').trim();
 
   // Completed
   if (st === 'เสร็จสิ้น' || st === 'ให้บริการเสร็จสิ้น') {
@@ -88,11 +135,11 @@ export default function BookingCountdown({ booking, compact = false, className =
   }
 
   // In service
-  if (st === 'กำลังใช้บริการ' || st === 'กำลังให้บริการ') {
+  if (isInService) {
     let elapsedText = 'กำลังรับบริการ';
     if (booking.serviceStartTime) {
       const start = new Date(booking.serviceStartTime).getTime();
-      const diffMs = Math.max(0, now.getTime() - start);
+      const diffMs = Math.max(0, nowMs - start);
       const mins = Math.floor(diffMs / 60000);
       const secs = Math.floor((diffMs % 60000) / 1000);
       elapsedText = `รับบริการแล้ว ${mins}:${String(secs).padStart(2, '0')} น.`;
@@ -105,10 +152,9 @@ export default function BookingCountdown({ booking, compact = false, className =
   }
 
   // Upcoming appointment countdown
-  const targetDate = getBookingDateObject(booking);
-  if (!targetDate) return null;
+  if (!targetMs) return null;
 
-  const diffMs = targetDate.getTime() - now.getTime();
+  const diffMs = targetMs - nowMs;
 
   // More than 2 days away
   if (diffMs > 86400000 * 2) {
@@ -170,4 +216,6 @@ export default function BookingCountdown({ booking, compact = false, className =
     </span>
   );
 }
+
+export default memo(BookingCountdown);
 

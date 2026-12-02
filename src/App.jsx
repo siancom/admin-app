@@ -2795,14 +2795,36 @@ export default function App() {
     });
   }, [courses, precomputedHistories, customersRaw, masterCourses]);
 
-  const getCustomerCourses = (phone) => {
+  // 🌟 O(1) index map for getCustomerCourses (แทน processedCourses.filter ทุกครั้ง ลดโหลดจาก O(N*M) เหลือ O(1))
+  const coursesByPhoneMap = useMemo(() => {
+    const map = new Map();
+    processedCourses.forEach(c => {
+      const cp = String(c.cleanPhone || c.computedPhone || getFuzzyKey(c, ["เบอร์โทร", "col_1", "phone"]) || '').replace(/\D/g, '');
+      if (!cp) return;
+      if (!map.has(cp)) map.set(cp, []);
+      map.get(cp).push(c);
+    });
+    // Prune stale computation cache entries to prevent iPad/Safari memory bloat
+    if (courseComputationCacheRef.current.size > processedCourses.length + 100) {
+      const liveIds = new Set(processedCourses.map(c => c.id));
+      for (const k of courseComputationCacheRef.current.keys()) {
+        if (!liveIds.has(k)) courseComputationCacheRef.current.delete(k);
+      }
+    }
+    if (customerComputationCacheRef.current.size > customers.length + 100) {
+      const liveCustIds = new Set(customers.map(c => c.id));
+      for (const k of customerComputationCacheRef.current.keys()) {
+        if (!liveCustIds.has(k)) customerComputationCacheRef.current.delete(k);
+      }
+    }
+    return map;
+  }, [processedCourses, customers]);
+
+  const getCustomerCourses = useCallback((phone) => {
     const targetClean = String(phone || '').replace(/\D/g, '');
     if (!targetClean) return [];
-    return processedCourses.filter(c => {
-      const cp = String(c.cleanPhone || c.computedPhone || getFuzzyKey(c, ["เบอร์โทร", "col_1", "phone"]) || '').replace(/\D/g, '');
-      return cp === targetClean;
-    });
-  };
+    return coursesByPhoneMap.get(targetClean) || [];
+  }, [coursesByPhoneMap]);
   const getDisplayCourses = (phone) => getCustomerCourses(phone).filter(c => {
       const courseName = String(getFuzzyKey(c, ["ชื่อคอส", "ชื่อคอร์ส", "col_8"]) || '').toLowerCase();
       const isCreditCourse = courseName.includes('วงเงิน') || courseName.includes('เติมเงิน') || courseName.includes('เครดิต') || courseName.includes('voucher') || courseName.includes('บัตรกำนัล') || courseName.includes('ฝากเงิน');
@@ -2972,6 +2994,7 @@ export default function App() {
   }, [orders, searchTerm, filterOrderStatus]);
 
   const sortedBookings = useMemo(() => {
+    if (activeTab !== 'bookings' && !selectedHolidayDate) return [];
     const todayStr = getLocalYYYYMMDD();
     return bookings.filter(b => { 
         const matchSearch = String(b.customerName || '').includes(searchTerm) || String(b.customerPhone || '').includes(searchTerm) || String(b.courseName || '').includes(searchTerm); 
@@ -3025,7 +3048,7 @@ export default function App() {
         const db = getSafeDateTime(b) ? new Date(getSafeDateTime(b)) : new Date(0);
         return da - db;
     });
-  }, [bookings, searchTerm, filterBookingStatus, filterBookingBranch, activeBannerFilter, customerPhoneSet]);
+  }, [activeTab, selectedHolidayDate, bookings, searchTerm, filterBookingStatus, filterBookingBranch, activeBannerFilter, customerPhoneSet]);
 
   const bookingBranchStats = useMemo(() => {
       const stats = {};
@@ -3090,6 +3113,7 @@ export default function App() {
   const productStats = useMemo(() => ({ outOfStock: products.filter(p => !p.isStoreUseOnly && getTotalStock(p, branches) <= 0).length }), [products, branches]);
 
   const filteredHistories = useMemo(() => {
+    if (activeTab !== 'history') return [];
     return histories.filter(h => {
       // 1. Cancelled filter
       if (h.isCancelled || String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9"]) || '').trim() === 'ยกเลิก') return false;
@@ -3175,7 +3199,7 @@ export default function App() {
       // default: newest first
       return getHistorySortTime(b) - getHistorySortTime(a);
     });
-  }, [histories, searchTerm, historyPeriodFilter, historyStartDate, historyEndDate, historyBranchFilter, historyCategoryFilter, historyActionTypeFilter, historySourceFilter, historySortBy]);
+  }, [activeTab, histories, searchTerm, historyPeriodFilter, historyStartDate, historyEndDate, historyBranchFilter, historyCategoryFilter, historyActionTypeFilter, historySourceFilter, historySortBy]);
 
   const sortedHistories = filteredHistories;
 
@@ -3198,6 +3222,10 @@ export default function App() {
     const longKreung = makeCounts();
     const treatment = makeCounts();
     const general = makeCounts();
+    if (activeTab !== 'courses') {
+      const empty = makeCounts();
+      return { all: empty, treatment: empty, longKreung: empty, iplRakrae: empty, general: empty };
+    }
     const all = makeCounts();
     
     const seen = new Set(); // track unique course IDs to avoid double counting
@@ -3240,61 +3268,11 @@ export default function App() {
         total: ipl.total + rakrae.total
       }
     };
-  }, [processedCourses]);
-
-  const todayUsageByBranch = useMemo(() => {
-    const todayStr = getLocalYYYYMMDD();
-    const branches = {};
-    let totalCount = 0;
-    let totalQty = 0;
-    let totalAmount = 0;
-    // 🌟 ชุดเลขบิลที่ถูกยกเลิก คืนเงิน หรือยังไม่ชำระเงิน (เช่น รอชำระที่สาขา) เพื่อไม่ให้นำมาแสดงหรือคำนวณในยอดสะสม
-    const cancelledOrRefundedOrderNos = new Set();
-    (orders || []).forEach(o => {
-      const oSt = String(o.status || o['สถานะ'] || '').trim();
-      if (o.isCancelled || o.isRefunded || isUnpaidOrExcludedStatus(oSt)) {
-        if (o.orderNo) cancelledOrRefundedOrderNos.add(String(o.orderNo).trim());
-        if (o.id) cancelledOrRefundedOrderNos.add(String(o.id).trim());
-      }
-    });
-
-    const isHistoryExcludedFromAccum = (h) => {
-      if (!h) return true;
-      if (h.isCancelled || h.isRefunded || h.isRefund || h.isCreditRefund || Boolean(h.transactionType)) return true;
-      const st = String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9", "col_22"]) || '').trim();
-      if (isUnpaidOrExcludedStatus(st)) return true;
-      const hType = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '').trim();
-      if (hType.includes('คืนเงิน') || hType === 'รับเครดิต' || hType === 'รับโอนเครดิต' || hType === 'หักเครดิต' || hType.includes('เติมเครดิต')) return true;
-      const hItem = String(getFuzzyKey(h, ["สินค้า", "รายการ", "col_18", "col_23"]) || '').trim();
-      if (hItem.includes('คืนเงิน') || hItem.includes('เติมเครดิต')) return true;
-      const hOrdNo = String(getFuzzyKey(h, ["หมายเลขคำสั่งซื้อ", "orderNo", "อ้างอิง"]) || '').trim();
-      if (hOrdNo && cancelledOrRefundedOrderNos.has(hOrdNo)) return true;
-      return false;
-    };
-
-    histories.forEach(h => {
-      if (isHistoryExcludedFromAccum(h)) return;
-      if (!isHistoryUsageRecord(h)) return;
-      const dateKey = getHistoryDateKey(h);
-      if (dateKey !== todayStr) return;
-      const branch = getHistoryBranch(h);
-      if (!branches[branch]) branches[branch] = { count: 0, qty: 0, amount: 0, items: [] };
-      const qty = extractHistoryQty(h);
-      const amount = parseNumber(getFuzzyKey(h, ["ยอดสินค้า", "ยอดจัดซื้อ", "ยอดเงิน", "ยอดเบิก", "ยอด", "col_19"]));
-      branches[branch].count++;
-      branches[branch].qty += qty;
-      branches[branch].amount += amount;
-      branches[branch].items.push(h);
-      totalCount++;
-      totalQty += qty;
-      totalAmount += amount;
-    });
-    Object.keys(branches).forEach(br => { branches[br].items.sort((a, b) => getHistorySortTime(b) - getHistorySortTime(a)); });
-    return { branches, totalCount, totalQty, totalAmount };
-  }, [histories, orders]);
+  }, [activeTab, processedCourses]);
 
   const historyCategoryCounts = useMemo(() => {
     const counts = { all: 0, facial: 0, acne: 0, laser: 0, mole: 0, injection: 0, vitamin: 0, product: 0, free: 0, other: 0 };
+    if (activeTab !== 'history') return counts;
     histories.forEach(h => {
       if (h.isCancelled || String(getFuzzyKey(h, ["สถานะ", "col_7", "col_8", "col_9"]) || '').trim() === 'ยกเลิก') return;
       
@@ -3348,9 +3326,12 @@ export default function App() {
       else counts.other++;
     });
     return counts;
-  }, [histories, historyPeriodFilter, historyStartDate, historyEndDate, historyBranchFilter, historySourceFilter]);
+  }, [activeTab, histories, historyPeriodFilter, historyStartDate, historyEndDate, historyBranchFilter, historySourceFilter]);
 
   const historyFilteredSummary = useMemo(() => {
+    if (activeTab !== 'history' || filteredHistories.length === 0) {
+      return { branches: {}, totalCount: 0, totalQty: 0, totalAmount: 0, uniqueCustomerCount: 0 };
+    }
     const branches = {};
     let totalCount = 0;
     let totalQty = 0;
@@ -3387,9 +3368,10 @@ export default function App() {
       totalAmount, 
       uniqueCustomerCount: uniqueCustomers.size 
     };
-  }, [filteredHistories]);
+  }, [activeTab, filteredHistories]);
 
   const filteredCourses = useMemo(() => {
+    if (activeTab !== 'courses' && !isPrintCourseSummaryMode) return [];
     return processedCourses.filter(c => {
       const courseName = String(c.computedCourseName || getFuzzyKey(c, ["ชื่อคอส", "ชื่อคอร์ส", "col_8", "name"]) || '').toLowerCase();
       const customerName = String(c.computedCustomerName || getFuzzyKey(c, ["ผู้ซื้อคอส", "ชื่อลูกค้า", "ชื่อ", "col_9"]) || '');
@@ -3437,9 +3419,10 @@ export default function App() {
 
       return matchSearch && matchStatus && matchType && matchSummary && matchSource && matchDate;
     }).sort((a, b) => parseNumber(String(getFuzzyKey(b, ["เลขที่ใบคอส", "col_2"]) || '').replace(new RegExp('[^0-9]', 'g'), '')) - parseNumber(String(getFuzzyKey(a, ["เลขที่ใบคอส", "col_2"]) || '').replace(new RegExp('[^0-9]', 'g'), '')));
-  }, [processedCourses, searchTerm, filterStatus, courseFilterType, courseSummaryFilter, courseSourceFilter, courseDateFilter]);
+  }, [activeTab, isPrintCourseSummaryMode, processedCourses, searchTerm, filterStatus, courseFilterType, courseSummaryFilter, courseSourceFilter, courseDateFilter]);
 
   const filteredCustomers = useMemo(() => {
+    if (activeTab !== 'customers' && !isPrintCustomerTableMode) return [];
     return customers.filter(c => {
       const nick = c.computedNickname ? ` ${c.computedNickname}` : '';
       const card = c.membershipCardNo ? ` ${c.membershipCardNo}` : '';
@@ -3483,10 +3466,13 @@ export default function App() {
       if (cardB !== cardA) return cardB - cardA;
       return String(a.computedName || '').localeCompare(String(b.computedName || ''), 'th');
     });
-  }, [customers, searchTerm, filterCustomerStatus, customerSortMode]);
+  }, [activeTab, isPrintCustomerTableMode, customers, searchTerm, filterCustomerStatus, customerSortMode]);
 
   // 🌟 สรุปภาพรวมลูกค้า (Summary Cards) 🌟
   const customerSummaryStats = useMemo(() => {
+    if (activeTab !== 'customers') {
+      return { total: 0, vipCount: 0, cardCount: 0, legacyCount: 0, avgAccumulated: 0, totalCourses: 0, topSpender: null };
+    }
     const validCustomers = customers.filter(c => !c.isWalkIn);
     const vipCount = validCustomers.filter(c => c.isApproved).length;
     const cardCount = validCustomers.filter(c => c.hasAccumCard).length;
@@ -3495,10 +3481,11 @@ export default function App() {
     const totalCourses = processedCourses.reduce((sum, c) => sum + c.computedRemainQty, 0);
     const topSpender = validCustomers.length > 0 ? validCustomers.reduce((max, c) => (c.realAccumulatedAmount || 0) > (max.realAccumulatedAmount || 0) ? c : max, validCustomers[0]) : null;
     return { total: validCustomers.length, vipCount, cardCount, legacyCount, avgAccumulated, totalCourses, topSpender };
-  }, [customers, processedCourses]);
+  }, [activeTab, customers, processedCourses]);
 
   // 🌟 จัดอันดับลูกค้า (Rankings) 🌟
   const rankedCustomers = useMemo(() => {
+    if (activeTab !== 'customers' || customerViewMode !== 'ranking') return [];
     return customers.filter(c => {
       const nick = c.computedNickname ? ` ${c.computedNickname}` : '';
       const card = c.membershipCardNo ? ` ${c.membershipCardNo}` : '';
@@ -3545,7 +3532,7 @@ export default function App() {
          default: return b.realAccumulatedAmount - a.realAccumulatedAmount;
        }
     }).slice(0, 50);
-  }, [customers, searchTerm, filterCustomerStatus, customerSortBy, processedCourses]);
+  }, [activeTab, customerViewMode, customers, searchTerm, filterCustomerStatus, customerSortBy, getCustomerCourses]);
 
   // 🌟 ประมวลผลการแจ้งเตือน (Notifications) 🌟
   const { notifications, totalPendingCount } = useMemo(() => {
