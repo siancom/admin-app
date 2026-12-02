@@ -50,7 +50,7 @@ import {
   isUsageType, isAddType, isFreeUsageApp as isFreeUsage, extractHistoryQty, 
   isMoleHistoryRecord, checkWarranty, getHistoryDateKey, getHistorySortTime, 
   getHistoryBranch, isHistoryUsageRecord, isLegacyHistory, isLegacyCustomer, isRealProductRequisition,
-  isUnpaidOrExcludedStatus, isCourseOrServiceHistory, getProductAccumulationAmount
+  isUnpaidOrExcludedStatus, isCourseOrServiceHistory, getProductAccumulationAmount, extractProductHistoryAmount
 } from './utils/courseUtils';
 import { handleProfileImgError, parseImageUrl, getProfilePicData } from './utils/imageUtils';
 import { getSafeDateTime, getBookingStatus, getOrderStatus } from './utils/dateUtils';
@@ -2084,7 +2084,7 @@ export default function App() {
       
       myHistories.forEach(h => {
          const type = String(getFuzzyKey(h, ["ประเภท", "col_4"]) || '');
-         const amt = parseNumber(getFuzzyKey(h, ["ยอดสินค้า", "ยอดจัดซื้อ", "ยอดเงิน", "ยอด", "col_19"]));
+         const amt = extractProductHistoryAmount(h, type);
          const isLegacy = !h.courseId;
          const rawProduct = String(getFuzzyKey(h, ["สินค้า", "col_18", "รายการสินค้า", "รายการเบิก"]) || '').trim();
          const rawAction = String(getFuzzyKey(h, ["รายการที่ทำ", "บริการ", "รายการ", "col_23"]) || '').trim();

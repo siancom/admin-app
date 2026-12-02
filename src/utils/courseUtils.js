@@ -140,6 +140,21 @@ export function isCourseOrServiceHistory(h, type = '', displayName = '') {
 }
 
 /**
+ * ดึงยอดเงินซื้อสินค้าจากประวัติ (รองรับระบบเก่า AppSheet ประเภท "ซื้อสินค้าและสะสมยอด" ที่ col_19 = 0 แต่กรอกยอดไว้ใน จำนวนเงินที่ชำระ/ยอดโอน/ยอดเงินสด)
+ */
+export function extractProductHistoryAmount(h, type = '') {
+  if (!h) return 0;
+  const primary = parseNumber(getFuzzyKey(h, ['ยอดสินค้า', 'ยอดจัดซื้อ', 'ยอดเงิน', 'ยอดเบิก', 'ยอด', 'col_19']));
+  if (primary > 0) return primary;
+  const t = String(type || getFuzzyKey(h, ['ประเภท', 'col_4']) || '').trim();
+  if (t.includes('ซื้อสินค้า') || t.includes('สะสมยอด') || t.includes('จัดซื้อ')) {
+    const paidFallback = parseNumber(getFuzzyKey(h, ['จำนวนเงินที่ชำระ', 'ยอดโอน', 'ยอดเงินสด', 'col_28', 'col_31']));
+    if (paidFallback > 0) return paidFallback;
+  }
+  return 0;
+}
+
+/**
  * คำนวณยอดเงินเฉพาะส่วนที่เป็น "สินค้า" สำหรับสะสมยอด (หากบิลมีทั้งสินค้าและคอร์ส จะคิดเฉพาะยอดสินค้า)
  */
 export function getProductAccumulationAmount(h, totalAmt) {
