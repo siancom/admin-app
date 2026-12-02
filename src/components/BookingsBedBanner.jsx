@@ -15,12 +15,15 @@ import {
   Receipt,
   Ticket,
   ChevronRight,
+  Scissors,
+  Layers,
 } from 'lucide-react';
 import { db } from '../config/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
 import { getLocalYYYYMMDD, normalizeBranchName, parseNumber } from '../utils/parse';
 import { getSafeDateTime } from '../utils/dateUtils';
 import BookingCountdown from './BookingCountdown';
+import BedBillSplitMergeModal from './BedBillSplitMergeModal';
 
 /**
  * 🛏️ BookingsBedBanner
@@ -38,12 +41,13 @@ export default function BookingsBedBanner({
 }) {
   const [selectedBedKey, setSelectedBedKey] = useState(null);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [billActionModal, setBillActionModal] = useState({ mode: null, sourceOrder: null });
 
   const todayIso = getLocalYYYYMMDD();
   const activeBranch = branch && branch !== 'all' ? branch : '';
   const normBranch = normalizeBranchName(activeBranch);
 
-  const { beds, occupiedCount, freeCount } = useMemo(() => {
+  const { beds, occupiedCount, freeCount, parkedOrdersList, allBedKeys } = useMemo(() => {
     const activeBookings = (bookings || []).filter((b) => {
       if (!b || b.status !== 'กำลังใช้บริการ') return false;
       if (normBranch && normalizeBranchName(b.branch) !== normBranch) return false;
@@ -97,7 +101,13 @@ export default function BookingsBedBanner({
     });
 
     const occ = list.filter((b) => b.isOccupied).length;
-    return { beds: list, occupiedCount: occ, freeCount: list.length - occ };
+    return {
+      beds: list,
+      occupiedCount: occ,
+      freeCount: list.length - occ,
+      parkedOrdersList: parkedOrders,
+      allBedKeys: sortedKeys,
+    };
   }, [bookings, orders, normBranch, todayIso]);
 
   const selectedBed = useMemo(
@@ -175,6 +185,20 @@ export default function BookingsBedBanner({
             </span>
           </div>
           <div className="flex items-center gap-1.5 text-[10px] font-extrabold">
+            <button
+              type="button"
+              onClick={() => setBillActionModal({ mode: 'merge', sourceOrder: null })}
+              disabled={parkedOrdersList.length < 2}
+              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border transition-all cursor-pointer ${
+                parkedOrdersList.length >= 2
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 shadow-xs'
+                  : 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+              }`}
+              title={parkedOrdersList.length >= 2 ? 'รวมบิลจากหลายเตียงเป็นบิลเดียว' : 'ต้องมีบิลพักอย่างน้อย 2 เตียงจึงจะรวมบิลได้'}
+            >
+              <Layers size={11} />
+              <span>รวมบิล</span>
+            </button>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
               ว่าง {freeCount} เตียง
@@ -493,6 +517,34 @@ export default function BookingsBedBanner({
                     )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {selectedBed.parkedOrder &&
+                        (selectedBed.parkedOrder.cartItems || []).reduce((s, i) => s + (Number(i.qty) || 1), 0) >= 2 && (
+                          <button
+                            type="button"
+                            disabled={isUpdating}
+                            onClick={() => {
+                              const ord = selectedBed.parkedOrder;
+                              setSelectedBedKey(null);
+                              setBillActionModal({ mode: 'split', sourceOrder: ord });
+                            }}
+                            className="w-full py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                          >
+                            <Scissors size={14} /> แยกบิล
+                          </button>
+                        )}
+                      {selectedBed.parkedOrder && parkedOrdersList.length >= 2 && (
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => {
+                            setSelectedBedKey(null);
+                            setBillActionModal({ mode: 'merge', sourceOrder: null });
+                          }}
+                          className="w-full py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Layers size={14} /> รวมบิลกับเตียงอื่น
+                        </button>
+                      )}
                       {selectedBed.booking && (
                         <button
                           type="button"
@@ -547,6 +599,22 @@ export default function BookingsBedBanner({
           </div>
         </div>
       )}
+
+      {/* ✂️🔀 แยกบิล / รวมบิล Modal */}
+      <BedBillSplitMergeModal
+        mode={billActionModal.mode}
+        sourceOrder={billActionModal.sourceOrder}
+        parkedOrders={parkedOrdersList}
+        allBedKeys={allBedKeys}
+        branch={activeBranch || 'เฉวง'}
+        onClose={() => setBillActionModal({ mode: null, sourceOrder: null })}
+        onPullOrderToPos={(order) => {
+          if (onPullBedToPos && order) {
+            onPullBedToPos({ bedNumber: order.bedNumber, parkedOrder: order, booking: null });
+          }
+        }}
+      />
     </>
   );
 }
+

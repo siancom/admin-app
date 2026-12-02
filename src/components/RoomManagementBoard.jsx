@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { Bed, User, Clock, CheckCircle, X, Phone, Activity, FileText, QrCode, RotateCcw } from 'lucide-react';
+import { Bed, User, Clock, CheckCircle, X, Phone, Activity, FileText, QrCode, RotateCcw, Scissors, Layers } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { db } from '../config/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
 import { getLocalYYYYMMDD, normalizeBranchName } from '../utils/parse';
 import { getSafeDateTime } from '../utils/dateUtils';
+import BedBillSplitMergeModal from './BedBillSplitMergeModal';
 
 export default function RoomManagementBoard({ bookings = [], orders = [], globalBranch, isOpen, onClose, onRetrieveParkedOrder }) {
   const [expandedBed, setExpandedBed] = useState(null);
   const [printQrBed, setPrintQrBed] = useState(null);
+  const [billActionModal, setBillActionModal] = useState({ mode: null, sourceOrder: null });
 
   if (!isOpen) return null;
 
@@ -94,9 +96,24 @@ export default function RoomManagementBoard({ bookings = [], orders = [], global
               <p className="text-slate-500 text-sm font-medium">ดูสถานะและข้อมูลการใช้เตียงทรีตเมนต์แบบ Real-time</p>
             </div>
           </div>
-          <button onClick={onClose} className="p-2 bg-slate-100 hover:bg-slate-200 rounded-full text-slate-500 transition-colors">
-            <X size={20} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setBillActionModal({ mode: 'merge', sourceOrder: null })}
+              disabled={parkedOrders.length < 2}
+              className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+                parkedOrders.length >= 2
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+              }`}
+              title={parkedOrders.length >= 2 ? 'รวมบิลจากหลายเตียงเป็นบิลเดียว' : 'ต้องมีบิลพักอย่างน้อย 2 เตียงจึงจะรวมบิลได้'}
+            >
+              <Layers size={15} /> รวมบิล
+            </button>
+            <button onClick={onClose} className="p-2 bg-slate-100 hover:bg-slate-200 rounded-full text-slate-500 transition-colors cursor-pointer">
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
         <div className="overflow-y-auto custom-scrollbar flex-1 pb-2">
@@ -205,6 +222,14 @@ export default function RoomManagementBoard({ bookings = [], orders = [], global
                                 >
                                   ดึงบิลกลับ POS
                                 </button>
+                                {(occupyingParkedOrder.cartItems || []).reduce((s, i) => s + (Number(i.qty) || 1), 0) >= 2 && (
+                                  <button 
+                                    onClick={(e) => { e.stopPropagation(); setBillActionModal({ mode: 'split', sourceOrder: occupyingParkedOrder }); }}
+                                    className="w-full py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-sm font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                  >
+                                    <Scissors size={15} /> แยกบิล
+                                  </button>
+                                )}
                                 <button 
                                   onClick={(e) => { e.stopPropagation(); handleClearParkedBed(bedNumber); }}
                                   className="w-full py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-sm font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
@@ -274,6 +299,21 @@ export default function RoomManagementBoard({ bookings = [], orders = [], global
            </div>
         </div>
       )}
+
+      {/* ✂️🔀 แยกบิล / รวมบิล Modal */}
+      <BedBillSplitMergeModal
+        mode={billActionModal.mode}
+        sourceOrder={billActionModal.sourceOrder}
+        parkedOrders={parkedOrders}
+        allBedKeys={['1', '2', '3', '4']}
+        branch={globalBranch || 'เฉวง'}
+        onClose={() => setBillActionModal({ mode: null, sourceOrder: null })}
+        onPullOrderToPos={(order) => {
+          if (onRetrieveParkedOrder && order) {
+            onRetrieveParkedOrder(order);
+          }
+        }}
+      />
     </div>
   );
 }
