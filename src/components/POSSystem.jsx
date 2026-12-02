@@ -9413,7 +9413,9 @@ export default function POSSystem({
                 setCart([]);
                 setGlobalDiscount(0);
                 setAppCreditPaidAmount(0);
+                setSelectedCustomer(null);
                 setShowParkBedModal(false);
+                setIsMobileCartOpen(false);
               } catch (err) {
                 console.error(err);
                 showToast('เกิดข้อผิดพลาดในการพักบิล', 'error');
