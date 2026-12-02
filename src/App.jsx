@@ -1956,8 +1956,9 @@ export default function App() {
           }
         }
         creditUsed = Math.min(initialCredit, Math.max(0, creditUsed));
-      } else if (is5000ProductSetCourse && isPaidFullSet) {
-        creditUsed = 5000;
+      }
+      if (is5000ProductSetCourse && isPaidFullSet) {
+        creditUsed = Math.max(creditUsed, 5000);
       }
 
       if (creditUsed > 0) {
