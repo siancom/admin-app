@@ -425,6 +425,44 @@ export default function App() {
     setActiveTab('pos');
   };
 
+  // 👤 กดชื่อ/รูปลูกค้าในการ์ดนัดหมาย เพื่อเปิดดูรายละเอียดลูกค้าทันที
+  const handleOpenCustomerFromBooking = (b, e) => {
+    if (e) e.stopPropagation();
+    if (!b) return;
+    const rawPhone = String(b.customerPhone || b.phone || '').replace(/\D/g, '');
+    const rawName = String(b.customerName || '').trim().replace(/\s+/g, '').toLowerCase();
+    const rawFirstName = String(b.customerName || '').trim().split(/\s+/)[0]?.toLowerCase() || '';
+    const lineUid = String(b.lineUid || '').trim();
+
+    let matched = null;
+    if (b.customerId) {
+      matched = (customers || []).find(c => c.id === b.customerId);
+    }
+    if (!matched && rawPhone && rawPhone.length >= 9) {
+      matched = customerMapByPhone.get(rawPhone) || (customers || []).find(c => {
+        const cp = String(c.cleanPhone || getFuzzyKey(c, ["เบอร์โทร", "col_3", "phone"]) || '').replace(/\D/g, '');
+        return cp === rawPhone;
+      });
+    }
+    if (!matched && lineUid) {
+      matched = (customers || []).find(c => String(c.lineUid || c.lineUserId || '').trim() === lineUid);
+    }
+    if (!matched && rawName) {
+      matched = (customers || []).find(c => {
+        const cn = String(c.computedName || getFuzzyKey(c, ["ชื่อ", "col_1", "name"]) || '').trim().replace(/\s+/g, '').toLowerCase();
+        const nick = String(getFuzzyKey(c, ["ชื่อเล่น", "nickname", "col_4"]) || '').trim().replace(/\s+/g, '').toLowerCase();
+        return cn === rawName || (nick && nick === rawName) || (rawFirstName && cn && cn === rawFirstName);
+      });
+    }
+
+    if (matched) {
+      setBookingTicket(null);
+      setSelectedCustomer(matched);
+    } else {
+      triggerToast(`ยังไม่พบข้อมูลสมาชิก "${b.customerName || b.customerPhone || '-'}" ในระบบลูกค้า`, 'error');
+    }
+  };
+
   const handleReturnToStaffDashboard = useCallback(() => {
     setPosReturnToStaffAfterCheckout(false);
     setPosPreselectedUsageCourses([]);
@@ -8643,10 +8681,17 @@ const flexMessage = {
                                                             <div className="flex-1 p-2.5 pl-4 flex flex-col justify-between">
                                                                 <div className="flex justify-between items-start mb-1.5">
                                                                     <div className="flex items-center gap-1.5 flex-wrap">
-                                                                        <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center text-gray-400 overflow-hidden border border-gray-200 shrink-0 shadow-sm">
-                                                                            {picData ? <img src={picData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, picData.fallback, 'block')} /> : <Users size={10} />}
-                                                                        </div>
-                                                                        <p className="font-bold text-gray-800 text-[11px] leading-tight truncate max-w-[100px]">{String(b.customerName || '-').split(' ')[0]}</p>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(e) => handleOpenCustomerFromBooking(b, e)}
+                                                                            className="flex items-center gap-1.5 rounded-lg px-1 py-0.5 -ml-1 hover:bg-indigo-50 transition-colors group/cust cursor-pointer text-left"
+                                                                            title="คลิกเพื่อดูรายละเอียดลูกค้า"
+                                                                        >
+                                                                            <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center text-gray-400 overflow-hidden border border-gray-200 group-hover/cust:border-indigo-400 shrink-0 shadow-sm">
+                                                                                {picData ? <img src={picData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, picData.fallback, 'block')} /> : <Users size={10} />}
+                                                                            </div>
+                                                                            <p className="font-bold text-gray-800 group-hover/cust:text-indigo-700 group-hover/cust:underline text-[11px] leading-tight truncate max-w-[110px]">{String(b.customerName || '-').split(' ')[0]}</p>
+                                                                        </button>
                                                                         {(() => {
                                                                             const isLineBooking = Boolean(
                                                                                 b.lineUid || 
@@ -8909,10 +8954,17 @@ const flexMessage = {
                                     <div className="flex-1 p-2.5 pl-4 flex flex-col justify-between">
                                         <div className="flex justify-between items-start mb-1.5">
                                             <div className="flex items-center gap-1.5 flex-wrap">
-                                                <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center text-gray-400 overflow-hidden border border-gray-200 shrink-0 shadow-sm">
-                                                    {picData ? <img src={picData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, picData.fallback, 'block')} /> : <Users size={10} />}
-                                                </div>
-                                                <p className="font-bold text-gray-800 text-[11px] leading-tight truncate max-w-[100px]">{String(b.customerName || '-').split(' ')[0]}</p>
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleOpenCustomerFromBooking(b, e)}
+                                                    className="flex items-center gap-1.5 rounded-lg px-1 py-0.5 -ml-1 hover:bg-indigo-50 transition-colors group/cust cursor-pointer text-left"
+                                                    title="คลิกเพื่อดูรายละเอียดลูกค้า"
+                                                >
+                                                    <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center text-gray-400 overflow-hidden border border-gray-200 group-hover/cust:border-indigo-400 shrink-0 shadow-sm">
+                                                        {picData ? <img src={picData.primary} alt="Profile" className="w-full h-full object-cover" referrerPolicy="no-referrer" onError={(e) => handleProfileImgError(e, picData.fallback, 'block')} /> : <Users size={10} />}
+                                                    </div>
+                                                    <p className="font-bold text-gray-800 group-hover/cust:text-indigo-700 group-hover/cust:underline text-[11px] leading-tight truncate max-w-[110px]">{String(b.customerName || '-').split(' ')[0]}</p>
+                                                </button>
                                                 {(() => {
                                                     const isLineBooking = Boolean(
                                                         b.lineUid || 
@@ -14262,9 +14314,15 @@ const flexMessage = {
                       <p className="font-black text-gray-800 text-sm truncate">{bookingTicket.courseName || 'บริการทั่วไป'}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-bold text-gray-700 flex items-center gap-1">
-                        <User size={13} className="text-gray-400" /> {bookingTicket.customerName || '-'}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleOpenCustomerFromBooking(bookingTicket, e)}
+                        className="font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50/80 hover:bg-indigo-100 border border-indigo-200/80 px-2 py-0.5 rounded-lg flex items-center gap-1 transition-colors cursor-pointer"
+                        title="คลิกเพื่อดูรายละเอียดลูกค้า"
+                      >
+                        <User size={13} className="text-indigo-500" />
+                        <span className="underline decoration-indigo-300 underline-offset-2">{bookingTicket.customerName || '-'}</span>
+                      </button>
                       <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-700 border border-purple-200 font-black text-[10px] flex items-center gap-1 shadow-xs">
                         <Users size={11} /> {Number(bookingTicket.guestsCount || bookingTicket.pax || 1)} ท่าน
                       </span>
