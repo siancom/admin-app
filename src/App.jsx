@@ -33,6 +33,7 @@ import MapPinModal from './components/MapPinModal';
 import AdminBookingForm from './components/AdminBookingForm';
 import CancelRefundModal from './components/CancelRefundModal';
 import SkinAiBanner from './components/SkinAiBanner';
+import BedQuickPullStrip from './components/BedQuickPullStrip';
 import { analyzeSkinIssue } from './utils/skinAiUtils';
 import { DEFAULT_BOOKING_CONFIG, calculateBookingDuration } from './utils/bookingConfig';
 import { QRCodeSVG } from 'qrcode.react';
@@ -384,6 +385,7 @@ export default function App() {
   const [customerModalTab, setCustomerModalTab] = useState('courses'); 
   const [posPreselectedCustomer, setPosPreselectedCustomer] = useState(null);
   const [posPreselectedItems, setPosPreselectedItems] = useState([]);
+  const [posPreselectedParkedOrder, setPosPreselectedParkedOrder] = useState(null);
   const [posPreselectedUsageCourses, setPosPreselectedUsageCourses] = useState([]);
   const [posReturnToStaffAfterCheckout, setPosReturnToStaffAfterCheckout] = useState(false);
   const [posPreselectedBeforePhotos, setPosPreselectedBeforePhotos] = useState([]);
@@ -396,6 +398,30 @@ export default function App() {
     setPosPreselectedBeforePhotos(beforePhotos || []);
     setPosPreselectedStaffName(staffName || activeStaff?.name || '');
     setPosReturnToStaffAfterCheckout(true);
+    setActiveTab('pos');
+  };
+
+  // 🛏️ ดึงลูกค้าที่พักบิล/กำลังรับบริการบนเตียงเข้าหน้า POS ทันที
+  const handlePullBedToPos = ({ parkedOrder, booking }) => {
+    const rawPhone = String(parkedOrder?.customerPhone || booking?.phone || booking?.customerPhone || '').replace(/\D/g, '');
+    const rawName = String(parkedOrder?.customerName || booking?.customerName || '').trim().replace(/\s+/g, '').toLowerCase();
+
+    const matchedCustomer = (customers || []).find((c) => {
+      const cp = String(c.cleanPhone || getFuzzyKey(c, ["เบอร์โทร", "col_3", "phone"]) || '').replace(/\D/g, '');
+      if (rawPhone && rawPhone.length >= 9 && cp === rawPhone) return true;
+      const cn = String(c.computedName || getFuzzyKey(c, ["ชื่อ", "col_1", "name"]) || '').trim().replace(/\s+/g, '').toLowerCase();
+      return Boolean(rawName && cn && cn === rawName);
+    }) || null;
+
+    if (matchedCustomer) {
+      setPosPreselectedCustomer(matchedCustomer);
+    }
+    if (parkedOrder) {
+      setPosPreselectedParkedOrder(parkedOrder);
+    }
+    if (booking?.id) {
+      setPosActiveBookingId(booking.id);
+    }
     setActiveTab('pos');
   };
 
@@ -7952,6 +7978,8 @@ const flexMessage = {
               clearPosPreselectedCustomer={() => setPosPreselectedCustomer(null)}
               posPreselectedItems={posPreselectedItems}
               clearPosPreselectedItems={() => setPosPreselectedItems([])}
+              posPreselectedParkedOrder={posPreselectedParkedOrder}
+              clearPosPreselectedParkedOrder={() => setPosPreselectedParkedOrder(null)}
               posPreselectedUsageCourses={posPreselectedUsageCourses}
               clearPosPreselectedUsageCourses={() => setPosPreselectedUsageCourses([])}
               posPreselectedBeforePhotos={posPreselectedBeforePhotos}
@@ -8145,6 +8173,14 @@ const flexMessage = {
                      })()}
                   </div>
                </div>
+
+               {/* 🛏️ สถานะเตียงทรีตเมนต์สวยๆ ดึงลูกค้าที่พักบิลเข้า POS ทันที */}
+               <BedQuickPullStrip
+                 bookings={bookings}
+                 orders={orders}
+                 globalBranch={globalBranch}
+                 onPullBedToPos={handlePullBedToPos}
+               />
                
                {/* Staff Tabs */}
                <div className="flex bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden mb-6 flex-wrap">

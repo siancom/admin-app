@@ -617,7 +617,9 @@ export default function POSSystem({
   bookingBadgeCount = null,
   onViewCourseDetails = () => {},
   posPreselectedItems = [],
-  clearPosPreselectedItems = () => {}
+  clearPosPreselectedItems = () => {},
+  posPreselectedParkedOrder = null,
+  clearPosPreselectedParkedOrder = () => {}
 }) {
   // 🌟 โหมดส่งยอดด่วน — เปิดหน้า EOD ทันที (ไม่เด้ง SOD) และแจ้ง parent เมื่อปิดหน้าต่าง
   const quickEodActiveRef = useRef(!!autoOpenEod);
@@ -666,6 +668,39 @@ export default function POSSystem({
       }
     }
   }, [posPreselectedItems]);
+
+  // 🛏️ ดึงบิลที่พักไว้บนเตียงเข้าหน้า POS จากแถบสถานะเตียงหน้าหลัก
+  useEffect(() => {
+    if (posPreselectedParkedOrder) {
+      const order = posPreselectedParkedOrder;
+      if (Array.isArray(order.cartItems) && order.cartItems.length > 0) {
+        setCart(order.cartItems);
+      }
+      if (order.discount) {
+        setGlobalDiscount(parseNumber(order.discount));
+      }
+      if (order.id) {
+        setActiveCustomerAppOrderIds(prev => [...new Set([...prev, order.id])]);
+      }
+      if (order.customerPhone || order.customerName) {
+        const cleanPhone = String(order.customerPhone || '').replace(/[^0-9]/g, '');
+        const cleanName = String(order.customerName || '').trim().replace(/\s+/g, '').toLowerCase();
+        const targetCustomer = (customers || []).find(c => {
+          const phoneRaw = String(getFuzzyKey(c, ["เบอร์โทร", "col_3"]) || '').replace(/[^0-9]/g, '');
+          if (cleanPhone && cleanPhone.length >= 9 && phoneRaw === cleanPhone) return true;
+          const nameRaw = String(getFuzzyKey(c, ["ชื่อ", "col_1"]) || '').trim().replace(/\s+/g, '').toLowerCase();
+          return Boolean(cleanName && nameRaw && nameRaw === cleanName);
+        });
+        if (targetCustomer) {
+          setSelectedCustomer(targetCustomer);
+        }
+      }
+      showToast(`ดึงบิลเตียง ${order.bedNumber || '-'} (${order.customerName || 'ลูกค้าทั่วไป'}) เข้าหน้า POS แล้ว`, 'success');
+      if (clearPosPreselectedParkedOrder) {
+        clearPosPreselectedParkedOrder();
+      }
+    }
+  }, [posPreselectedParkedOrder]);
 
   // 🎁 State สำหรับการเลือกสินค้าตัดสต็อกของแถม
   const [selectingGiftItem, setSelectingGiftItem] = useState(null);
