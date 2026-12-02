@@ -9603,28 +9603,6 @@ export default function POSSystem({
               </div>
             )}
 
-            {(hasCourseUsage || isOwnerDirectUsage) && (
-              <div>
-                <div className="text-sm font-semibold text-slate-700 mb-2">เข้าใช้เตียง (สำหรับ Walk-in)</div>
-                <select
-                  value={selectedBed}
-                  onChange={(e) => setSelectedBed(e.target.value)}
-                  className="w-full p-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-500 font-bold text-slate-700 outline-none"
-                >
-                  <option value="">ไม่ระบุเตียง (แค่ตัดคอร์สอย่างเดียว)</option>
-                  {Array.from({ length: 4 }).map((_, i) => {
-                     const bedNum = String(i + 1);
-                     const isOccupied = bookings && bookings.some(b => String(b.bedNumber) === bedNum && b.status === 'กำลังใช้บริการ' && b.branch === (globalBranch || 'เฉวง'));
-                     return (
-                       <option key={bedNum} value={bedNum} disabled={isOccupied}>
-                         เตียง {bedNum} {isOccupied ? '(ไม่ว่าง)' : '(ว่าง)'}
-                       </option>
-                     );
-                  })}
-                </select>
-              </div>
-            )}
-
             {globalRole === 'owner' && (
                 <div>
                   <div className="text-sm font-semibold text-slate-700 mb-2">วันที่ทำรายการ (ย้อนหลังได้เฉพาะเจ้าของ)</div>
@@ -10299,6 +10277,72 @@ export default function POSSystem({
                                 </>
                               );
                             })()}
+                          </div>
+                        </div>
+                      ) : singleCourseTabModal === 'course' ? (
+                        <div className="p-3 bg-teal-50/70 rounded-2xl border border-teal-200 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-black text-teal-900">
+                              🎯 รายการในใบคอร์สลูกค้า ({courseSpecificItems.length} รายการ):
+                            </span>
+                            <span className="text-[10px] text-teal-700 font-medium">
+                              แตะเพื่อเลือกบริการที่ทำในครั้งนี้
+                            </span>
+                          </div>
+                          {courseSpecificItems.length === 0 ? (
+                            <div className="p-4 text-center bg-white rounded-xl border border-teal-100 text-xs text-slate-500">
+                              ไม่พบรายการย่อยในใบคอร์ส สามารถเลือกจากแท็บ &quot;⚡ ลงเครื่อง&quot; หรือ &quot;💆 บริการพื้นฐาน&quot; ได้
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {courseSpecificItems.map((itemName, idx) => {
+                                const isSelected = isServiceSelected(itemName);
+                                return (
+                                  <button
+                                    key={`course-item-${idx}`}
+                                    type="button"
+                                    onClick={() => toggleServiceName(itemName)}
+                                    className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all border cursor-pointer active:scale-95 ${
+                                      isSelected
+                                        ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                                        : 'bg-white text-teal-900 border-teal-200 hover:bg-teal-100/80'
+                                    }`}
+                                  >
+                                    {isSelected ? `✓ ${itemName}` : `+ ${itemName}`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      ) : singleCourseTabModal === 'machine' ? (
+                        <div className="p-3 bg-pink-50/70 rounded-2xl border border-pink-200 space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-black text-pink-900">
+                              ⚡ รายการลงเครื่อง ({MACHINE_TREATMENT_ADDONS.length} เครื่อง):
+                            </span>
+                            <span className="text-[10px] text-pink-700 font-medium">
+                              แตะเพื่อเลือกเครื่องที่ให้บริการ
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {MACHINE_TREATMENT_ADDONS.map((m) => {
+                              const isSelected = isServiceSelected(m.name);
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => toggleServiceName(m.name, m)}
+                                  className={`px-3 py-1.5 text-xs font-bold rounded-xl transition-all border cursor-pointer active:scale-95 ${
+                                    isSelected
+                                      ? 'bg-pink-600 text-white border-pink-600 shadow-xs'
+                                      : 'bg-white text-slate-800 border-pink-200 hover:bg-pink-100/70'
+                                  }`}
+                                >
+                                  {isSelected ? `✓ ${m.name}` : `+ ${m.name}`}
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
                       ) : singleCourseTabModal === 'renew' ? (
