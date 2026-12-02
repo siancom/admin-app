@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bed, User, Clock, CheckCircle, X, Phone, Activity, FileText, QrCode } from 'lucide-react';
+import { Bed, User, Clock, CheckCircle, X, Phone, Activity, FileText, QrCode, RotateCcw } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { db } from '../config/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
@@ -54,6 +54,30 @@ export default function RoomManagementBoard({ bookings = [], orders = [], global
     } catch (error) {
       console.error(error);
       alert('เกิดข้อผิดพลาดในการเคลียร์เตียง');
+    }
+  };
+
+  // 🧹 ล้างบิลที่พักไว้บนเตียงเพื่อรีเซตรายการใหม่
+  const handleClearParkedBed = async (bedNum) => {
+    const targetOrders = parkedOrders.filter(o => String(o.bedNumber) === String(bedNum));
+    if (targetOrders.length === 0) return;
+    if (!window.confirm(`ต้องการล้างรายการบิลที่พักไว้บนเตียง ${bedNum} เพื่อรีเซตใหม่ใช่หรือไม่?`)) return;
+    try {
+      await Promise.all(
+        targetOrders.map(o =>
+          updateDoc(doc(db, 'orders', o.id), {
+            status: 'ยกเลิก',
+            isCancelled: true,
+            cancelledAt: new Date().toISOString(),
+            cancelReason: 'ล้างบิลพักบนเตียงเพื่อรีเซตใหม่',
+            bedNumber: null
+          })
+        )
+      );
+      setExpandedBed(null);
+    } catch (error) {
+      console.error(error);
+      alert('เกิดข้อผิดพลาดในการล้างบิลที่พักไว้');
     }
   };
 
@@ -174,12 +198,21 @@ export default function RoomManagementBoard({ bookings = [], orders = [], global
                               </button>
                             )}
                             {occupyingParkedOrder && (
-                              <button 
-                                onClick={(e) => { e.stopPropagation(); onRetrieveParkedOrder && onRetrieveParkedOrder(occupyingParkedOrder); }}
-                                className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl transition-colors shadow-md shadow-indigo-200"
-                              >
-                                ดึงบิลกลับ POS
-                              </button>
+                              <>
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); onRetrieveParkedOrder && onRetrieveParkedOrder(occupyingParkedOrder); }}
+                                  className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl transition-colors shadow-md shadow-indigo-200 cursor-pointer"
+                                >
+                                  ดึงบิลกลับ POS
+                                </button>
+                                <button 
+                                  onClick={(e) => { e.stopPropagation(); handleClearParkedBed(bedNumber); }}
+                                  className="w-full py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-sm font-bold rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                                  title="ล้างรายการบิลที่พักไว้บนเตียงนี้เพื่อรีเซตใหม่"
+                                >
+                                  <RotateCcw size={15} /> ล้างรายการ / รีเซตใหม่
+                                </button>
+                              </>
                             )}
                           </div>
                         )}

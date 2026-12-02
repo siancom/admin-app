@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
-import { Bed, Clock, ShoppingCart, Sparkles, User, ArrowRight, CheckCircle2, Receipt } from 'lucide-react';
+import { Bed, Clock, ShoppingCart, Sparkles, User, ArrowRight, CheckCircle2, Receipt, RotateCcw } from 'lucide-react';
+import { db } from '../config/firebase';
+import { doc, updateDoc } from 'firebase/firestore';
 import { getLocalYYYYMMDD, normalizeBranchName, parseNumber } from '../utils/parse';
 import { getSafeDateTime } from '../utils/dateUtils';
 
@@ -149,6 +151,37 @@ export default function BedQuickPullStrip({
       return d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) + ' น.';
     }
     return String(isoOrStr);
+  };
+
+  const handleClearParkedBed = async (e, bedKey) => {
+    e.stopPropagation();
+    const targetOrders = (orders || []).filter(
+      (o) =>
+        o &&
+        o.status === 'รอชำระเงิน' &&
+        o.source === 'POS_Parked' &&
+        String(o.bedNumber || '').trim() === String(bedKey) &&
+        (!normGlobalBranch || normalizeBranchName(o.branch) === normGlobalBranch) &&
+        getLocalYYYYMMDD(o.createdAt) === todayIso
+    );
+    if (targetOrders.length === 0) return;
+    if (!window.confirm(`ต้องการล้างรายการบิลที่พักไว้บนเตียง ${bedKey} เพื่อรีเซตใหม่ใช่หรือไม่?`)) return;
+    try {
+      await Promise.all(
+        targetOrders.map((o) =>
+          updateDoc(doc(db, 'orders', o.id), {
+            status: 'ยกเลิก',
+            isCancelled: true,
+            cancelledAt: new Date().toISOString(),
+            cancelReason: 'ล้างบิลพักบนเตียงเพื่อรีเซตใหม่',
+            bedNumber: null,
+          })
+        )
+      );
+    } catch (err) {
+      console.error(err);
+      alert('เกิดข้อผิดพลาดในการล้างบิลที่พักไว้');
+    }
   };
 
   return (
@@ -313,10 +346,20 @@ export default function BedQuickPullStrip({
               {/* Bottom CTA Button */}
               <div className="mt-2.5 pt-2 border-t border-slate-100/80">
                 {hasParked ? (
-                  <div className="w-full py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 group-hover:from-indigo-700 group-hover:to-violet-700 text-white text-[11px] font-black flex items-center justify-center gap-1.5 shadow-xs transition-all">
-                    <ShoppingCart size={12} />
-                    <span>ดึงเข้า POS{parkedItemCount > 0 ? ` (${parkedItemCount})` : ''}</span>
-                    <ArrowRight size={12} className="group-hover:translate-x-0.5 transition-transform" />
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex-1 py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 group-hover:from-indigo-700 group-hover:to-violet-700 text-white text-[11px] font-black flex items-center justify-center gap-1.5 shadow-xs transition-all">
+                      <ShoppingCart size={12} />
+                      <span>ดึงเข้า POS{parkedItemCount > 0 ? ` (${parkedItemCount})` : ''}</span>
+                      <ArrowRight size={12} className="group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => handleClearParkedBed(e, bedKey)}
+                      className="p-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-colors shrink-0 cursor-pointer"
+                      title="ล้างรายการที่พักไว้เพื่อรีเซตใหม่"
+                    >
+                      <RotateCcw size={13} />
+                    </button>
                   </div>
                 ) : isOccupied ? (
                   <div className="w-full py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 group-hover:from-rose-600 group-hover:to-amber-600 text-white text-[11px] font-black flex items-center justify-center gap-1.5 shadow-xs transition-all">
