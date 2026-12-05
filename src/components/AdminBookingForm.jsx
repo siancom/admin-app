@@ -400,7 +400,9 @@ export default function AdminBookingForm({
     return (
         <form onSubmit={handleSubmit} className="space-y-6">
             
-            {/* 🌟 ข้อมูลลูกค้าและระบบค้นหาอัจฉริยะ (Intelligent Customer Lookup) 🌟 */}
+            {/* 🌟 ข้อมูลลูกค้าและระบบค้นหาอัจฉริยะ (ซ่อนเมื่อเป็น Walk-in) 🌟 */}
+            {!form.isWalkIn && (
+            <>
             <div className="relative bg-gradient-to-b from-gray-50/90 to-slate-50/50 p-4 sm:p-5 rounded-3xl border border-gray-200/80 shadow-xs" ref={dropdownRef}>
                 
                 {/* Header with smart indicator */}
@@ -713,6 +715,8 @@ export default function AdminBookingForm({
             </div>
 
             <hr className="border-gray-100" />
+            </>
+            )}
 
             {/* เลือกเตียงสำหรับ Walk-in (หรือเข้าใช้บริการวันนี้) — แสดงอยู่ด้านบนเลือกสาขา */}
             {(form.isWalkIn || form.date === new Date().toLocaleDateString('en-CA')) && (
@@ -786,7 +790,8 @@ export default function AdminBookingForm({
                 </div>
             </div>
 
-            {/* จำนวนผู้เข้ารับบริการ (1-3 ท่าน) */}
+            {/* จำนวนผู้เข้ารับบริการ (1-3 ท่าน — ซ่อนเมื่อเป็น Walk-in) */}
+            {!form.isWalkIn && (
             <div>
                 <div className="flex items-center justify-between mb-2">
                     <label className="flex items-center gap-1.5 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
@@ -824,6 +829,7 @@ export default function AdminBookingForm({
                     </p>
                 )}
             </div>
+            )}
 
             {/* วันที่ต้องการจอง (ซ่อนเมื่อเป็น Walk-in เพราะใช้วันที่ปัจจุบันอัตโนมัติ) */}
             {!form.isWalkIn && (
