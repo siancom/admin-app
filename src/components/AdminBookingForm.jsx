@@ -347,9 +347,14 @@ export default function AdminBookingForm({
         e.preventDefault();
         const effectiveRaw = (form.phone || customerSearch || '').trim();
         const effectivePhone = cleanDigits(effectiveRaw);
-        const effectiveName = (form.name || '').trim() || (effectivePhone ? `ลูกค้า (${formatPhone(effectivePhone)})` : '');
+        const searchTextName = !/^[\d\s-]+$/.test(customerSearch.trim()) ? customerSearch.trim() : '';
+        const walkInDefaultName = form.bedNumber ? `ลูกค้า Walk-in (เตียง ${form.bedNumber})` : 'ลูกค้า Walk-in';
+        const effectiveName =
+            (form.name || '').trim() ||
+            searchTextName ||
+            (effectivePhone ? `ลูกค้า (${formatPhone(effectivePhone)})` : (form.isWalkIn ? walkInDefaultName : ''));
 
-        if (!selectedCustomer) {
+        if (!selectedCustomer && !form.isWalkIn) {
             if (!effectivePhone) {
                 return alert('กรุณาระบุเบอร์โทรศัพท์ลูกค้าเพื่อทำการจอง');
             }
@@ -364,7 +369,7 @@ export default function AdminBookingForm({
             }
         }
 
-        if (!effectivePhone && !effectiveName) {
+        if (!form.isWalkIn && !effectivePhone && !effectiveName) {
             return alert('กรุณาระบุเบอร์โทรศัพท์หรือชื่อลูกค้าเพื่อทำการจอง');
         }
         if (!form.date || !form.time) {
@@ -375,8 +380,8 @@ export default function AdminBookingForm({
         await onSubmit({ 
             ...form, 
             name: effectiveName,
-            phone: effectivePhone || form.phone,
-            customerPhone: effectivePhone || form.phone,
+            phone: effectivePhone || (form.isWalkIn ? '' : form.phone),
+            customerPhone: effectivePhone || (form.isWalkIn ? '' : form.phone),
             dateTime: dateTimeStr, 
             duration: totalDuration,
             guestsCount: Math.min(3, Math.max(1, Number(form.guestsCount || 1))) 
@@ -927,11 +932,13 @@ export default function AdminBookingForm({
             <div className="pt-2">
                <button 
                    type="submit" 
-                   disabled={isSubmitting || (!selectedCustomer && !isEffectivePhoneValid)} 
+                   disabled={isSubmitting || (!form.isWalkIn && !selectedCustomer && !isEffectivePhoneValid)} 
                    className={`w-full font-black py-4 rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2 text-base ${
-                       !selectedCustomer && !isEffectivePhoneValid
+                       !form.isWalkIn && !selectedCustomer && !isEffectivePhoneValid
                            ? 'bg-gray-300 text-gray-500 cursor-not-allowed shadow-none'
-                           : 'bg-teal-500 hover:bg-teal-600 text-white shadow-teal-500/30 active:scale-95 cursor-pointer'
+                           : form.isWalkIn
+                               ? 'bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white shadow-purple-500/30 active:scale-95 cursor-pointer'
+                               : 'bg-teal-500 hover:bg-teal-600 text-white shadow-teal-500/30 active:scale-95 cursor-pointer'
                    }`}
                >
                    {isSubmitting ? (
@@ -939,10 +946,12 @@ export default function AdminBookingForm({
                    ) : (
                        <CalendarPlus size={20} />
                    )} 
-                   {!selectedCustomer && !isEffectivePhoneValid ? (
+                   {!form.isWalkIn && !selectedCustomer && !isEffectivePhoneValid ? (
                        effectiveDigits.length > 0 
                            ? `กรุณากรอกเบอร์โทรให้ครบ 10 หลักก่อนจอง (${effectiveDigits.length}/10)`
                            : 'กรุณาระบุเบอร์โทรศัพท์เพื่อจอง'
+                   ) : form.isWalkIn ? (
+                       form.bedNumber ? `บันทึก Walk-in เข้าเตียง ${form.bedNumber}` : 'บันทึกคิว Walk-in'
                    ) : (
                        'บันทึกนัดหมาย'
                    )}
