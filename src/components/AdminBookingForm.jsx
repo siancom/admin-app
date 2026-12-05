@@ -2,9 +2,11 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
     CalendarPlus, User, Users, Phone, Sparkles, MapPin, Loader2, Droplets, Zap, 
     Crosshair, MessageCircle, Package, CalendarDays, Search, Clock, 
-    UserPlus, CheckCircle2, AlertCircle, X, Crown, UserCheck, Check 
+    UserPlus, CheckCircle2, AlertCircle, X, Crown, UserCheck, Check, Bed 
 } from 'lucide-react';
 import { getFuzzyKey } from '../utils/fuzzy';
+import { getLocalYYYYMMDD, normalizeBranchName } from '../utils/parse';
+import { getSafeDateTime } from '../utils/dateUtils';
 import { DEFAULT_BOOKING_CONFIG, calculateBookingDuration } from '../utils/bookingConfig';
 
 const BRANCHES = ["เฉวง", "ละไม"];
@@ -27,6 +29,10 @@ export default function AdminBookingForm({
     onSubmit, 
     onClose, 
     initialBranch, 
+    initialIsWalkIn = false,
+    initialBed = '',
+    bookings = [],
+    orders = [],
     isSlotTaken, 
     customers = [], 
     courses = [],
@@ -34,15 +40,102 @@ export default function AdminBookingForm({
     onOpenRegisterCustomer,
     bookingConfig = DEFAULT_BOOKING_CONFIG 
 }) {
+    const getNearestSlotForNow = () => {
+        const now = new Date();
+        const nowMins = now.getHours() * 60 + now.getMinutes();
+        let best = TIME_SLOTS[0];
+        let bestDiff = Infinity;
+        TIME_SLOTS.forEach((slot) => {
+            const [sh, sm] = slot.split(':').map(Number);
+            const diff = Math.abs(sh * 60 + sm - nowMins);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = slot;
+            }
+        });
+        return best;
+    };
+
     const [form, setForm] = useState({
         name: '',
         phone: '',
         service: '',
         branch: initialBranch || BRANCHES[0],
         date: new Date().toLocaleDateString('en-CA'),
-        time: '',
-        guestsCount: 1
+        time: initialIsWalkIn ? getNearestSlotForNow() : '',
+        guestsCount: 1,
+        isWalkIn: Boolean(initialIsWalkIn),
+        bedNumber: initialBed ? String(initialBed) : ''
     });
+
+    // Sync initialIsWalkIn / initialBed when reopened
+    useEffect(() => {
+        setForm(prev => ({
+            ...prev,
+            branch: initialBranch || prev.branch || BRANCHES[0],
+            isWalkIn: Boolean(initialIsWalkIn),
+            bedNumber: initialBed ? String(initialBed) : (initialIsWalkIn ? prev.bedNumber : ''),
+            time: initialIsWalkIn && !prev.time ? getNearestSlotForNow() : prev.time
+        }));
+    }, [initialIsWalkIn, initialBed, initialBranch]);
+
+    // 🛏️ เช็คเตียงที่กำลังไม่ว่างของสาขาที่เลือกในวันนี้
+    const occupiedBedSet = useMemo(() => {
+        const todayIso = getLocalYYYYMMDD();
+        const normBr = normalizeBranchName(form.branch);
+        const set = new Set();
+        (bookings || []).forEach(b => {
+            if (!b || b.status !== 'กำลังใช้บริการ') return;
+            if (normBr && normalizeBranchName(b.branch) !== normBr) return;
+            const safeDt = getSafeDateTime(b);
+            const isToday = safeDt ? safeDt.startsWith(todayIso) : (typeof b.date === 'string' && getLocalYYYYMMDD(b.date) === todayIso);
+            if (isToday && b.bedNumber) set.add(String(b.bedNumber).trim());
+        });
+        (orders || []).forEach(o => {
+            if (!o || o.status !== 'รอชำระเงิน' || o.source !== 'POS_Parked') return;
+            if (normBr && normalizeBranchName(o.branch) !== normBr) return;
+            if (getLocalYYYYMMDD(o.createdAt) === todayIso && o.bedNumber) {
+                set.add(String(o.bedNumber).trim());
+            }
+        });
+        return set;
+    }, [bookings, orders, form.branch]);
+
+    // 📊 นับจำนวนคิวที่จอง/กำลังใช้บริการอยู่ในแต่ละช่วงเวลา เพื่อแสดง "ว่าง X/Y" สดๆ
+    const getSlotUsageInfo = (slotTime) => {
+        const maxBase = Number(bookingConfig?.maxConcurrentBookings || 2);
+        const overrideKey = `${form.date}_${form.branch}_${slotTime}`;
+        const extra = Number(bookingConfig?.extraSlotOverrides?.[overrideKey] || 0);
+        const maxCap = Math.max(1, maxBase + extra);
+
+        const [h, m] = slotTime.split(':').map(Number);
+        const reqStart = h * 60 + m;
+        const reqEnd = reqStart + Number(totalDuration || 60);
+        const normBr = normalizeBranchName(form.branch);
+
+        let used = 0;
+        (bookings || []).forEach(b => {
+            const st = String(b?.status || b?.['สถานะ'] || '').trim();
+            if (st === 'ยกเลิก' || st === 'ยกเลิกฉุกเฉิน' || st === 'ยกเลิกโดยลูกค้า' || st === 'เสร็จสิ้น') return;
+            if (normBr && b.branch && normalizeBranchName(b.branch) !== normBr) return;
+            const safeDt = getSafeDateTime(b);
+            const bDate = b.date || (safeDt ? safeDt.split('T')[0] : '');
+            if (bDate !== form.date) return;
+            const bTime = b.time || (safeDt ? safeDt.split('T')[1] : '');
+            if (!bTime) return;
+            const [bh, bm] = bTime.split(':').map(Number);
+            if (Number.isNaN(bh) || Number.isNaN(bm)) return;
+            const bStart = bh * 60 + bm;
+            const bDur = Number(b.duration || calculateBookingDuration(b.courseName || b.service || '', b.guestsCount || 1, bookingConfig) || 60);
+            const bEnd = bStart + bDur;
+            if (Math.max(reqStart, bStart) < Math.min(reqEnd, bEnd)) {
+                used += 1;
+            }
+        });
+
+        const remain = Math.max(0, maxCap - used);
+        return { used, maxCap, remain, isFull: remain <= 0 };
+    };
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     
@@ -720,26 +813,95 @@ export default function AdminBookingForm({
                 />
             </div>
 
+            {/* เลือกเตียงสำหรับ Walk-in (หรือเข้าใช้บริการวันนี้) */}
+            {(form.isWalkIn || form.date === new Date().toLocaleDateString('en-CA')) && (
+                <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-200/90 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-black text-purple-900 flex items-center gap-1.5">
+                            <Bed size={14} className="text-purple-600" />
+                            <span>เลือกเตียงเข้าใช้บริการ ({form.isWalkIn ? 'Walk-in เริ่มบริการทันที' : 'ตัวเลือกสำหรับวันนี้'})</span>
+                        </label>
+                        {form.bedNumber && (
+                            <button
+                                type="button"
+                                onClick={() => setForm({ ...form, bedNumber: '' })}
+                                className="text-[10px] font-bold text-slate-400 hover:text-rose-600 cursor-pointer"
+                            >
+                                ไม่ระบุเตียง
+                            </button>
+                        )}
+                    </div>
+                    <div className="grid grid-cols-4 gap-2">
+                        {['1', '2', '3', '4'].map((bedNum) => {
+                            const isOccupied = occupiedBedSet.has(bedNum);
+                            const isSelected = String(form.bedNumber) === bedNum;
+                            return (
+                                <button
+                                    key={`walkin-bed-${bedNum}`}
+                                    type="button"
+                                    disabled={isOccupied}
+                                    onClick={() => setForm({ ...form, bedNumber: isSelected ? '' : bedNum })}
+                                    className={`py-2.5 px-2 rounded-xl border-2 text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
+                                        isSelected
+                                            ? 'bg-purple-600 border-purple-700 text-white shadow-md scale-[1.02] cursor-pointer'
+                                            : isOccupied
+                                                ? 'bg-rose-50/70 border-rose-200 text-rose-400 cursor-not-allowed opacity-70'
+                                                : 'bg-white border-emerald-200 text-emerald-800 hover:border-purple-400 hover:bg-purple-50/50 cursor-pointer'
+                                    }`}
+                                >
+                                    <span className="text-xs font-black flex items-center gap-1">
+                                        <Bed size={12} /> เตียง {bedNum}
+                                    </span>
+                                    <span className={`text-[9.5px] font-bold ${isSelected ? 'text-purple-100' : isOccupied ? 'text-rose-500' : 'text-emerald-600'}`}>
+                                        {isSelected ? '✓ เลือกแล้ว' : isOccupied ? '🔴 ไม่ว่าง' : '🟢 ว่าง'}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <p className="text-[10px] font-semibold text-purple-700/80">
+                        {form.bedNumber
+                            ? `✓ เมื่อบันทึก เตียง ${form.bedNumber} จะขึ้นสถานะ "กำลังใช้บริการ" และหักคิวว่างในช่วงเวลา ${form.time || 'ที่เลือก'} อัตโนมัติ`
+                            : 'แตะเลือกเตียงที่ว่างเพื่อเริ่มบริการและอัปเดตคิวว่างในช่วงเวลานั้นทันที'}
+                    </p>
+                </div>
+            )}
+
             {/* เวลา (เลือกเวลาที่ว่าง) */}
             <div>
-                <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2">เวลา (เลือกเวลาที่ว่าง)</label>
-                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto pr-1">
+                <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2">
+                    เวลา (เลือกเวลาที่ว่าง • อัปเดตคิวว่างอัตโนมัติ)
+                </label>
+                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-52 overflow-y-auto pr-1">
                     {TIME_SLOTS.map(time => {
-                        const dateTimeStr = `${form.date}T${time}`;
-                        const disabled = isSlotTaken && isSlotTaken(dateTimeStr, totalDuration, form.branch);
+                        const slotInfo = getSlotUsageInfo(time);
+                        const disabled = slotInfo.isFull && !form.isWalkIn;
                         return (
                             <button
                                 key={time} type="button" disabled={disabled}
                                 onClick={() => setForm({...form, time})}
-                                className={`py-2.5 rounded-xl text-xs font-mono font-black border-2 transition-all ${
+                                className={`py-2 px-1 rounded-xl text-xs font-mono font-black border-2 transition-all flex flex-col items-center justify-center ${
                                     form.time === time
                                         ? 'bg-teal-500 border-teal-600 text-white shadow-md'
                                         : disabled
                                             ? 'bg-gray-50 border-gray-100 text-gray-400 cursor-not-allowed opacity-60'
-                                            : 'bg-white border-gray-100 text-gray-700 hover:border-teal-300 hover:text-teal-600'
+                                            : slotInfo.isFull
+                                                ? 'bg-amber-50 border-amber-200 text-amber-800 hover:border-amber-400'
+                                                : 'bg-white border-gray-100 text-gray-700 hover:border-teal-300 hover:text-teal-600'
                                 }`}
                             >
-                                {time}
+                                <span>{time}</span>
+                                <span className={`text-[9px] font-sans font-bold mt-0.5 ${
+                                    form.time === time
+                                        ? 'text-teal-50'
+                                        : slotInfo.isFull
+                                            ? 'text-rose-500'
+                                            : slotInfo.used > 0
+                                                ? 'text-amber-600'
+                                                : 'text-emerald-600'
+                                }`}>
+                                    {slotInfo.isFull ? 'เต็ม' : `ว่าง ${slotInfo.remain}/${slotInfo.maxCap}`}
+                                </span>
                             </button>
                         );
                     })}

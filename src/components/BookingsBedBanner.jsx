@@ -927,12 +927,13 @@ export default function BookingsBedBanner({
                     <button
                       type="button"
                       onClick={() => {
+                        const targetBed = selectedBed.bedKey;
                         closeBedModal();
-                        onAddWalkIn();
+                        onAddWalkIn(targetBed);
                       }}
                       className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                     >
-                      <Plus size={15} /> เพิ่มคิว Walk-in / นัดหมายทั่วไป
+                      <Plus size={15} /> เพิ่มคิว Walk-in เข้าเตียง {selectedBed.bedKey}
                     </button>
                   )}
                 </div>

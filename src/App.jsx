@@ -5603,31 +5603,39 @@ const flexMessage = {
     if (isNaN(h) || isNaN(m)) return false;
     const reqStart = h * 60 + m;
     const reqEnd = reqStart + Number(requestedDuration || 60);
+    const maxBase = Number(bookingConfig?.maxConcurrentBookings || 2);
+    const overrideKey = `${datePart}_${branch || ''}_${timePart.slice(0, 5)}`;
+    const extra = Number(bookingConfig?.extraSlotOverrides?.[overrideKey] || 0);
+    const maxCap = Math.max(1, maxBase + extra);
 
-    return bookings.some(b => {
+    let overlappingCount = 0;
+    bookings.forEach(b => {
       const status = getBookingStatus(b);
-      if (status === 'ยกเลิก' || status === 'เสร็จสิ้น') return false;
+      if (status === 'ยกเลิก' || status === 'ยกเลิกฉุกเฉิน' || status === 'ยกเลิกโดยลูกค้า' || status === 'เสร็จสิ้น') return;
 
       if (branch && b.branch && normalizeBranchName(b.branch) !== normalizeBranchName(branch)) {
-        return false;
+        return;
       }
 
       const safeDt = getSafeDateTime(b);
       const bDate = b.date || (safeDt ? safeDt.split('T')[0] : '');
-      if (bDate !== datePart) return false;
+      if (bDate !== datePart) return;
 
       const bTime = b.time || (safeDt ? safeDt.split('T')[1] : '');
-      if (!bTime) return false;
+      if (!bTime) return;
 
       const [bh, bm] = bTime.split(':').map(Number);
-      if (isNaN(bh) || isNaN(bm)) return false;
+      if (isNaN(bh) || isNaN(bm)) return;
 
       const bStart = bh * 60 + bm;
       const bDur = Number(b.duration || calculateBookingDuration(b.courseName || b.service || '', b.guestsCount || 1, bookingConfig) || 60);
       const bEnd = bStart + bDur;
 
-      return Math.max(reqStart, bStart) < Math.min(reqEnd, bEnd);
+      if (Math.max(reqStart, bStart) < Math.min(reqEnd, bEnd)) {
+        overlappingCount += 1;
+      }
     });
+    return overlappingCount >= maxCap;
   };
 
   // 🤖 Helper to get active Gemini API key from localStorage or Firestore
@@ -8532,10 +8540,10 @@ const flexMessage = {
                     onPullBedToPos={handlePullBedToPos}
                     onOpenCustomer={handleOpenCustomerFromBooking}
                     onGoToPosDeduction={handleGoToPosDeduction}
-                    onAddWalkIn={() => {
+                    onAddWalkIn={(bedKey = '') => {
                         const now = new Date();
                         const nowStr = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-                        setGeneralBookingForm({ name: '', phone: '', service: '', dateTime: nowStr, branch: filterBookingBranch !== 'all' ? filterBookingBranch : (globalBranch || 'เฉวง'), isWalkIn: true });
+                        setGeneralBookingForm({ name: '', phone: '', service: '', dateTime: nowStr, branch: filterBookingBranch !== 'all' ? filterBookingBranch : (globalBranch || 'เฉวง'), isWalkIn: true, bedNumber: bedKey ? String(bedKey) : '' });
                         setIsGeneralBookingOpen(true);
                     }}
                 />
@@ -13511,11 +13519,15 @@ const flexMessage = {
       </ModalWrapper>
 
       {/* General Booking Modal - Customer App Style */}
-      <ModalWrapper isOpen={isGeneralBookingOpen} onClose={() => setIsGeneralBookingOpen(false)} title="จองคิว / นัดหมายใหม่" icon={CalendarPlus} colorClass="bg-gradient-to-r from-teal-500 to-emerald-500 text-white">
+      <ModalWrapper isOpen={isGeneralBookingOpen} onClose={() => setIsGeneralBookingOpen(false)} title={generalBookingForm?.isWalkIn ? "เพิ่มคิว Walk-in & เลือกเตียง" : "จองคิว / นัดหมายใหม่"} icon={CalendarPlus} colorClass={generalBookingForm?.isWalkIn ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white" : "bg-gradient-to-r from-teal-500 to-emerald-500 text-white"}>
          <AdminBookingForm
              customers={customers}
              courses={courses}
-             initialBranch={globalBranch || 'เฉวง'}
+             bookings={bookings}
+             orders={orders}
+             initialBranch={generalBookingForm?.branch || globalBranch || 'เฉวง'}
+             initialIsWalkIn={Boolean(generalBookingForm?.isWalkIn)}
+             initialBed={generalBookingForm?.bedNumber || ''}
              isSlotTaken={isSlotTaken}
              bookingConfig={bookingConfig}
              preselectedCustomer={bookingPreselectedCustomer}
@@ -13526,11 +13538,16 @@ const flexMessage = {
                      const guestsCount = Math.min(3, Math.max(1, Number(formData.guestsCount || 1)));
                      const duration = calculateBookingDuration(formData.service || 'บริการทั่วไป', guestsCount, bookingConfig);
                      const cleanPhone = String(formData.phone || '').replace(/\D/g, '');
+                     const hasBedSelected = Boolean(formData.bedNumber && String(formData.bedNumber).trim() !== '');
+                     const initialStatus = hasBedSelected ? 'กำลังใช้บริการ' : 'ยืนยันแล้ว';
+                     const nowIso = new Date().toISOString();
                      const newBookingData = { 
                          courseId: '', courseRef: '', 
                          courseName: String(formData.service || 'บริการทั่วไป'), 
+                         service: String(formData.service || 'บริการทั่วไป'),
                          customerName: String(formData.name), 
                          customerPhone: String(formData.phone), 
+                         phone: String(formData.phone),
                          cleanPhone,
                          dateTime: String(formData.dateTime),
                          date: String(formData.date || formData.dateTime.split('T')[0]),
@@ -13539,19 +13556,29 @@ const flexMessage = {
                          guestsCount,
                          pax: guestsCount,
                          duration,
-                         status: 'ยืนยันแล้ว', 
-                         createdAt: new Date().toISOString() 
+                         isWalkIn: Boolean(formData.isWalkIn),
+                         isAdminCreated: true,
+                         source: 'admin',
+                         bedNumber: hasBedSelected ? String(formData.bedNumber).trim() : null,
+                         ...(hasBedSelected ? { serviceStartTime: nowIso } : {}),
+                         status: initialStatus,
+                         สถานะ: initialStatus,
+                         createdAt: nowIso 
                      };
                      const lineUid = getBookingLineUid(newBookingData);
                      if (lineUid) newBookingData.lineUid = lineUid;
 
                      const docRef = await addDoc(getCol('bookings'), newBookingData); 
                      if (lineUid && lineNotifConfig.bookingNotif !== false) {
-                         sendBookingLineNotification({ id: docRef.id, ...newBookingData }, 'ยืนยันแล้ว', lineUid)
+                         sendBookingLineNotification({ id: docRef.id, ...newBookingData }, initialStatus, lineUid)
                              .catch(e => console.warn('LINE notification error:', e));
                      }
                      setIsGeneralBookingOpen(false); 
-                     showToast('เพิ่มคิวนัดหมายใหม่สำเร็จ'); 
+                     showToast(
+                       hasBedSelected
+                         ? `เพิ่มคิว Walk-in เข้าเตียง ${formData.bedNumber} และอัปเดตคิวว่างเวลา ${newBookingData.time} น. สำเร็จ`
+                         : 'เพิ่มคิวนัดหมายใหม่สำเร็จ'
+                     ); 
                  } catch (err) { 
                      showToast('ข้อผิดพลาด: ' + err.message); 
                  }
