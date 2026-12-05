@@ -372,13 +372,21 @@ export default function AdminBookingForm({
         if (!form.isWalkIn && !effectivePhone && !effectiveName) {
             return alert('กรุณาระบุเบอร์โทรศัพท์หรือชื่อลูกค้าเพื่อทำการจอง');
         }
-        if (!form.date || !form.time) {
+        const now = new Date();
+        const nowDateIso = now.toLocaleDateString('en-CA');
+        const nowTimeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const submitDate = form.isWalkIn ? nowDateIso : form.date;
+        const submitTime = form.isWalkIn ? nowTimeStr : form.time;
+
+        if (!submitDate || !submitTime) {
             return alert('กรุณาเลือกวันที่และเวลา');
         }
-        const dateTimeStr = `${form.date}T${form.time}`;
+        const dateTimeStr = `${submitDate}T${submitTime}`;
         setIsSubmitting(true);
         await onSubmit({ 
             ...form, 
+            date: submitDate,
+            time: submitTime,
             name: effectiveName,
             phone: effectivePhone || (form.isWalkIn ? '' : form.phone),
             customerPhone: effectivePhone || (form.isWalkIn ? '' : form.phone),
@@ -754,8 +762,8 @@ export default function AdminBookingForm({
                     </div>
                     <p className="text-[10px] font-semibold text-purple-700/80">
                         {form.bedNumber
-                            ? `✓ เมื่อบันทึก เตียง ${form.bedNumber} จะขึ้นสถานะ "กำลังใช้บริการ" และหักคิวว่างในช่วงเวลา ${form.time || 'ที่เลือก'} อัตโนมัติ`
-                            : 'แตะเลือกเตียงที่ว่างเพื่อเริ่มบริการและอัปเดตคิวว่างในช่วงเวลานั้นทันที'}
+                            ? `✓ เมื่อบันทึก เตียง ${form.bedNumber} จะขึ้นสถานะ "กำลังใช้บริการ" วันนี้เวลาปัจจุบัน และหักคิวว่างช่วงเวลานี้อัตโนมัติ`
+                            : 'แตะเลือกเตียงที่ว่างเพื่อเริ่มบริการวันนี้เวลาปัจจุบัน (ไม่ต้องกรอกเบอร์ / ไม่ต้องเลือกวัน-เวลา)'}
                     </p>
                 </div>
             )}
@@ -817,31 +825,33 @@ export default function AdminBookingForm({
                 )}
             </div>
 
-            {/* วันที่ต้องการจอง */}
-            <div>
-                <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2">วันที่ต้องการจอง</label>
-                <div className="flex gap-2 overflow-x-auto pb-2 snap-x hide-scrollbar">
-                    {dateList.map(d => {
-                        const isSelected = form.date === d.iso;
-                        return (
-                            <button 
-                                key={d.iso} type="button" onClick={() => setForm({...form, date: d.iso, time: ''})}
-                                className={`snap-start shrink-0 flex flex-col items-center justify-center w-16 h-20 rounded-2xl border-2 transition-all ${isSelected ? 'bg-teal-500 border-teal-600 text-white shadow-md scale-105' : 'bg-white border-gray-100 text-gray-600 hover:border-teal-300'}`}
-                            >
-                                <span className="text-[10px] font-bold opacity-90">{d.isToday ? 'วันนี้' : d.isTomorrow ? 'พรุ่งนี้' : d.dayName}</span>
-                                <span className="text-2xl font-black">{d.dateNum}</span>
-                                <span className="text-[10px] font-medium">{d.monthName}</span>
-                            </button>
-                        )
-                    })}
-                    {/* Fallback Date Picker */}
-                    <div className="snap-start shrink-0 relative flex flex-col items-center justify-center w-16 h-20 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100 transition-all">
-                        <input type="date" value={form.date} onChange={e => setForm({...form, date: e.target.value, time: ''})} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                        <CalendarDays size={20} className="mb-1" />
-                        <span className="text-[9px] font-bold">ปฏิทิน</span>
+            {/* วันที่ต้องการจอง (ซ่อนเมื่อเป็น Walk-in เพราะใช้วันที่ปัจจุบันอัตโนมัติ) */}
+            {!form.isWalkIn && (
+                <div>
+                    <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2">วันที่ต้องการจอง</label>
+                    <div className="flex gap-2 overflow-x-auto pb-2 snap-x hide-scrollbar">
+                        {dateList.map(d => {
+                            const isSelected = form.date === d.iso;
+                            return (
+                                <button 
+                                    key={d.iso} type="button" onClick={() => setForm({...form, date: d.iso, time: ''})}
+                                    className={`snap-start shrink-0 flex flex-col items-center justify-center w-16 h-20 rounded-2xl border-2 transition-all ${isSelected ? 'bg-teal-500 border-teal-600 text-white shadow-md scale-105' : 'bg-white border-gray-100 text-gray-600 hover:border-teal-300'}`}
+                                >
+                                    <span className="text-[10px] font-bold opacity-90">{d.isToday ? 'วันนี้' : d.isTomorrow ? 'พรุ่งนี้' : d.dayName}</span>
+                                    <span className="text-2xl font-black">{d.dateNum}</span>
+                                    <span className="text-[10px] font-medium">{d.monthName}</span>
+                                </button>
+                            )
+                        })}
+                        {/* Fallback Date Picker */}
+                        <div className="snap-start shrink-0 relative flex flex-col items-center justify-center w-16 h-20 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100 transition-all">
+                            <input type="date" value={form.date} onChange={e => setForm({...form, date: e.target.value, time: ''})} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                            <CalendarDays size={20} className="mb-1" />
+                            <span className="text-[9px] font-bold">ปฏิทิน</span>
+                        </div>
                     </div>
                 </div>
-            </div>
+            )}
 
             {/* บริการที่ต้องการ */}
             <div>
@@ -887,46 +897,46 @@ export default function AdminBookingForm({
                 />
             </div>
 
-            {/* เวลา (เลือกเวลาที่ว่าง) */}
-            <div>
-                <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2">
-                    เวลา (เลือกเวลาที่ว่าง • อัปเดตคิวว่างอัตโนมัติ)
-                </label>
-                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-52 overflow-y-auto pr-1">
-                    {TIME_SLOTS.map(time => {
-                        const slotInfo = getSlotUsageInfo(time);
-                        const disabled = slotInfo.isFull && !form.isWalkIn;
-                        return (
-                            <button
-                                key={time} type="button" disabled={disabled}
-                                onClick={() => setForm({...form, time})}
-                                className={`py-2 px-1 rounded-xl text-xs font-mono font-black border-2 transition-all flex flex-col items-center justify-center ${
-                                    form.time === time
-                                        ? 'bg-teal-500 border-teal-600 text-white shadow-md'
-                                        : disabled
-                                            ? 'bg-gray-50 border-gray-100 text-gray-400 cursor-not-allowed opacity-60'
-                                            : slotInfo.isFull
-                                                ? 'bg-amber-50 border-amber-200 text-amber-800 hover:border-amber-400'
+            {/* เวลา (เลือกเวลาที่ว่าง — ซ่อนเมื่อเป็น Walk-in เพราะใช้เวลาปัจจุบันอัตโนมัติ) */}
+            {!form.isWalkIn && (
+                <div>
+                    <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2">
+                        เวลา (เลือกเวลาที่ว่าง • อัปเดตคิวว่างอัตโนมัติ)
+                    </label>
+                    <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-52 overflow-y-auto pr-1">
+                        {TIME_SLOTS.map(time => {
+                            const slotInfo = getSlotUsageInfo(time);
+                            const disabled = slotInfo.isFull;
+                            return (
+                                <button
+                                    key={time} type="button" disabled={disabled}
+                                    onClick={() => setForm({...form, time})}
+                                    className={`py-2 px-1 rounded-xl text-xs font-mono font-black border-2 transition-all flex flex-col items-center justify-center ${
+                                        form.time === time
+                                            ? 'bg-teal-500 border-teal-600 text-white shadow-md'
+                                            : disabled
+                                                ? 'bg-gray-50 border-gray-100 text-gray-400 cursor-not-allowed opacity-60'
                                                 : 'bg-white border-gray-100 text-gray-700 hover:border-teal-300 hover:text-teal-600'
-                                }`}
-                            >
-                                <span>{time}</span>
-                                <span className={`text-[9px] font-sans font-bold mt-0.5 ${
-                                    form.time === time
-                                        ? 'text-teal-50'
-                                        : slotInfo.isFull
-                                            ? 'text-rose-500'
-                                            : slotInfo.used > 0
-                                                ? 'text-amber-600'
-                                                : 'text-emerald-600'
-                                }`}>
-                                    {slotInfo.isFull ? 'เต็ม' : `ว่าง ${slotInfo.remain}/${slotInfo.maxCap}`}
-                                </span>
-                            </button>
-                        );
-                    })}
+                                    }`}
+                                >
+                                    <span>{time}</span>
+                                    <span className={`text-[9px] font-sans font-bold mt-0.5 ${
+                                        form.time === time
+                                            ? 'text-teal-50'
+                                            : slotInfo.isFull
+                                                ? 'text-rose-500'
+                                                : slotInfo.used > 0
+                                                    ? 'text-amber-600'
+                                                    : 'text-emerald-600'
+                                    }`}>
+                                        {slotInfo.isFull ? 'เต็ม' : `ว่าง ${slotInfo.remain}/${slotInfo.maxCap}`}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
                 </div>
-            </div>
+            )}
 
             {/* Submit Button */}
             <div className="pt-2">
