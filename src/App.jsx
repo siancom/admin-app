@@ -13523,6 +13523,7 @@ const flexMessage = {
          <AdminBookingForm
              customers={customers}
              courses={courses}
+             branches={branches}
              bookings={bookings}
              orders={orders}
              initialBranch={generalBookingForm?.branch || globalBranch || 'เฉวง'}

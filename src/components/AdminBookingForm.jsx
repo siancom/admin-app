@@ -31,6 +31,7 @@ export default function AdminBookingForm({
     initialBranch, 
     initialIsWalkIn = false,
     initialBed = '',
+    branches = [],
     bookings = [],
     orders = [],
     isSlotTaken, 
@@ -40,6 +41,17 @@ export default function AdminBookingForm({
     onOpenRegisterCustomer,
     bookingConfig = DEFAULT_BOOKING_CONFIG 
 }) {
+    const activeBranches = useMemo(() => {
+        const list = (branches || [])
+            .filter(b => b && !b.isMaintenance)
+            .map(b => String(b.name || b.id || '').replace(/^สาขา/, '').trim())
+            .filter(Boolean);
+        const unique = Array.from(new Set(list));
+        if (unique.length > 0) return unique;
+        const fallback = String(initialBranch || 'เฉวง').replace(/^สาขา/, '').trim();
+        return [fallback || 'เฉวง'];
+    }, [branches, initialBranch]);
+
     const getNearestSlotForNow = () => {
         const now = new Date();
         const nowMins = now.getHours() * 60 + now.getMinutes();
@@ -689,18 +701,75 @@ export default function AdminBookingForm({
 
             <hr className="border-gray-100" />
 
-            {/* เลือกสาขา */}
+            {/* เลือกเตียงสำหรับ Walk-in (หรือเข้าใช้บริการวันนี้) — แสดงอยู่ด้านบนเลือกสาขา */}
+            {(form.isWalkIn || form.date === new Date().toLocaleDateString('en-CA')) && (
+                <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-200/90 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                        <label className="text-[11px] font-black text-purple-900 flex items-center gap-1.5">
+                            <Bed size={14} className="text-purple-600 shrink-0" />
+                            <span>เลือกเตียงเข้าใช้บริการ ({form.isWalkIn ? 'Walk-in เริ่มบริการทันที' : 'ตัวเลือกสำหรับวันนี้'})</span>
+                        </label>
+                        {form.bedNumber && (
+                            <button
+                                type="button"
+                                onClick={() => setForm({ ...form, bedNumber: '' })}
+                                className="text-[10px] font-bold text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                            >
+                                ไม่ระบุเตียง
+                            </button>
+                        )}
+                    </div>
+                    <div className="grid grid-cols-4 gap-2">
+                        {['1', '2', '3', '4'].map((bedNum) => {
+                            const isOccupied = occupiedBedSet.has(bedNum);
+                            const isSelected = String(form.bedNumber) === bedNum;
+                            return (
+                                <button
+                                    key={`walkin-bed-${bedNum}`}
+                                    type="button"
+                                    disabled={isOccupied}
+                                    onClick={() => setForm({ ...form, bedNumber: isSelected ? '' : bedNum })}
+                                    className={`py-2.5 px-1.5 rounded-xl border-2 text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
+                                        isSelected
+                                            ? 'bg-purple-600 border-purple-700 text-white shadow-md scale-[1.02] cursor-pointer'
+                                            : isOccupied
+                                                ? 'bg-rose-50/70 border-rose-200 text-rose-400 cursor-not-allowed opacity-70'
+                                                : 'bg-white border-emerald-200 text-emerald-800 hover:border-purple-400 hover:bg-purple-50/50 cursor-pointer'
+                                    }`}
+                                >
+                                    <span className="text-xs font-black flex items-center gap-1 whitespace-nowrap">
+                                        <Bed size={12} className="shrink-0" /> เตียง {bedNum}
+                                    </span>
+                                    <span className={`text-[9.5px] font-bold whitespace-nowrap ${isSelected ? 'text-purple-100' : isOccupied ? 'text-rose-500' : 'text-emerald-600'}`}>
+                                        {isSelected ? '✓ เลือกแล้ว' : isOccupied ? '🔴 ไม่ว่าง' : '🟢 ว่าง'}
+                                    </span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <p className="text-[10px] font-semibold text-purple-700/80">
+                        {form.bedNumber
+                            ? `✓ เมื่อบันทึก เตียง ${form.bedNumber} จะขึ้นสถานะ "กำลังใช้บริการ" และหักคิวว่างในช่วงเวลา ${form.time || 'ที่เลือก'} อัตโนมัติ`
+                            : 'แตะเลือกเตียงที่ว่างเพื่อเริ่มบริการและอัปเดตคิวว่างในช่วงเวลานั้นทันที'}
+                    </p>
+                </div>
+            )}
+
+            {/* เลือกสาขา (แสดงเฉพาะสาขาที่มีและเปิดใช้งานจริงเท่านั้น) */}
             <div>
                 <label className="block text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-2">เลือกสาขา</label>
                 <div className="flex gap-2">
-                    {BRANCHES.map(b => (
-                        <button 
-                            key={b} type="button" onClick={() => setForm({...form, branch: b})}
-                            className={`flex-1 py-3 rounded-2xl text-sm font-bold transition-all border-2 ${form.branch === b ? 'bg-emerald-500 border-emerald-600 text-white shadow-md' : 'bg-white border-gray-100 text-gray-600 hover:border-emerald-300'}`}
-                        >
-                            สาขา{b}
-                        </button>
-                    ))}
+                    {activeBranches.map(b => {
+                        const isBranchActive = normalizeBranchName(form.branch) === normalizeBranchName(b);
+                        return (
+                            <button 
+                                key={b} type="button" onClick={() => setForm({...form, branch: b})}
+                                className={`flex-1 py-3 rounded-2xl text-sm font-bold transition-all border-2 cursor-pointer ${isBranchActive ? 'bg-emerald-500 border-emerald-600 text-white shadow-md' : 'bg-white border-gray-100 text-gray-600 hover:border-emerald-300'}`}
+                            >
+                                สาขา{b}
+                            </button>
+                        );
+                    })}
                 </div>
             </div>
 
@@ -812,60 +881,6 @@ export default function AdminBookingForm({
                     className="w-full px-4 py-3 border-2 border-gray-100 bg-gray-50/50 rounded-2xl outline-none focus:border-teal-400 focus:bg-white focus:ring-4 focus:ring-teal-400/10 transition-all font-medium text-gray-800"
                 />
             </div>
-
-            {/* เลือกเตียงสำหรับ Walk-in (หรือเข้าใช้บริการวันนี้) */}
-            {(form.isWalkIn || form.date === new Date().toLocaleDateString('en-CA')) && (
-                <div className="p-3.5 rounded-2xl bg-purple-50/70 border border-purple-200/90 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                        <label className="text-[11px] font-black text-purple-900 flex items-center gap-1.5">
-                            <Bed size={14} className="text-purple-600" />
-                            <span>เลือกเตียงเข้าใช้บริการ ({form.isWalkIn ? 'Walk-in เริ่มบริการทันที' : 'ตัวเลือกสำหรับวันนี้'})</span>
-                        </label>
-                        {form.bedNumber && (
-                            <button
-                                type="button"
-                                onClick={() => setForm({ ...form, bedNumber: '' })}
-                                className="text-[10px] font-bold text-slate-400 hover:text-rose-600 cursor-pointer"
-                            >
-                                ไม่ระบุเตียง
-                            </button>
-                        )}
-                    </div>
-                    <div className="grid grid-cols-4 gap-2">
-                        {['1', '2', '3', '4'].map((bedNum) => {
-                            const isOccupied = occupiedBedSet.has(bedNum);
-                            const isSelected = String(form.bedNumber) === bedNum;
-                            return (
-                                <button
-                                    key={`walkin-bed-${bedNum}`}
-                                    type="button"
-                                    disabled={isOccupied}
-                                    onClick={() => setForm({ ...form, bedNumber: isSelected ? '' : bedNum })}
-                                    className={`py-2.5 px-2 rounded-xl border-2 text-center transition-all flex flex-col items-center justify-center gap-0.5 ${
-                                        isSelected
-                                            ? 'bg-purple-600 border-purple-700 text-white shadow-md scale-[1.02] cursor-pointer'
-                                            : isOccupied
-                                                ? 'bg-rose-50/70 border-rose-200 text-rose-400 cursor-not-allowed opacity-70'
-                                                : 'bg-white border-emerald-200 text-emerald-800 hover:border-purple-400 hover:bg-purple-50/50 cursor-pointer'
-                                    }`}
-                                >
-                                    <span className="text-xs font-black flex items-center gap-1">
-                                        <Bed size={12} /> เตียง {bedNum}
-                                    </span>
-                                    <span className={`text-[9.5px] font-bold ${isSelected ? 'text-purple-100' : isOccupied ? 'text-rose-500' : 'text-emerald-600'}`}>
-                                        {isSelected ? '✓ เลือกแล้ว' : isOccupied ? '🔴 ไม่ว่าง' : '🟢 ว่าง'}
-                                    </span>
-                                </button>
-                            );
-                        })}
-                    </div>
-                    <p className="text-[10px] font-semibold text-purple-700/80">
-                        {form.bedNumber
-                            ? `✓ เมื่อบันทึก เตียง ${form.bedNumber} จะขึ้นสถานะ "กำลังใช้บริการ" และหักคิวว่างในช่วงเวลา ${form.time || 'ที่เลือก'} อัตโนมัติ`
-                            : 'แตะเลือกเตียงที่ว่างเพื่อเริ่มบริการและอัปเดตคิวว่างในช่วงเวลานั้นทันที'}
-                    </p>
-                </div>
-            )}
 
             {/* เวลา (เลือกเวลาที่ว่าง) */}
             <div>
