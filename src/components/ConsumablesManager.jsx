@@ -18,6 +18,7 @@ import {
   Droplets,
   Receipt,
   Loader2,
+  Zap,
 } from 'lucide-react';
 import { collection, doc, writeBatch, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../config/firebase';
@@ -34,17 +35,32 @@ const CONSUMABLE_CATEGORIES = [
 
 const UNIT_PRESETS = ['ซอง', 'แผ่น', 'ขวด', 'กระปุก', 'หลอด', 'ห่อ', 'กล่อง', 'แพ็ค', 'ชิ้น'];
 
+const AUTO_DEDUCT_SERVICE_PRESETS = [
+  'มาร์ค',
+  'กดสิว',
+  'IPL',
+  'RF',
+  'เมโส',
+  'โฟโน',
+  'สปาเย็น',
+  'โอโซน',
+  'ขัดหน้า',
+  'จี้ไฝ',
+  'ทรีตเมนต์',
+  'ทำหน้า',
+];
+
 const STARTER_CONSUMABLES = [
-  { name: 'เจล RF / อัลตร้าซาวด์ (1,000 ml)', consumableCategory: 'gel_cream', unit: 'ขวด', minStock: 2, costPrice: 280, trackOpenBottle: true },
-  { name: 'เจล IPL คูลลิ่ง (1,000 ml)', consumableCategory: 'gel_cream', unit: 'ขวด', minStock: 2, costPrice: 250, trackOpenBottle: true },
-  { name: 'มาร์คหน้าทองคำ / คอลลาเจน', consumableCategory: 'mask', unit: 'ซอง', minStock: 20, costPrice: 25, trackOpenBottle: false },
-  { name: 'ผงมาร์คหน้ายาง (Rubber Mask)', consumableCategory: 'mask', unit: 'ถุง', minStock: 3, costPrice: 350, trackOpenBottle: true },
-  { name: 'สำลีแผ่นรีดขอบ (ห่อใหญ่)', consumableCategory: 'disposable', unit: 'ห่อ', minStock: 5, costPrice: 45, trackOpenBottle: false },
-  { name: 'ผ้าก๊อซเช็ดหน้า (แพ็ค)', consumableCategory: 'disposable', unit: 'แพ็ค', minStock: 5, costPrice: 55, trackOpenBottle: false },
-  { name: 'ถุงมือไนไตร (กล่อง 100 ชิ้น)', consumableCategory: 'disposable', unit: 'กล่อง', minStock: 3, costPrice: 120, trackOpenBottle: true },
-  { name: 'เข็มกดสิว / ไม้พันสำลีปลอดเชื้อ', consumableCategory: 'disposable', unit: 'กล่อง', minStock: 3, costPrice: 90, trackOpenBottle: false },
-  { name: 'คลีนซิ่งน้ำนมเช็ดหน้า (500 ml)', consumableCategory: 'gel_cream', unit: 'ขวด', minStock: 2, costPrice: 320, trackOpenBottle: true },
-  { name: 'กระดาษปูเตียงแบบม้วน / แผ่น', consumableCategory: 'bed_clean', unit: 'ม้วน', minStock: 2, costPrice: 180, trackOpenBottle: true },
+  { name: 'เจล RF / อัลตร้าซาวด์ (1,000 ml)', consumableCategory: 'gel_cream', unit: 'ขวด', minStock: 2, costPrice: 280, trackOpenBottle: true, autoDeductKeywords: ['rf'], autoDeductQty: 0.05 },
+  { name: 'เจล IPL คูลลิ่ง (1,000 ml)', consumableCategory: 'gel_cream', unit: 'ขวด', minStock: 2, costPrice: 250, trackOpenBottle: true, autoDeductKeywords: ['ipl'], autoDeductQty: 0.05 },
+  { name: 'มาร์คหน้าทองคำ / คอลลาเจน', consumableCategory: 'mask', unit: 'ซอง', minStock: 20, costPrice: 25, trackOpenBottle: false, autoDeductKeywords: ['มาร์ค'], autoDeductQty: 1 },
+  { name: 'ผงมาร์คหน้ายาง (Rubber Mask)', consumableCategory: 'mask', unit: 'ถุง', minStock: 3, costPrice: 350, trackOpenBottle: true, autoDeductKeywords: [], autoDeductQty: 1 },
+  { name: 'สำลีแผ่นรีดขอบ (ห่อใหญ่)', consumableCategory: 'disposable', unit: 'ห่อ', minStock: 5, costPrice: 45, trackOpenBottle: false, autoDeductKeywords: [], autoDeductQty: 1 },
+  { name: 'ผ้าก๊อซเช็ดหน้า (แพ็ค)', consumableCategory: 'disposable', unit: 'แพ็ค', minStock: 5, costPrice: 55, trackOpenBottle: false, autoDeductKeywords: [], autoDeductQty: 1 },
+  { name: 'ถุงมือไนไตร (กล่อง 100 ชิ้น)', consumableCategory: 'disposable', unit: 'กล่อง', minStock: 3, costPrice: 120, trackOpenBottle: true, autoDeductKeywords: [], autoDeductQty: 1 },
+  { name: 'เข็มกดสิว / ไม้พันสำลีปลอดเชื้อ', consumableCategory: 'disposable', unit: 'กล่อง', minStock: 3, costPrice: 90, trackOpenBottle: false, autoDeductKeywords: ['กดสิว'], autoDeductQty: 0.05 },
+  { name: 'คลีนซิ่งน้ำนมเช็ดหน้า (500 ml)', consumableCategory: 'gel_cream', unit: 'ขวด', minStock: 2, costPrice: 320, trackOpenBottle: true, autoDeductKeywords: [], autoDeductQty: 1 },
+  { name: 'กระดาษปูเตียงแบบม้วน / แผ่น', consumableCategory: 'bed_clean', unit: 'ม้วน', minStock: 2, costPrice: 180, trackOpenBottle: true, autoDeductKeywords: [], autoDeductQty: 1 },
 ];
 
 /**
@@ -94,6 +110,9 @@ export default function ConsumablesManager({
     costPrice: '',
     supplier: '',
     trackOpenBottle: false,
+    autoDeductKeywords: [],
+    autoDeductCustomKeyword: '',
+    autoDeductQty: '1',
     note: '',
   });
 
@@ -201,6 +220,9 @@ export default function ConsumablesManager({
       costPrice: '',
       supplier: '',
       trackOpenBottle: false,
+      autoDeductKeywords: [],
+      autoDeductCustomKeyword: '',
+      autoDeductQty: '1',
       note: '',
     });
     setFormModal({ open: true, editingItem: null });
@@ -216,6 +238,9 @@ export default function ConsumablesManager({
       costPrice: item._costPrice ? String(item._costPrice) : '',
       supplier: item.supplier || '',
       trackOpenBottle: Boolean(item._trackOpenBottle),
+      autoDeductKeywords: Array.isArray(item.autoDeductKeywords) ? item.autoDeductKeywords : [],
+      autoDeductCustomKeyword: '',
+      autoDeductQty: item.autoDeductQty !== undefined ? String(item.autoDeductQty) : '1',
       note: item.details || item.note || '',
     });
     setFormModal({ open: true, editingItem: item });
@@ -229,6 +254,14 @@ export default function ConsumablesManager({
       const stockNum = Math.max(0, parseNumber(itemForm.stock));
       const minNum = Math.max(0, parseNumber(itemForm.minStock));
       const costNum = Math.max(0, parseNumber(itemForm.costPrice));
+      const extraKws = String(itemForm.autoDeductCustomKeyword || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const finalKeywords = Array.from(
+        new Set([...(itemForm.autoDeductKeywords || []), ...extraKws].map((s) => String(s).trim()).filter(Boolean))
+      );
+      const finalAutoQty = Math.max(0.01, parseNumber(itemForm.autoDeductQty || 1) || 1);
       const batch = writeBatch(db);
 
       if (formModal.editingItem) {
@@ -247,6 +280,8 @@ export default function ConsumablesManager({
             ราคาทุน: costNum,
             supplier: itemForm.supplier.trim(),
             trackOpenBottle: Boolean(itemForm.trackOpenBottle),
+            autoDeductKeywords: finalKeywords,
+            autoDeductQty: finalAutoQty,
             details: itemForm.note.trim(),
             isStoreUseOnly: true,
             isConsumable: true,
@@ -276,6 +311,8 @@ export default function ConsumablesManager({
           minStock: minNum,
           supplier: itemForm.supplier.trim(),
           trackOpenBottle: Boolean(itemForm.trackOpenBottle),
+          autoDeductKeywords: finalKeywords,
+          autoDeductQty: finalAutoQty,
           details: itemForm.note.trim(),
           isStoreUseOnly: true,
           isConsumable: true,
@@ -337,6 +374,8 @@ export default function ConsumablesManager({
           ราคาทุน: tpl.costPrice,
           minStock: tpl.minStock,
           trackOpenBottle: tpl.trackOpenBottle,
+          autoDeductKeywords: tpl.autoDeductKeywords || [],
+          autoDeductQty: tpl.autoDeductQty ?? 1,
           isStoreUseOnly: true,
           isConsumable: true,
           stock_by_branch: { [selectedBranch]: 0 },
@@ -719,6 +758,7 @@ export default function ConsumablesManager({
               {consumableLogs.map((log) => {
                 const isIn = log.type === 'CONSUMABLE_IN' || Number(log.qty) > 0;
                 const isOpen = log.type === 'CONSUMABLE_OPEN';
+                const isAuto = log.type === 'CONSUMABLE_AUTO';
                 return (
                   <div
                     key={log.id}
@@ -730,12 +770,14 @@ export default function ConsumablesManager({
                           className={`px-1.5 py-0.5 rounded text-[9.5px] font-black shrink-0 ${
                             isIn
                               ? 'bg-emerald-100 text-emerald-700'
-                              : isOpen
-                                ? 'bg-cyan-100 text-cyan-700'
-                                : 'bg-rose-100 text-rose-700'
+                              : isAuto
+                                ? 'bg-violet-100 text-violet-700'
+                                : isOpen
+                                  ? 'bg-cyan-100 text-cyan-700'
+                                  : 'bg-rose-100 text-rose-700'
                           }`}
                         >
-                          {isIn ? 'รับเข้า' : isOpen ? 'เปิดขวด' : 'เบิกใช้'}
+                          {isIn ? 'รับเข้า' : isAuto ? '⚡ ตัดอัตโนมัติ' : isOpen ? 'เปิดขวด' : 'เบิกใช้'}
                         </span>
                         <span className="truncate">{log.productName}</span>
                       </div>
@@ -822,6 +864,14 @@ export default function ConsumablesManager({
                       {item._costPrice > 0 ? `ทุน ฿${item._costPrice.toLocaleString()}/${item._unit}` : `หน่วย: ${item._unit}`}
                       {item.supplier ? ` • ${item.supplier}` : ''}
                     </div>
+                    {Array.isArray(item.autoDeductKeywords) && item.autoDeductKeywords.length > 0 && (
+                      <div className="mt-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-violet-50 text-violet-700 border border-violet-200 text-[10px] font-extrabold">
+                        <Zap size={10} className="shrink-0" />
+                        <span className="truncate max-w-[200px]">
+                          ตัดอัตโนมัติ: {item.autoDeductKeywords.join(', ')} (-{item.autoDeductQty ?? 1} {item._unit}/ครั้ง)
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
@@ -1066,6 +1116,77 @@ export default function ConsumablesManager({
                   เปิดใช้งานปุ่ม &quot;เปิดขวด/กระปุกใหม่&quot; เพื่อติดตามของที่เปิดใช้อยู่หน้าเตียง
                 </span>
               </label>
+
+              {/* ⚡ ตั้งค่าตัดสต็อกอัตโนมัติตามหัตถการ / บริการ */}
+              <div className="p-3.5 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-violet-900 flex items-center gap-1.5">
+                    <Zap size={13} className="text-violet-600" />
+                    ตัดสต็อกอัตโนมัติเมื่อทำหัตถการ
+                  </span>
+                  {itemForm.autoDeductKeywords.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setItemForm({ ...itemForm, autoDeductKeywords: [], autoDeductCustomKeyword: '' })}
+                      className="text-[10px] font-bold text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      ล้างทั้งหมด
+                    </button>
+                  )}
+                </div>
+                <p className="text-[10px] font-semibold text-violet-700/80">
+                  เลือกบริการที่ต้องการให้หักวัสดุนี้อัตโนมัติตอนตัดคอร์ส/คิดเงิน POS (ไม่เลือก = ตัดมือเอง)
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {AUTO_DEDUCT_SERVICE_PRESETS.map((kw) => {
+                    const active = itemForm.autoDeductKeywords.some((k) => k.toLowerCase() === kw.toLowerCase());
+                    return (
+                      <button
+                        key={kw}
+                        type="button"
+                        onClick={() => {
+                          setItemForm((prev) => ({
+                            ...prev,
+                            autoDeductKeywords: active
+                              ? prev.autoDeductKeywords.filter((k) => k.toLowerCase() !== kw.toLowerCase())
+                              : [...prev.autoDeductKeywords, kw],
+                          }));
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
+                          active
+                            ? 'bg-violet-600 text-white border-violet-600 shadow-2xs'
+                            : 'bg-white text-violet-800 border-violet-200 hover:bg-violet-100'
+                        }`}
+                      >
+                        {active ? `✓ ${kw}` : `+ ${kw}`}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-1">
+                  <div className="col-span-2">
+                    <label className="text-[10px] font-bold text-violet-700 block mb-1">คำค้นบริการเพิ่มเติม (คั่นด้วย ,)</label>
+                    <input
+                      type="text"
+                      value={itemForm.autoDeductCustomKeyword}
+                      onChange={(e) => setItemForm({ ...itemForm, autoDeductCustomKeyword: e.target.value })}
+                      placeholder="เช่น พอกสด, เลเซอร์..."
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-violet-200 text-xs font-bold text-slate-800 outline-none focus:border-violet-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-violet-700 block mb-1">ตัด/ครั้ง ({itemForm.unit || 'ชิ้น'})</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={itemForm.autoDeductQty}
+                      onChange={(e) => setItemForm({ ...itemForm, autoDeductQty: e.target.value })}
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-violet-200 text-xs font-black text-violet-900 outline-none focus:border-violet-500"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex gap-2">
@@ -1263,3 +1384,4 @@ export default function ConsumablesManager({
     </div>
   );
 }
+

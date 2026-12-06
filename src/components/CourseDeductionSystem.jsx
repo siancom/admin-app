@@ -6,12 +6,14 @@ import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { parseQty, getLocalYYYYMMDD, normalizeBranchName } from '../utils/parse';
 import { getFuzzyKey } from '../utils/fuzzy';
 import { sendCourseDeductionNotification } from '../utils/lineUtils';
+import { autoDeductConsumablesForService } from '../utils/consumableAutoDeduct';
 import SignaturePad from './SignaturePad';
 
 export default function CourseDeductionSystem({ 
   customers = [], 
   courses,
   masterCourses = [], 
+  products = [],
   employees = [],
   clockedInEmployees = [],
   globalBranch,
@@ -383,6 +385,19 @@ export default function CourseDeductionSystem({
       }
 
       await batch.commit();
+
+      // ⚡ ตัดสต็อกวัสดุสิ้นเปลืองอัตโนมัติตามบริการที่เลือกในครั้งนี้
+      const combinedServiceText = `${usedServiceNames || ''} ${courseName || ''} ${treatmentNotes || ''}`.trim();
+      if (combinedServiceText && products && products.length > 0) {
+        autoDeductConsumablesForService({
+          products,
+          serviceText: combinedServiceText,
+          branch: effectiveBranch,
+          qtyMultiplier: Math.max(1, qty || 1),
+          staffName: paymentStaff || currentUser?.name || 'ระบบอัตโนมัติ',
+          refNote: `ตัดคอร์ส ${custName}`,
+        });
+      }
       
       // Send LINE notification for course deduction
       if (selectedCustomer && selectedCustomer.lineUid) {

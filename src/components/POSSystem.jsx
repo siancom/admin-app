@@ -41,6 +41,7 @@ import BarcodeScannerModal from './BarcodeScannerModal';
 import MoleRemovalSystem from './MoleRemovalSystem';
 import { MACHINE_TREATMENT_ADDONS, STANDARD_FACIAL_SERVICES } from '../data/machineAddons';
 import { analyzeSkinIssue } from '../utils/skinAiUtils';
+import { autoDeductConsumablesForService } from '../utils/consumableAutoDeduct';
 
 // 🌟 รายการมาตรฐานที่ได้ค่ามือพนักงาน (DF บริการ) - นำพอก/นวดหน้าใส/สปาขัดตัวออกตามคำสั่ง
 export const HAND_FEE_PRESETS = [
@@ -5440,6 +5441,29 @@ export default function POSSystem({
       setStaffSignature(null);
 
       // Save data for receipt modal instead of clearing everything immediately
+      // ⚡ ตัดสต็อกวัสดุสิ้นเปลืองอัตโนมัติตามหัตถการ/บริการที่ทำในบิลนี้ (ไม่บล็อกหน้า POS)
+      const serviceItemsInBill = (effectiveCart || []).filter(
+        (it) => it && (it.type === 'course_usage' || it.type === 'single_course' || it.type === 'service')
+      );
+      if (serviceItemsInBill.length > 0 || (paymentNotes && paymentNotes.trim())) {
+        const combinedServiceText = [
+          ...serviceItemsInBill.map((it) => `${it.name || ''} ${it.treatmentNotes || ''}`),
+          paymentNotes || '',
+        ]
+          .join(' ')
+          .trim();
+        if (combinedServiceText) {
+          autoDeductConsumablesForService({
+            products,
+            serviceText: combinedServiceText,
+            branch: globalBranch || 'เฉวง',
+            qtyMultiplier: 1,
+            staffName: paymentStaff || activeStaff?.name || user?.name || 'ระบบอัตโนมัติ',
+            refNote: `${orderNo} (${cName || 'ลูกค้าทั่วไป'})`,
+          });
+        }
+      }
+
       const todayStr = getLocalYYYYMMDD(customDateObj);
       const normCurrentBranch = normalizeBranchName(globalBranch || "เฉวง");
       const todayBranchOrders = orders.filter(o => 

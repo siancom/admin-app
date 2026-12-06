@@ -8047,6 +8047,7 @@ const flexMessage = {
               customers={customers}
               courses={processedCourses}
               masterCourses={masterCourses}
+              products={products}
               employees={employees}
               clockedInEmployees={clockedInEmployees}
               globalBranch={globalBranch}
