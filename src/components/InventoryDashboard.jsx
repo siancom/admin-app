@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, Plus, Package, ArrowRightLeft, Download, Check, X, Clock, AlertCircle, ScanLine, Printer, QrCode, Trash2, SlidersHorizontal, CheckCircle } from 'lucide-react';
+import { Search, Plus, Package, ArrowRightLeft, Download, Check, X, Clock, AlertCircle, ScanLine, Printer, QrCode, Trash2, SlidersHorizontal, CheckCircle, FlaskConical } from 'lucide-react';
 import { collection, addDoc, updateDoc, doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, storage } from '../config/firebase';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -10,6 +10,7 @@ import { fetchWithProxy, WOO_CFG } from '../utils/wooProxy';
 import { computeOwnerCostPrice } from '../utils/priceUtils';
 import { RefreshCw } from 'lucide-react';
 import BarcodeScannerModal from './BarcodeScannerModal';
+import ConsumablesManager from './ConsumablesManager';
 import { QRCodeSVG } from 'qrcode.react';
 
 export default function InventoryDashboard({ 
@@ -129,8 +130,18 @@ export default function InventoryDashboard({
     }
   };
 
+  const lowConsumablesCount = useMemo(() => {
+    return (products || []).filter((p) => {
+      if (!p || (!p.isConsumable && !p.isStoreUseOnly)) return false;
+      const st = getBranchStock(p, selectedBranch);
+      const minSt = Math.max(0, parseNumber(p.minStock ?? 5));
+      return st <= minSt;
+    }).length;
+  }, [products, selectedBranch]);
+
   const tabs = [
     { id: 'inventory', label: 'ภาพรวมคลังสินค้า', icon: Package },
+    { id: 'consumables', label: 'วัสดุสิ้นเปลือง (มาร์ค/เจล)', icon: FlaskConical, badge: lowConsumablesCount },
     { id: 'stock_in', label: 'รับเข้าสินค้า (Stock In)', icon: Download },
     { id: 'transfers', label: 'โอนย้าย / เบิกสินค้า', icon: ArrowRightLeft }
   ];
@@ -784,10 +795,15 @@ export default function InventoryDashboard({
           <button 
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap transition-all ${activeTab === tab.id ? 'bg-teal-500 text-white shadow-md' : 'text-gray-500 hover:bg-gray-50'}`}
+            className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap transition-all cursor-pointer ${activeTab === tab.id ? 'bg-teal-500 text-white shadow-md' : 'text-gray-500 hover:bg-gray-50'}`}
           >
             <tab.icon size={16} />
             <span>{tab.label}</span>
+            {tab.badge > 0 && (
+              <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${activeTab === tab.id ? 'bg-white text-rose-600' : 'bg-rose-500 text-white animate-pulse'}`}>
+                {tab.badge}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -1365,6 +1381,17 @@ export default function InventoryDashboard({
               </div>
             </div>
           </div>
+        )}
+
+        {activeTab === 'consumables' && (
+          <ConsumablesManager
+            products={products}
+            branches={branches}
+            globalBranch={globalBranch}
+            user={user}
+            inventoryLogs={inventoryLogs}
+            triggerToast={triggerToast}
+          />
         )}
       </div>
 
