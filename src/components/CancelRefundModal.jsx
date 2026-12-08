@@ -112,11 +112,19 @@ export default function CancelRefundModal({
         }
       });
 
-      const toastText = result.isRefund
+      let toastText = result.isRefund
         ? `✅ ยกเลิกบิล #${result.orderNo} และบันทึกคืนเงิน ฿${result.refundAmount.toLocaleString()} (${REFUND_METHOD_LABELS[result.refundMethod] || result.refundMethod}) สำเร็จ!`
         : `✅ ยกเลิกบิล #${result.orderNo} และคืนสต๊อก/สิทธิ์คอร์สเรียบร้อยแล้ว!`;
 
-      if (showToast) showToast(toastText, 'success');
+      if (result.ishipCancelResult?.attempted) {
+        if (result.ishipCancelResult.success) {
+          toastText += ` • 🚚 ยกเลิกพัสดุ iShip (${result.ishipCancelResult.trackingNo}) อัตโนมัติแล้ว`;
+        } else {
+          toastText += ` • ⚠️ ยกเลิกพัสดุ iShip (${result.ishipCancelResult.trackingNo}) ไม่สำเร็จ: ${result.ishipCancelResult.message}`;
+        }
+      }
+
+      if (showToast) showToast(toastText, result.ishipCancelResult?.attempted && !result.ishipCancelResult.success ? 'warning' : 'success');
       if (onSuccess) onSuccess(result);
       onClose();
     } catch (err) {
@@ -188,6 +196,12 @@ export default function CancelRefundModal({
             <div className="text-xs text-slate-700 bg-white px-3 py-2 rounded-xl border border-slate-100 font-medium line-clamp-2">
               📦 {itemsSummary}
             </div>
+
+            {order.trackingNo && (
+              <div className="text-[11px] font-bold text-sky-800 bg-sky-50 border border-sky-200 px-3 py-2 rounded-xl">
+                🚚 บิลนี้มีเลขพัสดุ <span className="font-mono font-black">{order.trackingNo}</span> — เมื่อยืนยันยกเลิก ระบบจะส่งคำสั่งยกเลิกขนส่ง iShip ให้อัตโนมัติ
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
               <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 font-bold">

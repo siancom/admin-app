@@ -1212,6 +1212,179 @@ function buildBranchSlotBubble({ branchName, dateStr, isHoliday, slots }) {
   };
 }
 
+const REGISTRATION_PROMPT_COOLDOWN_MS = 10 * 60 * 1000; // 10 นาที
+
+function buildRegisterWelcomeFlex() {
+  const registerUrl = `${LIFF_BOOKING_BASE_URL}?page=register`;
+  return {
+    type: 'flex',
+    altText: 'กรุณาลงทะเบียน / ยืนยันตัวตนสมาชิกก่อนสอบถามข้อมูลกับแอดมิน (ยกเว้นเช็กคิวว่าง)',
+    contents: {
+      type: 'bubble',
+      size: 'mega',
+      header: {
+        type: 'box',
+        layout: 'vertical',
+        backgroundColor: '#0d9488',
+        paddingAll: '16px',
+        contents: [
+          {
+            type: 'text',
+            text: '✨ IRIS CLINIC MEMBER',
+            color: '#99f6e4',
+            size: 'xxs',
+            weight: 'bold'
+          },
+          {
+            type: 'text',
+            text: 'กรุณาลงทะเบียนก่อนสอบถามข้อมูล',
+            color: '#ffffff',
+            size: 'md',
+            weight: 'bold',
+            margin: 'xs',
+            wrap: true
+          }
+        ]
+      },
+      body: {
+        type: 'box',
+        layout: 'vertical',
+        spacing: 'sm',
+        paddingAll: '16px',
+        contents: [
+          {
+            type: 'text',
+            text: 'เพื่อการดูแลและตรวจสอบประวัติอย่างถูกต้อง กรุณาลงทะเบียนหรือเชื่อมต่อบัญชีสมาชิกก่อนสอบถามข้อมูลกับแอดมินนะคะ (ใช้เวลาเพียง 10 วินาที)',
+            size: 'xs',
+            color: '#334155',
+            wrap: true
+          },
+          {
+            type: 'box',
+            layout: 'vertical',
+            backgroundColor: '#f0fdfa',
+            borderColor: '#99f6e4',
+            borderWidth: '1px',
+            cornerRadius: '12px',
+            paddingAll: '12px',
+            margin: 'md',
+            spacing: 'xs',
+            contents: [
+              { type: 'text', text: '🏛️ ลูกค้าเก่า: กรอกเบอร์โทรเดิมเพื่อเชื่อมประวัติคอร์ส & ยอดสะสมเดิมได้ทันที', size: 'xs', color: '#0f766e', weight: 'bold', wrap: true },
+              { type: 'text', text: '🎁 ลูกค้าใหม่: สมัครฟรี สะสมยอด VIP & รับคูปองส่วนลดพิเศษ', size: 'xs', color: '#0f766e', weight: 'bold', wrap: true },
+              { type: 'text', text: '📅 เช็กคิวว่าง: พิมพ์คำว่า "คิวว่าง" ได้ทันทีโดยไม่ต้องลงทะเบียนค่ะ', size: 'xs', color: '#0369a1', weight: 'bold', wrap: true }
+            ]
+          },
+          {
+            type: 'text',
+            text: 'เมื่อลงทะเบียนเรียบร้อยแล้ว สามารถสอบถามข้อมูลกับแอดมินได้ทันทีค่ะ 💚',
+            size: 'xxs',
+            color: '#64748b',
+            margin: 'md',
+            wrap: true
+          }
+        ]
+      },
+      footer: {
+        type: 'box',
+        layout: 'vertical',
+        paddingAll: '14px',
+        contents: [
+          {
+            type: 'button',
+            style: 'primary',
+            color: '#0d9488',
+            height: 'md',
+            action: {
+              type: 'uri',
+              label: 'ลงทะเบียน / เชื่อมต่อสมาชิก (10 วิ)',
+              uri: registerUrl
+            }
+          }
+        ]
+      }
+    }
+  };
+}
+
+async function isUserRegisteredInIris(db, userId) {
+  if (!userId) return true;
+  try {
+    const byLineUid = await db.collection('customers').where('lineUid', '==', userId).limit(1).get();
+    if (!byLineUid.empty) return true;
+    const byLineUserId = await db.collection('customers').where('lineUserId', '==', userId).limit(1).get();
+    if (!byLineUserId.empty) return true;
+    return false;
+  } catch (err) {
+    console.warn('isUserRegisteredInIris error:', err.message);
+    return true; // Fail open so we never spam if Firestore errors
+  }
+}
+
+async function shouldPromptRegistration(db, userId, isFollowEvent = false) {
+  if (!userId) return false;
+  const registered = await isUserRegisteredInIris(db, userId);
+  if (registered) return false;
+  if (isFollowEvent) return true;
+  try {
+    const promptSnap = await db.collection('line_registration_prompts').doc(userId).get();
+    if (!promptSnap.exists) return true;
+    const lastPromptedAt = Number(promptSnap.data()?.lastPromptedAt || 0);
+    return Date.now() - lastPromptedAt >= REGISTRATION_PROMPT_COOLDOWN_MS;
+  } catch (err) {
+    console.warn('shouldPromptRegistration error:', err.message);
+    return false;
+  }
+}
+
+async function markRegistrationPrompted(db, userId, reason = 'message') {
+  if (!userId) return;
+  try {
+    const ref = db.collection('line_registration_prompts').doc(userId);
+    const snap = await ref.get().catch(() => null);
+    const prevCount = snap && snap.exists ? Number(snap.data()?.promptCount || 0) : 0;
+    await ref.set(
+      {
+        userId,
+        lastPromptedAt: Date.now(),
+        lastPromptedIso: new Date().toISOString(),
+        lastReason: reason,
+        promptCount: prevCount + 1
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('markRegistrationPrompted error:', err.message);
+  }
+}
+
+async function sendLineWebhookMessages({ replyToken, targetId, messages }) {
+  if (!Array.isArray(messages) || messages.length === 0) return false;
+  const useReply = Boolean(replyToken);
+  const lineEndpoint = useReply
+    ? 'https://api.line.me/v2/bot/message/reply'
+    : 'https://api.line.me/v2/bot/message/push';
+  const linePayload = useReply
+    ? { replyToken, messages }
+    : { to: targetId, messages };
+
+  const lineRes = await fetch(lineEndpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${WEBHOOK_LINE_TOKEN}`
+    },
+    body: JSON.stringify(linePayload)
+  });
+  if (!lineRes.ok) {
+    const errText = await lineRes.text();
+    console.error('LINE send error:', useReply ? 'reply' : 'push', lineRes.status, errText);
+    return false;
+  }
+  console.log('LINE send OK:', useReply ? 'reply' : 'push', lineRes.status, 'messages:', messages.length);
+  return true;
+}
+
 exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
   if (req.method === 'GET') {
     return res.status(200).send('Iris Clinic LINE Webhook OK');
@@ -1247,9 +1420,12 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
     const holidays = holidaysSnap ? holidaysSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
 
     for (const event of events) {
-      const targetId = event.source?.userId || event.source?.groupId || event.source?.roomId || null;
+      const isDirectUser = event.source?.type === 'user' && Boolean(event.source?.userId);
+      const userId = event.source?.userId || null;
+      const targetId = userId || event.source?.groupId || event.source?.roomId || null;
       console.log('lineWebhook event:', JSON.stringify({
         type: event.type,
+        sourceType: event.source?.type,
         msgType: event.message?.type,
         text: event.message?.text ? String(event.message.text).slice(0, 80) : undefined,
         postback: event.postback?.data,
@@ -1257,6 +1433,20 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
         hasTargetId: Boolean(targetId)
       }));
       if (!event.replyToken && !targetId) continue;
+
+      // 1) เพิ่มเพื่อนใหม่ (follow) → ส่งการ์ดลงทะเบียนสมาชิกทันทีหากยังไม่ได้ลงทะเบียน
+      if (event.type === 'follow' && isDirectUser) {
+        const needPrompt = await shouldPromptRegistration(db, userId, true);
+        if (needPrompt) {
+          const sent = await sendLineWebhookMessages({
+            replyToken: event.replyToken,
+            targetId,
+            messages: [buildRegisterWelcomeFlex()]
+          });
+          if (sent) await markRegistrationPrompted(db, userId, 'follow');
+        }
+        continue;
+      }
 
       let parsedReq = null;
       if (event.type === 'message' && event.message?.type === 'text') {
@@ -1271,8 +1461,22 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
         }
       }
 
+      // ยกเว้นคำถามเช็กคิวว่าง: ถ้าไม่ใช่คำถามเช็กคิว และลูกค้ายังไม่ลงทะเบียน → แจ้งให้ลงทะเบียนก่อน (เตือนซ้ำทุก 10 นาที)
       if (!parsedReq) {
-        console.log('lineWebhook skipped (no slot intent)');
+        const needRegPrompt =
+          isDirectUser && event.type === 'message'
+            ? await shouldPromptRegistration(db, userId, false)
+            : false;
+        if (needRegPrompt) {
+          const sent = await sendLineWebhookMessages({
+            replyToken: event.replyToken,
+            targetId,
+            messages: [buildRegisterWelcomeFlex()]
+          });
+          if (sent) await markRegistrationPrompted(db, userId, 'inquiry_gate');
+        } else {
+          console.log('lineWebhook skipped (no slot intent & no reg prompt needed)');
+        }
         continue;
       }
       console.log('lineWebhook matched:', JSON.stringify(parsedReq));
@@ -1344,29 +1548,11 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
         }
       ];
 
-      // Use free Reply API when replyToken is present; fall back to Push API in LINE OA Manual Chat mode
-      const useReply = Boolean(event.replyToken);
-      const lineEndpoint = useReply
-        ? 'https://api.line.me/v2/bot/message/reply'
-        : 'https://api.line.me/v2/bot/message/push';
-      const linePayload = useReply
-        ? { replyToken: event.replyToken, messages: messageObjects }
-        : { to: targetId, messages: messageObjects };
-
-      const lineRes = await fetch(lineEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${WEBHOOK_LINE_TOKEN}`
-        },
-        body: JSON.stringify(linePayload)
+      await sendLineWebhookMessages({
+        replyToken: event.replyToken,
+        targetId,
+        messages: messageObjects
       });
-      if (!lineRes.ok) {
-        const errText = await lineRes.text();
-        console.error('LINE send error:', useReply ? 'reply' : 'push', lineRes.status, errText);
-      } else {
-        console.log('LINE send OK:', useReply ? 'reply' : 'push', lineRes.status, 'bubbles:', bubbles.length);
-      }
     }
 
     res.status(200).json({ ok: true });

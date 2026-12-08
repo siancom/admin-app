@@ -97,6 +97,20 @@ export const iShipAPI = {
     });
   },
 
+  cancelOrder: async (trackingNo, token = '') => {
+    const cleanTrack = String(trackingNo || '').trim();
+    if (!cleanTrack) throw new Error('ไม่พบเลขพัสดุสำหรับยกเลิกขนส่ง');
+    return callIShipEndpoint('cancel_order', {
+      method: 'POST',
+      body: {
+        track_no: cleanTrack,
+        tracking_number: cleanTrack,
+        tracking_code: cleanTrack,
+      },
+      token
+    });
+  },
+
   getOfficialLabelPdfUrl: (trackingNo) => {
     const safeTrack = encodeURIComponent(String(trackingNo || '').trim());
     return `${ISHIP_PROXY_BASE}/download/pdf?tracks=${safeTrack}`;

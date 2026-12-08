@@ -11,6 +11,7 @@ import { getBranchStock, normalizeBranchName, parseNumber, parseQty } from './pa
 import { findAutoMatchedProduct, extractHistoryQty } from './courseUtils';
 import { sendOrderLineNotification } from './lineUtils';
 import { getFuzzyKey } from './fuzzy';
+import { iShipAPI } from './iShipAPI';
 
 export const REFUND_METHOD_LABELS = {
   omise_refund: 'คืนเงินผ่าน Omise อัตโนมัติ',
@@ -91,6 +92,34 @@ export async function cancelOrderAndRevertAll({
     omiseRefundId = resData.refundId || resData.refund?.id || `omise_rf_${Date.now()}`;
   }
 
+  // ─────────────────────────────────────────────────────────
+  // 0.5 ยกเลิกการเรียกขนส่ง iShip อัตโนมัติ (กรณีบิลมีเลขพัสดุ)
+  // ─────────────────────────────────────────────────────────
+  const cleanTrackingNo = String(order.trackingNo || '').trim();
+  const ishipCancelResult = {
+    attempted: false,
+    success: false,
+    trackingNo: cleanTrackingNo,
+    message: ''
+  };
+  if (cleanTrackingNo && order.ishipCancelStatus !== 'cancelled') {
+    ishipCancelResult.attempted = true;
+    try {
+      const cancelRes = await iShipAPI.cancelOrder(cleanTrackingNo);
+      if (cancelRes && cancelRes.status !== false) {
+        ishipCancelResult.success = true;
+        ishipCancelResult.message = cancelRes.message || 'ยกเลิกพัสดุ iShip สำเร็จ';
+      } else {
+        ishipCancelResult.success = false;
+        ishipCancelResult.message = cancelRes?.message || cancelRes?.msg || 'iShip ไม่สามารถยกเลิกเลขพัสดุนี้ได้';
+      }
+    } catch (ishipErr) {
+      console.warn('Auto cancel iShip order failed:', ishipErr);
+      ishipCancelResult.success = false;
+      ishipCancelResult.message = ishipErr?.message || 'เชื่อมต่อ iShip เพื่อยกเลิกพัสดุไม่สำเร็จ';
+    }
+  }
+
   const batch = writeBatch(db);
 
   // ─────────────────────────────────────────────────────────
@@ -112,6 +141,11 @@ export async function cancelOrderAndRevertAll({
     refundedBy: isRefund ? staffActor : null,
     cancelledAt: nowIso,
     cancelledBy: staffActor,
+    ...(ishipCancelResult.attempted ? {
+      ishipCancelStatus: ishipCancelResult.success ? 'cancelled' : 'failed',
+      ishipCancelledAt: ishipCancelResult.success ? nowIso : null,
+      ishipCancelMessage: ishipCancelResult.message || '',
+    } : {}),
     updatedAt: nowIso
   });
 
@@ -624,6 +658,34 @@ export async function cancelOrderAndRevertAll({
   }
 
   // ─────────────────────────────────────────────────────────
+  // 11.5 ยกเลิกสัญญาแบ่งจ่ายตรงกับร้าน (store_installments) ที่ผูกกับบิลนี้ (ถ้ามี)
+  // ─────────────────────────────────────────────────────────
+  try {
+    const bnplQueries = [];
+    if (order.id) bnplQueries.push(getDocs(query(getCol('store_installments'), where('orderId', '==', order.id))));
+    if (orderNo) bnplQueries.push(getDocs(query(getCol('store_installments'), where('orderNo', '==', orderNo))));
+    if (bnplQueries.length > 0) {
+      const snaps = await Promise.all(bnplQueries);
+      const seenBnpl = new Set();
+      snaps.forEach(snap => {
+        snap.docs.forEach(d => {
+          if (!seenBnpl.has(d.id) && d.data()?.status !== 'cancelled') {
+            seenBnpl.add(d.id);
+            batch.update(getDocRef('store_installments', d.id), {
+              status: 'cancelled',
+              remainingAmount: 0,
+              cancelledAt: nowIso,
+              cancelledBy: staffActor,
+            });
+          }
+        });
+      });
+    }
+  } catch (bnplErr) {
+    console.warn('Could not cancel linked store_installments:', bnplErr);
+  }
+
+  // ─────────────────────────────────────────────────────────
   // 12. Commit All Changes to Firestore
   // ─────────────────────────────────────────────────────────
   await batch.commit();
@@ -659,7 +721,8 @@ export async function cancelOrderAndRevertAll({
     isRefund,
     refundAmount,
     refundMethod,
-    omiseRefundId
+    omiseRefundId,
+    ishipCancelResult
   };
 }
 

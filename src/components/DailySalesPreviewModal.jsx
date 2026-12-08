@@ -273,18 +273,17 @@ export default function DailySalesPreviewModal({
     const nonCashSales = finalTransferSales + finalCreditSales + finalCodSales + finalShopeeSales;
     const totalSystemBalance = cashTotalInDrawer + nonCashSales;
 
-    const baseFloat = Math.floor(floatCash / 100) * 100;
-    const totalTheoreticalDeposit = dayEod?.totalDeposit !== undefined
-      ? parseNumber(dayEod.totalDeposit)
-      : Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
-
     const remitAmount = dayEod?.remitAmount !== undefined
       ? parseNumber(dayEod.remitAmount)
       : (dayEod?.actualCash !== undefined ? parseNumber(dayEod.actualCash) : finalCashSales);
 
+    const totalTheoreticalDeposit = dayEod?.totalDeposit !== undefined
+      ? parseNumber(dayEod.totalDeposit)
+      : remitAmount + nonCashSales;
+
     const nextDayFloat = dayEod?.nextDayFloat !== undefined
       ? parseNumber(dayEod.nextDayFloat)
-      : totalSystemBalance - totalTheoreticalDeposit;
+      : floatCash;
 
     return {
       productSalesAmt: finalProductSales,

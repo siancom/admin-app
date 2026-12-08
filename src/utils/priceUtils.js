@@ -7,17 +7,58 @@ export const VIP_DISCOUNT_MAP = {
   'PUREFRESH': 0.20  // 20%
 };
 
-export const getVipDiscountRate = (product) => {
-  const category = String(getFuzzyKey(product, ["หมวดสินค้า", "col_4"]) || '').trim().toUpperCase();
+export const isNoDiscountProduct = (product) => {
   const name = String(getFuzzyKey(product, ["ชื่อสินค้า", "col_2", "name"]) || '').trim().toUpperCase();
-  const code = String(getFuzzyKey(product, ["รหัส", "col_1", "code"]) || '').trim().toUpperCase();
-  const unit = String(getFuzzyKey(product, ["หน่วยนับ", "col_5", "unit"]) || '').trim().toLowerCase();
-  
-  // ยกเว้นสินค้าประเภทซอง และสินค้าราคาพิเศษที่ไม่ร่วมส่วนลด (สบู่มินิ RTC013 ราคาเต็ม 50 บ. เท่านั้น)
-  if (unit.includes('ซอง')) return 0;
-  if (code === 'RTC013' || name.includes('สบู่มินิ') || name.includes('MINIHERBALSOAP')) return 0;
-  
-  // ตรวจสอบแบรนด์จากหมวดหมู่, ชื่อสินค้า หรือ รหัสสินค้า (เช่น RTC, RTT, RTE, RTS, RTB, IQ, IR คือแบรนด์ IRIS ทั้งหมด)
+  const nameNoSpace = name.replace(/\s+/g, '');
+  const code = String(getFuzzyKey(product, ["รหัส", "col_1", "code", "sku"]) || '').trim().toUpperCase();
+  const unit = String(getFuzzyKey(product, ["หน่วยนับ", "col_7", "col_5", "unit"]) || '').trim().toLowerCase();
+
+  // ยกเว้นสินค้าประเภทซอง และสินค้าราคาพิเศษที่ไม่ร่วมส่วนลด (สบู่มินิ RTC013 จ่ายราคาเต็ม)
+  if (unit.includes('ซอง')) return true;
+  if (
+    code === 'RTC013' ||
+    nameNoSpace.includes('สบู่มินิ') ||
+    nameNoSpace.includes('MINIHERBALSOAP') ||
+    nameNoSpace.includes('MINISOAP')
+  ) {
+    return true;
+  }
+  return false;
+};
+
+export const isPurefreshProduct = (product) => {
+  const category = String(getFuzzyKey(product, ["หมวดสินค้า", "หมวดหมู่", "col_4", "category"]) || '').trim().toUpperCase();
+  const categoryNoSpace = category.replace(/\s+/g, '');
+  const name = String(getFuzzyKey(product, ["ชื่อสินค้า", "col_2", "name"]) || '').trim().toUpperCase();
+  const nameNoSpace = name.replace(/\s+/g, '');
+  const code = String(getFuzzyKey(product, ["รหัส", "col_1", "code", "sku"]) || '').trim().toUpperCase();
+  return (
+    categoryNoSpace.includes('PUREFRESH') ||
+    nameNoSpace.includes('PUREFRESH') ||
+    category.includes('เพียว') ||
+    name.includes('เพียว') ||
+    code.startsWith('P')
+  );
+};
+
+export const getVipDiscountRate = (product) => {
+  if (isNoDiscountProduct(product)) return 0;
+
+  const category = String(getFuzzyKey(product, ["หมวดสินค้า", "หมวดหมู่", "col_4", "category"]) || '').trim().toUpperCase();
+  const name = String(getFuzzyKey(product, ["ชื่อสินค้า", "col_2", "name"]) || '').trim().toUpperCase();
+  const code = String(getFuzzyKey(product, ["รหัส", "col_1", "code", "sku"]) || '').trim().toUpperCase();
+
+  // PUREFRESH ลด 20%
+  if (isPurefreshProduct(product)) {
+    return VIP_DISCOUNT_MAP['PUREFRESH']; // 20%
+  }
+
+  // JENESS ลด 20%
+  if (category === 'JENESS' || category.includes('JENESS') || name.includes('JENESS') || name.includes('เจเนส')) {
+    return VIP_DISCOUNT_MAP['JENESS']; // 20%
+  }
+
+  // ตรวจสอบแบรนด์ IRIS จากหมวดหมู่, ชื่อสินค้า หรือ รหัสสินค้า (RTC, RTT, RTE, RTS, RTB, IQ, IR) -> ลด 25%
   if (
     category === 'IRIS' || category.includes('IRIS') || category.includes('ไอริส') ||
     code.startsWith('RTC') || code.startsWith('RTT') || code.startsWith('RTE') || code.startsWith('RTS') || code.startsWith('RTB') ||
@@ -25,12 +66,6 @@ export const getVipDiscountRate = (product) => {
     name.includes('IRIS') || name.includes('ไอริส')
   ) {
     return VIP_DISCOUNT_MAP['IRIS']; // 25%
-  }
-  if (category === 'JENESS' || category.includes('JENESS') || name.includes('JENESS') || name.includes('เจเนส')) {
-    return VIP_DISCOUNT_MAP['JENESS']; // 20%
-  }
-  if (category === 'PUREFRESH' || category.includes('PUREFRESH') || code.startsWith('P') || name.includes('PUREFRESH') || name.includes('เพียว')) {
-    return VIP_DISCOUNT_MAP['PUREFRESH']; // 20%
   }
 
   return 0;
@@ -41,17 +76,16 @@ import { parseNumber } from './parse';
 export const computeFinalPrice = (product, isVipCustomer) => {
     const fullPrice = parseNumber(getFuzzyKey(product, ["ราคาขายเต็ม", "ราคา", "col_6"]));
     if (!isVipCustomer) return fullPrice;
-    
-    const name = String(getFuzzyKey(product, ["ชื่อสินค้า", "col_2", "name"]) || '').trim().toUpperCase();
-    const code = String(getFuzzyKey(product, ["รหัส", "col_1", "code"]) || '').trim().toUpperCase();
 
-    // สินค้าราคาพิเศษที่ไม่ร่วมส่วนลด (สบู่มินิ RTC013 ราคาเต็ม 50 บ. เท่านั้น)
-    if (code === 'RTC013' || name.includes('สบู่มินิ') || name.includes('MINIHERBALSOAP')) {
+    // สินค้าที่ไม่ร่วมส่วนลด (สบู่มินิ RTC013, สินค้าประเภทซอง) จ่ายราคาเต็มเสมอ
+    if (isNoDiscountProduct(product)) {
         return fullPrice;
     }
-    
-    const unit = String(getFuzzyKey(product, ["หน่วยนับ", "col_5", "unit"]) || '').trim().toLowerCase();
-    if (unit.includes('ซอง')) return fullPrice;
+
+    // สินค้า PUREFRESH ลด 20% เสมอ
+    if (isPurefreshProduct(product)) {
+        return Math.ceil(fullPrice * (1 - VIP_DISCOUNT_MAP['PUREFRESH']));
+    }
 
     // 1. ถ้ามีราคาสมาชิกที่ระบุไว้ชัดเจนและถูกกว่าราคาเต็ม ให้ใช้ค่านั้น
     const memberPriceRaw = parseNumber(getFuzzyKey(product, ["ราคาสมาชิก", "col_10"]));

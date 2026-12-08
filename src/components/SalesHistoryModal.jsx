@@ -298,12 +298,10 @@ export default function SalesHistoryModal({
                 const nonCashSales = (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
                 const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
                 
-                const totalSystemBalance = expectedCash + nonCashSales;
                 const floatCashNum = Number(String(eodData?.floatCash).replace(/,/g, '')) || 0;
-                const baseFloat = Math.floor(floatCashNum / 100) * 100;
-                const expectedDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
-                const expectedNextDayFloat = totalSystemBalance - expectedDeposit;
-                const expectedRemit = expectedCash - expectedNextDayFloat;
+                const expectedDeposit = (todaySalesBreakdown?.cash || 0) + nonCashSales;
+                const expectedNextDayFloat = floatCashNum;
+                const expectedRemit = todaySalesBreakdown?.cash || 0;
                 
                 return (
                   <div className="bg-gradient-to-br from-indigo-50 to-white p-4 sm:p-5 rounded-2xl border border-indigo-100 shadow-sm mb-4 relative overflow-hidden">

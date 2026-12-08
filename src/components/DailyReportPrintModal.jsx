@@ -131,12 +131,8 @@ export default function DailyReportPrintModal({ isOpen, onClose, dateStr, filter
       }
     });
 
-    const expectedCash = cash + 1000;
-    const nonCashSales = transfer + cod + credit;
-    const expectedTotalSystemBalance = expectedCash + nonCashSales;
-    const expectedTheoreticalDeposit = Math.floor(expectedTotalSystemBalance / 100) * 100 - 1000;
-    const expectedNextDayFloat = expectedTotalSystemBalance - expectedTheoreticalDeposit;
-    const expectedRemitAmount = expectedCash - expectedNextDayFloat;
+    // มาตรฐานแบบที่ 1: ส่งยอดเงินสดเต็มจำนวน + คงเงินทอนตั้งต้นเท่าเดิม
+    const expectedRemitAmount = cash;
     
     return {
       totalSales,

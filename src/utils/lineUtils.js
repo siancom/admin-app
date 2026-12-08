@@ -12,6 +12,14 @@ const sendToProxy = async (flexMessage) => {
     }
 };
 
+export const sendLinePushMessage = async (lineUid, text) => {
+    if (!lineUid || String(lineUid).includes('mock') || !text) return;
+    await sendToProxy({
+        to: lineUid,
+        messages: [{ type: 'text', text: String(text) }]
+    });
+};
+
 // 1. Order / POS Notification (Legacy & Standard)
 export const sendOrderLineNotification = async (order, newStatus, lineUid, extraMeta = null) => {
     if (!lineUid || String(lineUid).includes('mock')) return;

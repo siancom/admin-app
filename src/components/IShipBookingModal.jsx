@@ -125,7 +125,16 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
   // Sync order details into destination inputs when modal opens
   useEffect(() => {
     if (!isOpen || !order) return;
-    setCodAmount(String(order.codAmount ?? order.splitPayment?.cod ?? 0));
+    const isCodOrder = Boolean(
+      order.isCod ||
+      order.paymentGateway === 'cod' ||
+      String(order.paymentMethod || '').toLowerCase().includes('cod') ||
+      String(order.paymentMethod || '').includes('ปลายทาง')
+    );
+    const detectedCod =
+      Number(order.codAmount ?? order.splitPayment?.cod ?? 0) ||
+      (isCodOrder ? Number(order.totalPrice ?? order.price ?? 0) : 0);
+    setCodAmount(String(detectedCod));
 
     const fallbackName = order.customerName && order.customerName !== 'ลูกค้าทั่วไป' ? order.customerName : '';
     const fallbackPhone = String(order.customerPhone || order.phone || '').replace(/[^0-9]/g, '');
@@ -351,18 +360,37 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
       };
 
       if (codVal > 0) {
-        payload.products = [
-          {
-            product_name: 'ผลิตภัณฑ์ดูแลผิว IrisCare',
-            product_length: String(length || '20'),
-            product_width: String(width || '14'),
-            product_height: String(height || '6'),
-            product_weight: parseFloat(weight) || 0.5,
-            product_qty: 1,
-            product_color: '-',
-            product_price: codVal,
-          },
-        ];
+        const orderItems = Array.isArray(order.cartItems) && order.cartItems.length > 0
+          ? order.cartItems
+          : (Array.isArray(order.items) && order.items.length > 0 ? order.items : null);
+        if (orderItems) {
+          const itemNames = orderItems.map(it => `${it.name || it.title || 'สินค้า'} x${it.qty || 1}`).join(', ').slice(0, 120);
+          payload.products = [
+            {
+              product_name: itemNames || 'ผลิตภัณฑ์ดูแลผิว IrisCare',
+              product_length: String(length || '20'),
+              product_width: String(width || '14'),
+              product_height: String(height || '6'),
+              product_weight: parseFloat(weight) || 0.5,
+              product_qty: orderItems.reduce((s, it) => s + (Number(it.qty) || 1), 0),
+              product_color: '-',
+              product_price: codVal,
+            },
+          ];
+        } else {
+          payload.products = [
+            {
+              product_name: order.courseName || 'ผลิตภัณฑ์ดูแลผิว IrisCare',
+              product_length: String(length || '20'),
+              product_width: String(width || '14'),
+              product_height: String(height || '6'),
+              product_weight: parseFloat(weight) || 0.5,
+              product_qty: 1,
+              product_color: '-',
+              product_price: codVal,
+            },
+          ];
+        }
       }
 
       const apiResult = await iShipAPI.createOrder(payload, ishipToken);
@@ -456,7 +484,7 @@ export default function IShipBookingModal({ isOpen, onClose, order, onSubmit, on
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-4 bg-gray-900/60 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[9950] flex items-center justify-center p-3 sm:p-4 bg-gray-900/60 backdrop-blur-sm">
       <div className="bg-white w-full max-w-lg max-h-[92vh] rounded-[28px] overflow-hidden shadow-2xl flex flex-col animate-in zoom-in-95">
         {/* Header */}
         <div className="bg-gradient-to-r from-blue-500 to-cyan-500 px-5 py-4 text-white relative shrink-0">

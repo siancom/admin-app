@@ -390,7 +390,7 @@ export default function ShippingLabelModal({ isOpen, onClose, order, globalBranc
 
   return (
     <div
-      className="fixed inset-0 z-[230] flex items-center justify-center p-2 sm:p-4 bg-slate-900/75 backdrop-blur-sm overflow-y-auto"
+      className="fixed inset-0 z-[9960] flex items-center justify-center p-2 sm:p-4 bg-slate-900/75 backdrop-blur-sm overflow-y-auto"
       onClick={onClose}
     >
       <div

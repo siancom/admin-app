@@ -675,11 +675,17 @@ export default function POSLiffOrdersModal({
                       {/* Right Price & Action Buttons */}
                       <div className="flex flex-col justify-between items-end shrink-0 lg:border-l lg:border-slate-100 lg:pl-4 lg:min-w-[230px] gap-3">
                         <div className="text-right w-full flex lg:flex-col items-center lg:items-end justify-between">
-                          <span className="text-xs font-bold text-slate-400">ยอดสุทธิ</span>
+                          <span className="text-xs font-bold text-slate-400">ยอดขายสุทธิ</span>
                           <div>
                             <div className={`text-2xl font-black ${isCancelled ? 'text-rose-500 line-through' : 'text-emerald-600'}`}>
                               ฿{totalAmt.toLocaleString()}
                             </div>
+                            {Number(order.codAmount || 0) > totalAmt && (
+                              <div className="text-[11px] font-black text-orange-600">
+                                เก็บปลายทาง ฿{Number(order.codAmount).toLocaleString()}
+                                {Number(order.codFee || 0) > 0 && ` (ค่า COD ฿${Number(order.codFee).toLocaleString()})`}
+                              </div>
+                            )}
                             {creditUsed > 0 && (
                               <div className="text-[11px] font-bold text-purple-600">
                                 ตัดวงเงินเครดิต ฿{creditUsed.toLocaleString()}
@@ -879,10 +885,7 @@ export default function POSLiffOrdersModal({
       {/* iShip Booking Modal directly inside POS LIFF Orders */}
       <IShipBookingModal
         isOpen={Boolean(ishipTargetOrder)}
-        order={ishipTargetOrder ? {
-          ...ishipTargetOrder,
-          codAmount: 0
-        } : null}
+        order={ishipTargetOrder}
         onClose={() => setIshipTargetOrder(null)}
         onPrintLabel={() => {
           const ord = ishipTargetOrder;
@@ -895,6 +898,8 @@ export default function POSLiffOrdersModal({
             try {
               await updateDoc(getDocRef('orders', ord.id), {
                 trackingNo: data.trackingNumber,
+                isIShip: true,
+                ishipCourier: data.courier || data.courierCode || '',
                 courierCode: data.courierCode || '',
                 waybillUrl: data.waybillUrl || '',
                 shippingAddress: normalizeShippingAddressString(data.dstAddress || ord.shippingAddress, ord),

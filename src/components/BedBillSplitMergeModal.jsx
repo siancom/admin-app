@@ -596,3 +596,4 @@ export default function BedBillSplitMergeModal({
     </div>
   );
 }
+

@@ -6,7 +6,7 @@ import { AlertTriangle,
   Flame, TrendingUp, Tag, Droplet, Zap, Target, Heart, Edit3, AlertCircle, RefreshCw, PenTool, Eye, Store
 } from 'lucide-react';
 import { db, getCol } from '../config/firebase';
-import { addDoc, updateDoc, doc, getDocs, query, where, writeBatch, orderBy, limit, collection, arrayUnion } from 'firebase/firestore';
+import { addDoc, setDoc, updateDoc, doc, getDocs, query, where, writeBatch, orderBy, limit, collection, arrayUnion } from 'firebase/firestore';
 import { getFuzzyKey } from '../utils/fuzzy';
 import imageCompression from 'browser-image-compression';
 import { parseNumber, parseQty, getTotalStock, getBranchStock, getLocalYYYYMMDD, normalizeBranchName } from '../utils/parse';
@@ -1802,6 +1802,8 @@ export default function POSSystem({
   }, [showPreviewModal, receiptData]);
 
   const [showEodModal, setShowEodModal] = useState(false);
+  const [eodSubmitResult, setEodSubmitResult] = useState(null);
+  const [eodSubmitError, setEodSubmitError] = useState('');
   const [showImageModal, setShowImageModal] = useState(null);
   const [showEodPreviewA4, setShowEodPreviewA4] = useState(false);
   const [isSavingImage, setIsSavingImage] = useState(false);
@@ -2249,6 +2251,8 @@ export default function POSSystem({
   const eodPrevDateRef = useRef(null);
   useEffect(() => {
     if (showEodModal) {
+      setEodSubmitResult(null);
+      setEodSubmitError('');
       if (eodPrevDateRef.current === null) eodPrevDateRef.current = posFilterDate;
     } else if (eodPrevDateRef.current !== null) {
       setPosFilterDate(eodPrevDateRef.current);
@@ -3291,7 +3295,13 @@ export default function POSSystem({
                tAmt = resolvedOrderPrice;
                transfer += tAmt;
             }
-            if (paymentStr === 'ค้าง/COD') {
+            if (
+              paymentStr === 'ค้าง/COD' ||
+              paymentStr.includes('ปลายทาง') ||
+              paymentStr.toUpperCase().includes('COD') ||
+              o.isCod ||
+              o.paymentGateway === 'cod'
+            ) {
                currentCod += resolvedOrderPrice;
             }
             
@@ -4083,11 +4093,21 @@ export default function POSSystem({
 
     setSplitPayment(prev => {
       const curTransfer = Number(prev.transfer) || 0;
+      const otherPaid =
+        (Number(prev.cash) || 0) +
+        (Number(prev.cod) || 0) +
+        (Number(prev.credit) || 0) +
+        (Number(prev.omise_promptpay) || 0);
       const effectiveTotal = Math.max(0, total - (appCreditPaidAmount || 0));
-      // ถ้าเดิมยอดโอนตรงกับยอดที่ต้องชำระ หรือตรงกับ (ยอดสุทธิ + ทิปเดิม) หรือยังเป็น 0
-      // ให้ปรับยอดโอน (ตามสลิป) อัตโนมัติเป็น (ยอดสุทธิ + ทิปใหม่) เพื่อให้หักลบแล้วเหลือยอดเข้าร้านตรงกับยอดสุทธิพอดี
-      if (curTransfer === effectiveTotal || curTransfer === (effectiveTotal + prevTip) || curTransfer === 0) {
-        return { ...prev, transfer: effectiveTotal + tipVal };
+      const remainingForTransfer = Math.max(0, effectiveTotal - otherPaid);
+      // ถ้าเดิมยอดโอนตรงกับยอดที่ต้องโอน หรือตรงกับ (ยอดที่ต้องโอน + ทิปเดิม) หรือยังเป็น 0
+      // ให้ปรับยอดโอน (ตามสลิป) อัตโนมัติเป็น (ยอดที่ต้องโอน + ทิปใหม่) เพื่อให้หักลบแล้วเหลือยอดเข้าร้านตรงกับยอดสุทธิพอดี
+      if (
+        curTransfer === remainingForTransfer ||
+        curTransfer === (remainingForTransfer + prevTip) ||
+        curTransfer === 0
+      ) {
+        return { ...prev, transfer: remainingForTransfer + tipVal };
       }
       return prev;
     });
@@ -4512,7 +4532,13 @@ export default function POSSystem({
       if (isOwnerDirectUsage && totalCovered === 0) {
         // สิทธิ์เจ้าของร้าน: ตรวจเช็คเบื้องต้นโดยไม่ได้ระบุยอดเงิน ให้ผ่านเป็นตรวจเช็คฟรี (฿0) ทันที
       } else if (!isOwnerDirectUsage) {
-        showToast(`ยอดชำระเงินไม่ตรงกับยอดสุทธิ (ขาดอีก ฿${Math.round(total - totalCovered).toLocaleString()})`);
+        const diff = total - totalCovered;
+        showToast(
+          diff > 0
+            ? `ยอดชำระเงินไม่ตรงกับยอดสุทธิ (ขาดอีก ฿${Math.round(diff).toLocaleString()})`
+            : `ยอดชำระเงินเกินยอดสุทธิ (เกินมา ฿${Math.round(Math.abs(diff)).toLocaleString()})`,
+          'error'
+        );
         return;
       }
     }
@@ -5442,26 +5468,31 @@ export default function POSSystem({
 
       // Save data for receipt modal instead of clearing everything immediately
       // ⚡ ตัดสต็อกวัสดุสิ้นเปลืองอัตโนมัติตามหัตถการ/บริการที่ทำในบิลนี้ (ไม่บล็อกหน้า POS)
-      const serviceItemsInBill = (effectiveCart || []).filter(
-        (it) => it && (it.type === 'course_usage' || it.type === 'single_course' || it.type === 'service')
-      );
-      if (serviceItemsInBill.length > 0 || (paymentNotes && paymentNotes.trim())) {
-        const combinedServiceText = [
-          ...serviceItemsInBill.map((it) => `${it.name || ''} ${it.treatmentNotes || ''}`),
-          paymentNotes || '',
-        ]
-          .join(' ')
-          .trim();
-        if (combinedServiceText) {
-          autoDeductConsumablesForService({
-            products,
-            serviceText: combinedServiceText,
-            branch: globalBranch || 'เฉวง',
-            qtyMultiplier: 1,
-            staffName: paymentStaff || activeStaff?.name || user?.name || 'ระบบอัตโนมัติ',
-            refNote: `${orderNo} (${cName || 'ลูกค้าทั่วไป'})`,
-          });
+      try {
+        const serviceItemsInBill = (effectiveCart || []).filter(
+          (it) => it && (it.type === 'usage' || it.type === 'course_usage' || it.type === 'single_course' || it.type === 'service')
+        );
+        const usedSvcNames = (usedServices || []).map((s) => getFuzzyKey(s, ["ชื่อคอส", "col_4"]) || '').filter(Boolean);
+        if (serviceItemsInBill.length > 0 || usedSvcNames.length > 0) {
+          const combinedServiceText = [
+            ...serviceItemsInBill.map((it) => `${it.name || ''} ${it.treatmentNotes || ''}`),
+            ...usedSvcNames,
+          ]
+            .join(' ')
+            .trim();
+          if (combinedServiceText) {
+            autoDeductConsumablesForService({
+              products,
+              serviceText: combinedServiceText,
+              branch: globalBranch || 'เฉวง',
+              qtyMultiplier: 1,
+              staffName: effectiveStaff || paymentStaff || activeStaff?.name || user?.name || 'ระบบอัตโนมัติ',
+              refNote: `${orderNo} (${cName || 'ลูกค้าทั่วไป'})`,
+            });
+          }
         }
+      } catch (autoDeductErr) {
+        console.warn('Auto deduct consumables skipped:', autoDeductErr);
       }
 
       const todayStr = getLocalYYYYMMDD(customDateObj);
@@ -5750,101 +5781,133 @@ export default function POSSystem({
   };
 
   const handleEodSubmit = async () => {
+    setEodSubmitError('');
     if (!eodData.submittedBy) {
-      showToast('กรุณาเลือกผู้ส่งยอด', 'error');
+      const msg = 'กรุณาเลือกผู้ส่งยอด';
+      setEodSubmitError(msg);
+      showToast(msg, 'error');
       return;
     }
     if (eodData.actualCash === '' && !isOwnerZeroEod) {
-      showToast('กรุณาระบุยอดส่งเงินสด', 'error');
+      const msg = 'กรุณาระบุยอดส่งเงินสด';
+      setEodSubmitError(msg);
+      showToast(msg, 'error');
       return;
     }
 
     setIsSubmittingEod(true);
     try {
-      const expectedCash = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-      const pureCodSales = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-      const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-      
-      const expectedTotalSystemBalance = expectedCash + nonCashSales;
+      const safeNum = (v) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : 0;
+      };
       const floatCashNum = parseNumber(eodData.floatCash) || 0;
-      const baseFloat = Math.floor(floatCashNum / 100) * 100;
-      const expectedTheoreticalDeposit = Math.floor(expectedTotalSystemBalance / 100) * 100 - baseFloat;
-      const expectedNextDayFloat = expectedTotalSystemBalance - expectedTheoreticalDeposit;
-      const expectedRemitAmount = expectedCash - expectedNextDayFloat;
+      const expectedCash = safeNum(eodBreakdown.cash) + floatCashNum;
+      const pureCodSales = Math.max(0, safeNum(eodBreakdown.cod) - safeNum(eodBreakdown.online));
+      const nonCashSales = safeNum(eodBreakdown.transfer) + safeNum(eodBreakdown.cod);
 
-      const actualRemittedCash = parseNumber(eodData.actualCash);
-      const diff = eodData.actualCash ? actualRemittedCash - expectedRemitAmount : 0;
-      const actualTotalCash = eodData.actualCash ? actualRemittedCash + expectedNextDayFloat : expectedCash;
+      // มาตรฐานแบบที่ 1: ส่งยอดเงินสดเต็มจำนวน + คงเงินทอนตั้งต้นเท่าเดิมทุกวัน (ไม่ปัดเศษหลักร้อย)
+      const expectedRemitAmount = safeNum(eodBreakdown.cash);
+      const actualRemittedCash = parseNumber(eodData.actualCash) || 0;
+      const hasActualInput = eodData.actualCash !== '' && eodData.actualCash !== null && eodData.actualCash !== undefined;
+      const diff = hasActualInput ? actualRemittedCash - expectedRemitAmount : 0;
+      const remitAmount = hasActualInput ? actualRemittedCash : expectedRemitAmount;
+      const actualTotalCash = remitAmount + floatCashNum;
+      const nextDayFloat = floatCashNum;
+      const totalTheoreticalDeposit = remitAmount + nonCashSales;
 
-      const totalSystemBalance = actualTotalCash + nonCashSales;
-      const totalTheoreticalDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
-      const nextDayFloat = totalSystemBalance - totalTheoreticalDeposit;
-      const remitAmount = eodData.actualCash ? actualRemittedCash : expectedRemitAmount;
-
-      const onlineSales = eodBreakdown.online || 0;
+      const onlineSales = safeNum(eodBreakdown.online);
       const isExistingReport = existingEodForDate.length > 0;
       const eodRef = isExistingReport ? doc(db, 'daily_sales', existingEodForDate[0].id) : doc(getCol('daily_sales'));
-      const batch = writeBatch(db);
       
       const posFilterDateObj = new Date();
       if (posFilterDate) {
         const [y, m, d] = posFilterDate.split('-');
-        posFilterDateObj.setFullYear(y, m - 1, d);
+        posFilterDateObj.setFullYear(Number(y), Number(m) - 1, Number(d));
       }
       const todayForFilter = posFilterDateObj.toLocaleDateString('th-TH');
-      const computedTotalSales = (eodBreakdown.cash || 0) + (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-      
-      batch.set(eodRef, {
+      const computedTotalSales = safeNum(eodBreakdown.cash) + safeNum(eodBreakdown.transfer) + safeNum(eodBreakdown.cod);
+      const submittedByName =
+        eodData.submittedBy === 'owner'
+          ? 'เจ้าของร้าน'
+          : (employees.find(e => e.id === eodData.submittedBy)?.name || '');
+
+      const cleanArr = (arr) => {
+        try {
+          return JSON.parse(JSON.stringify(Array.isArray(arr) ? arr : []));
+        } catch {
+          return [];
+        }
+      };
+
+      const finalTotalSales = computedTotalSales > 0 ? computedTotalSales : (safeNum(todaySales) + safeNum(manualTransferNum));
+      const eodPayload = {
         date: todayForFilter,
         branch: globalBranch || "สำนักงานใหญ่",
-        totalSales: computedTotalSales > 0 ? computedTotalSales : (todaySales + manualTransferNum),
-        cashSales: eodBreakdown.cash,
-        transferSales: eodBreakdown.transfer,
+        totalSales: finalTotalSales,
+        cashSales: safeNum(eodBreakdown.cash),
+        transferSales: safeNum(eodBreakdown.transfer),
         codSales: pureCodSales,
-        creditSales: eodBreakdown.credit,
+        creditSales: safeNum(eodBreakdown.credit),
         onlineSales: onlineSales,
-        courseSales: eodBreakdown.courseSalesAmt,
-        productSales: eodBreakdown.productSalesAmt,
-        manualSales: eodBreakdown.manualSalesAmt,
-        transferDetails: eodBreakdown.transferDetails,
-        pendingDetails: eodBreakdown.pendingDetails,
+        courseSales: safeNum(eodBreakdown.courseSalesAmt),
+        productSales: safeNum(eodBreakdown.productSalesAmt),
+        manualSales: safeNum(eodBreakdown.manualSalesAmt),
+        transferDetails: cleanArr(eodBreakdown.transferDetails),
+        pendingDetails: cleanArr(eodBreakdown.pendingDetails),
         floatCash: floatCashNum,
-        actualCash: actualTotalCash,
-        expectedCash: expectedCash,
-        difference: diff,
-        remitAmount: remitAmount,
-        totalDeposit: totalTheoreticalDeposit,
-        nextDayFloat: nextDayFloat,
+        actualCash: safeNum(actualTotalCash),
+        expectedCash: safeNum(expectedCash),
+        difference: safeNum(diff),
+        remitAmount: safeNum(remitAmount),
+        totalDeposit: safeNum(totalTheoreticalDeposit),
+        nextDayFloat: safeNum(nextDayFloat),
         imageBase64: eodData.imageBase64 || '',
         submittedBy: eodData.submittedBy,
-        submittedByName: eodData.submittedBy === 'owner' ? 'เจ้าของร้าน' : (employees.find(e => e.id === eodData.submittedBy)?.name || ''),
-        noSales: isEodNoSales && !manualTransferNum,
-        manualTransfer: manualTransferNum,
+        submittedByName,
+        noSales: Boolean(isEodNoSales && !manualTransferNum),
+        manualTransfer: safeNum(manualTransferNum),
         manualTransferNote: manualTransferNum ? (eodData.manualTransferNote || '') : '',
         status: isExistingReport ? (existingEodForDate[0].status || 'รอตรวจสอบ') : 'รอตรวจสอบ',
         createdAt: isExistingReport ? (existingEodForDate[0].createdAt || new Date().toISOString()) : (posFilterDate ? `${posFilterDate}T${new Date().toISOString().split('T')[1]}` : new Date().toISOString()),
         updatedAt: new Date().toISOString()
-      }, { merge: true });
+      };
 
-      // Handle Clock Out
+      await setDoc(eodRef, eodPayload, { merge: true });
+
+      // Handle Clock Out separately so attendance errors never fail EOD submission
+      let didClockOut = false;
       if (eodData.clockOut && !isEodBackdated && eodData.submittedBy !== 'owner') {
-         const today = getLocalYYYYMMDD();
-         const attRecord = employeeAttendance.find(a => a.employeeId === eodData.submittedBy && a.date === today && !a.clockOut);
-         if (attRecord) {
-             const attRef = doc(db, 'employee_attendance', attRecord.id);
-             batch.update(attRef, { clockOut: new Date().toISOString() });
-         }
+        try {
+          const today = getLocalYYYYMMDD();
+          const attRecord = employeeAttendance.find(a => a.employeeId === eodData.submittedBy && a.date === today && !a.clockOut);
+          if (attRecord) {
+            await updateDoc(doc(db, 'employee_attendance', attRecord.id), { clockOut: new Date().toISOString() });
+            didClockOut = true;
+          }
+        } catch (attErr) {
+          console.warn('Clock-out update skipped after EOD:', attErr);
+        }
       }
-
-      await batch.commit();
       
       showToast('ส่งยอดประจำวันเรียบร้อยแล้ว!', 'success');
       quickEodSubmittedRef.current = true;
-      setShowEodModal(false);
+      setEodSubmitResult({
+        date: todayForFilter,
+        branch: globalBranch || "สำนักงานใหญ่",
+        remitAmount: safeNum(remitAmount),
+        transferSales: safeNum(eodBreakdown.transfer),
+        totalSales: finalTotalSales,
+        totalDeposit: safeNum(totalTheoreticalDeposit),
+        submittedByName: submittedByName || 'พนักงาน',
+        clockedOut: didClockOut,
+      });
       setEodData({ actualCash: '', floatCash: '1000', imageBase64: '', submittedBy: '', clockOut: true, manualTransfer: '', manualTransferNote: '' });
     } catch (error) {
-      console.error(error);
-      showToast(`เกิดข้อผิดพลาด: ${error.message}`, 'error');
+      console.error('EOD Submit Error:', error);
+      const errMsg = error?.message || 'ไม่สามารถบันทึกยอดได้ กรุณาลองใหม่อีกครั้ง';
+      setEodSubmitError(errMsg);
+      showToast(`เกิดข้อผิดพลาด: ${errMsg}`, 'error');
     } finally {
       setIsSubmittingEod(false);
     }
@@ -11334,7 +11397,13 @@ export default function POSSystem({
                       }
                       if (!staffToUse) return showToast('กรุณาเลือกพนักงานผู้ทำรายการ / ให้บริการ', 'error');
                       if (!isRequisitionMode && !isOwnerDirectUsage && total > 0 && Math.abs(totalCovered - total) > 0.01) {
-                        return showToast(`ยอดชำระเงินไม่ตรงกับยอดสุทธิ (ขาดอีก ฿${Math.round(total - totalCovered).toLocaleString()})`);
+                        const diff = total - totalCovered;
+                        return showToast(
+                          diff > 0
+                            ? `ยอดชำระเงินไม่ตรงกับยอดสุทธิ (ขาดอีก ฿${Math.round(diff).toLocaleString()})`
+                            : `ยอดชำระเงินเกินยอดสุทธิ (เกินมา ฿${Math.round(Math.abs(diff)).toLocaleString()})`,
+                          'error'
+                        );
                       }
                       if (hasUsageOrClaim || cart.some(i => i.type === 'service')) {
                           // 1. Mandatory Customer Service Photo (1 รูป)
@@ -11348,17 +11417,28 @@ export default function POSSystem({
                       }
                       handleCheckout();
                   }}
-                  disabled={isProcessing || (!isRequisitionMode && !isOwnerDirectUsage && total > 0 && Math.abs(totalCovered - total) > 0.01)}
+                  disabled={isProcessing}
                   className={`flex-1 py-3.5 rounded-2xl font-bold text-base flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 ${
-                    isProcessing 
-                      ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none' 
-                      : (total <= 0 
-                          ? 'bg-orange-500 hover:bg-orange-600 text-white shadow-orange-200' 
-                          : 'bg-pink-600 hover:bg-pink-700 text-white shadow-pink-200')
+                    isProcessing
+                      ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
+                      : (!isRequisitionMode && !isOwnerDirectUsage && total > 0 && Math.abs(totalCovered - total) > 0.01)
+                        ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-amber-200 cursor-pointer'
+                        : (total <= 0
+                            ? 'bg-orange-500 hover:bg-orange-600 text-white shadow-orange-200'
+                            : 'bg-pink-600 hover:bg-pink-700 text-white shadow-pink-200')
                   }`}
                 >
                   {isProcessing ? (
                     <><span className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></span> กำลังประมวลผล...</>
+                  ) : (!isRequisitionMode && !isOwnerDirectUsage && total > 0 && Math.abs(totalCovered - total) > 0.01) ? (
+                    <>
+                      <AlertCircle size={20} />
+                      <span>
+                        {total - totalCovered > 0
+                          ? `ยอดชำระขาดอีก ฿${Math.round(total - totalCovered).toLocaleString()}`
+                          : `ยอดชำระเกินมา ฿${Math.round(Math.abs(total - totalCovered)).toLocaleString()}`}
+                      </span>
+                    </>
                   ) : total <= 0 ? (
                     <>
                       <Scissors size={20} />
@@ -12550,13 +12630,75 @@ export default function POSSystem({
     {/* End of Day Modal */}
     {showEodModal && (
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm print:hidden">
-        <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl flex flex-col">
+        <div className="bg-white rounded-3xl p-6 w-full max-w-sm shadow-2xl flex flex-col max-h-[92vh] overflow-y-auto">
           <div className="flex justify-between items-center mb-4">
             <h2 className="text-xl font-bold text-slate-800">
-              สรุปส่งยอดประจำวัน
+              {eodSubmitResult ? 'ส่งยอดสำเร็จแล้ว' : 'สรุปส่งยอดประจำวัน'}
             </h2>
             <button onClick={() => setShowEodModal(false)} className="text-slate-400 hover:text-slate-600"><X size={20} /></button>
           </div>
+
+          {eodSubmitResult ? (
+            <div className="space-y-4 py-2 text-center animate-in fade-in zoom-in-95 duration-200">
+              <div className="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
+                <CheckCircle size={36} />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-slate-800">บันทึกส่งยอดประจำวันเรียบร้อย!</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  สาขา {eodSubmitResult.branch} • วันที่ {eodSubmitResult.date}
+                </p>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-2 text-left">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">ผู้ส่งยอด:</span>
+                  <span className="font-bold text-slate-800">{eodSubmitResult.submittedByName}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">เงินสดนำฝาก:</span>
+                  <span className="font-bold text-slate-800">฿{eodSubmitResult.remitAmount.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">ยอดโอนเงิน:</span>
+                  <span className="font-bold text-blue-700">฿{eodSubmitResult.transferSales.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between pt-2 border-t border-slate-200 text-sm">
+                  <span className="font-bold text-slate-700">ยอดนำฝากรวม:</span>
+                  <span className="font-black text-emerald-700">฿{eodSubmitResult.totalDeposit.toLocaleString()}</span>
+                </div>
+                {eodSubmitResult.clockedOut && (
+                  <div className="pt-1 text-[11px] font-bold text-emerald-600 text-center">
+                    ✓ บันทึกเวลาออกงานเรียบร้อยแล้ว
+                  </div>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEodModal(false);
+                    setShowEodPreviewA4(true);
+                  }}
+                  className="flex-1 py-3 rounded-xl bg-teal-500 hover:bg-teal-600 text-white text-sm font-bold flex items-center justify-center gap-1.5"
+                >
+                  <FileText size={16} /> พิมพ์ใบสรุป (A4)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowEodModal(false)}
+                  className="flex-1 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold"
+                >
+                  เสร็จสิ้น
+                </button>
+              </div>
+            </div>
+          ) : (
+          <>
+          {eodSubmitError && (
+            <div className="mb-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+              ⚠️ {eodSubmitError}
+            </div>
+          )}
 
           {/* 🌟 เลือกวันที่ส่งยอด (ส่งย้อนหลังได้) */}
           <div className={`flex items-center gap-2 mb-3 p-2 rounded-xl border ${isEodBackdated ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-200'}`}>
@@ -12631,35 +12773,23 @@ export default function POSSystem({
                   />
                 </div>
                 {(() => {
-                  const expectedCash = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                  const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                  
-                  // Expected calculations based on perfect system balance
-                  const expectedTotalSystemBalance = expectedCash + nonCashSales;
                   const floatCashNum = parseNumber(eodData.floatCash) || 0;
-                  const baseFloat = Math.floor(floatCashNum / 100) * 100;
-                  const expectedTheoreticalDeposit = Math.floor(expectedTotalSystemBalance / 100) * 100 - baseFloat;
-                  const expectedNextDayFloat = expectedTotalSystemBalance - expectedTheoreticalDeposit;
-                  const expectedRemitAmount = expectedCash - expectedNextDayFloat;
-                  
-                  // The user inputs remitted cash into eodData.actualCash
+                  const expectedCash = (eodBreakdown.cash || 0) + floatCashNum;
+                  const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
+
+                  // มาตรฐานแบบที่ 1: ส่งเงินสดเต็มจำนวน + คงเงินทอนตั้งต้นเท่าเดิม
+                  const expectedRemitAmount = eodBreakdown.cash || 0;
+                  const hasActualInput = eodData.actualCash !== '' && eodData.actualCash !== null && eodData.actualCash !== undefined;
                   const actualRemittedCash = parseNumber(eodData.actualCash) || 0;
-                  
-                  // If they typed something, diff is actualRemitted - expectedRemitted
-                  const diff = eodData.actualCash ? actualRemittedCash - expectedRemitAmount : 0;
-                  
-                  // Reconstruct actual total cash (assuming nextDayFloat stays the same as expected)
-                  const actualTotalCash = eodData.actualCash ? actualRemittedCash + expectedNextDayFloat : expectedCash;
-                  
-                  const totalSystemBalance = actualTotalCash + nonCashSales;
-                  const totalTheoreticalDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
-                  const nextDayFloat = totalSystemBalance - totalTheoreticalDeposit;
-                  const remitAmount = eodData.actualCash ? actualRemittedCash : expectedRemitAmount;
+                  const diff = hasActualInput ? actualRemittedCash - expectedRemitAmount : 0;
+                  const remitAmount = hasActualInput ? actualRemittedCash : expectedRemitAmount;
+                  const totalTheoreticalDeposit = remitAmount + nonCashSales;
+                  const nextDayFloat = floatCashNum;
 
                   if (!eodData.floatCash) return null;
                   return (
                     <div className="space-y-3">
-                      {eodData.actualCash && (
+                      {hasActualInput && (
                         <div className={`p-3 rounded-lg border shadow-sm ${diff > 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : diff < 0 ? 'bg-red-50 border-red-200 text-red-700' : 'bg-blue-50 border-blue-200 text-blue-700'}`}>
                           <div className="flex justify-between font-bold text-xs">
                             <span>สถานะเงินสด</span>
@@ -12669,22 +12799,22 @@ export default function POSSystem({
                             {diff > 0 ? '+' : ''}{diff.toLocaleString()}
                           </div>
                           <div className="text-[10px] text-center font-medium opacity-80">
-                            ควรมีในลิ้นชัก: ฿{expectedCash.toLocaleString()}
+                            ยอดขายเงินสดในระบบ: ฿{expectedRemitAmount.toLocaleString()} • ควรมีในลิ้นชัก: ฿{expectedCash.toLocaleString()}
                           </div>
                         </div>
                       )}
 
                       <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-800">
                          <div className="flex justify-between items-center mb-2">
-                           <span className="font-bold text-sm">ยอดส่งเงินสดจริง (หักยอดโอนแล้ว)</span>
+                           <span className="font-bold text-sm">ยอดส่งเงินสดจริง (เต็มจำนวน)</span>
                            <span className="text-2xl font-black text-rose-600">฿{remitAmount.toLocaleString()}</span>
                          </div>
                          <div className="flex justify-between items-center text-sm mb-1">
-                           <span className="font-medium text-indigo-600">ยอดฝากธนาคารรวม (ปัดเศษหลักร้อย)</span>
+                           <span className="font-medium text-indigo-600">ยอดส่งรวมทั้งหมด (สด + โอน/อื่นๆ)</span>
                            <span className="font-bold text-indigo-700">฿{totalTheoreticalDeposit.toLocaleString()}</span>
                          </div>
                          <div className="flex justify-between items-center text-sm">
-                           <span className="font-medium text-indigo-600">เงินทอนยกไปพรุ่งนี้</span>
+                           <span className="font-medium text-indigo-600">เงินทอนคงเหลือยกไปพรุ่งนี้</span>
                            <span className="font-bold text-indigo-700">฿{nextDayFloat.toLocaleString()}</span>
                          </div>
                       </div>
@@ -12819,22 +12949,13 @@ export default function POSSystem({
             )}
 
             {eodTab === 'confirm' && (() => {
-              const expectedCash = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
               const pureCodSales = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
               const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-              const expectedTotalSystemBalance = expectedCash + nonCashSales;
-              const floatCashNum = parseNumber(eodData.floatCash) || 0;
-              const baseFloat = Math.floor(floatCashNum / 100) * 100;
-              const expectedTheoreticalDeposit = Math.floor(expectedTotalSystemBalance / 100) * 100 - baseFloat;
-              const expectedNextDayFloat = expectedTotalSystemBalance - expectedTheoreticalDeposit;
+              const expectedRemitAmount = eodBreakdown.cash || 0;
+              const hasActualInput = eodData.actualCash !== '' && eodData.actualCash !== null && eodData.actualCash !== undefined;
               const actualRemittedCash = parseNumber(eodData.actualCash) || 0;
-              const expectedRemitAmount = expectedCash - expectedNextDayFloat;
-              
-              const actualTotalCash = eodData.actualCash ? actualRemittedCash + expectedNextDayFloat : expectedCash;
-              const totalSystemBalance = actualTotalCash + nonCashSales;
-              const totalTheoreticalDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
-              
-              const displayCashAmount = eodData.actualCash ? actualRemittedCash : expectedRemitAmount;
+              const displayCashAmount = hasActualInput ? actualRemittedCash : expectedRemitAmount;
+              const totalTheoreticalDeposit = displayCashAmount + nonCashSales;
               const totalDayRevenueWithShopee = (eodBreakdown.cash || 0) + (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
 
               return (
@@ -12973,6 +13094,8 @@ export default function POSSystem({
               );
             })()}
           </div>
+          </>
+          )}
         </div>
       </div>
     )}
@@ -13089,93 +13212,43 @@ export default function POSSystem({
                          <td className="border border-slate-300 p-3">ยอดรับเงินสด (ในระบบ)</td>
                          <td className="border border-slate-300 p-3 text-right font-bold text-emerald-600">+ ฿{eodBreakdown.cash.toLocaleString()}</td>
                        </tr>
-                       <tr className="bg-slate-50 font-bold text-lg">
-                         <td className="border border-slate-300 p-3 w-2/3">ยอดรวมเงินสดในลิ้นชัก (รวมเงินทอน)</td>
-                         <td className="border border-slate-300 p-3 text-right font-bold text-emerald-600">฿{(() => {
-                            const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
-                            const expTotalTemp = expected + nonCashTemp;
-                            const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
-                            const expFloatTemp = expTotalTemp - expDepTemp;
-                            const actualRemitted = parseNumber(eodData.actualCash);
-                            const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            return actual.toLocaleString();
-                         })()}</td>
-                       </tr>
-                       <tr>
-                         <td className="border border-slate-300 p-3">ยอดขายช่องทางอื่น (โอน/Shopee/COD)</td>
-                         <td className="border border-slate-300 p-3 text-right font-bold text-blue-600">฿{((eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0)).toLocaleString()}</td>
-                       </tr>
-                       <tr className="bg-slate-50 font-bold text-lg">
-                         <td className="border border-slate-300 p-3 text-right">ยอดรวมสุทธิทั้งระบบ</td>
-                         <td className="border border-slate-300 p-3 text-right text-indigo-700">฿{(() => {
-                            const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
-                            const expTotalTemp = expected + nonCashTemp;
-                            const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
-                            const expFloatTemp = expTotalTemp - expDepTemp;
-                            const actualRemitted = parseNumber(eodData.actualCash);
-                            const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            return (actual + nonCash).toLocaleString();
-                         })()}</td>
-                       </tr>
-                       <tr>
-                         <td className="border border-slate-300 p-3">ยอดรวมที่ต้องฝากธนาคารทั้งหมด (ปัดเศษหลักร้อย)</td>
-                         <td className="border border-slate-300 p-3 text-right font-bold text-slate-700">฿{(() => {
-                            const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
-                            const expTotalTemp = expected + nonCashTemp;
-                            const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
-                            const expFloatTemp = expTotalTemp - expDepTemp;
-                            const actualRemitted = parseNumber(eodData.actualCash);
-                            const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            const totalSystemBalance = actual + nonCash;
-                            const baseFloat = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
-                            return (Math.floor(totalSystemBalance / 100) * 100 - baseFloat).toLocaleString();
-                         })()}</td>
-                       </tr>
-                       <tr>
-                         <td className="border border-slate-300 p-3 text-rose-600">ยอดส่งเงินสดจริง (หักยอดโอน/Shopee/COD)</td>
-                         <td className="border border-slate-300 p-3 text-right font-bold text-rose-600">- ฿{(() => {
-                            const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
-                            const expTotalTemp = expected + nonCashTemp;
-                            const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
-                            const expFloatTemp = expTotalTemp - expDepTemp;
-                            const actualRemitted = parseNumber(eodData.actualCash);
-                            const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            const totalSystemBalance = actual + nonCash;
-                            const baseFloat = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
-                            const totalTheoreticalDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
-                            const nextDayFloat = totalSystemBalance - totalTheoreticalDeposit;
-                            return (actual - nextDayFloat).toLocaleString();
-                         })()}</td>
-                       </tr>
-                       <tr className="bg-slate-50 font-bold text-lg">
-                         <td className="border border-slate-300 p-3 text-right">ยอดเหลือ / เงินทอนยกไปพรุ่งนี้</td>
-                         <td className="border border-slate-300 p-3 text-right text-indigo-700">฿{(() => {
-                            const expected = eodBreakdown.cash + (parseNumber(eodData.floatCash) || 0);
-                            const nonCashTemp = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            const baseFloatTemp = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
-                            const expTotalTemp = expected + nonCashTemp;
-                            const expDepTemp = Math.floor(expTotalTemp / 100) * 100 - baseFloatTemp;
-                            const expFloatTemp = expTotalTemp - expDepTemp;
-                            const actualRemitted = parseNumber(eodData.actualCash);
-                            const actual = eodData.actualCash ? actualRemitted + expFloatTemp : expected;
-                            const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
-                            const totalSystemBalance = actual + nonCash;
-                            const baseFloat = Math.floor((parseNumber(eodData.floatCash) || 0) / 100) * 100;
-                            const totalTheoreticalDeposit = Math.floor(totalSystemBalance / 100) * 100 - baseFloat;
-                            return (totalSystemBalance - totalTheoreticalDeposit).toLocaleString();
-                         })()}</td>
-                       </tr>
+                       {(() => {
+                         const floatNum = parseNumber(eodData.floatCash) || 0;
+                         const hasActual = eodData.actualCash !== '' && eodData.actualCash !== null && eodData.actualCash !== undefined;
+                         const remitCash = hasActual ? (parseNumber(eodData.actualCash) || 0) : (eodBreakdown.cash || 0);
+                         const actualInDrawer = remitCash + floatNum;
+                         const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
+                         const totalSystem = actualInDrawer + nonCash;
+                         const totalDepositAmt = remitCash + nonCash;
+                         return (
+                           <>
+                             <tr className="bg-slate-50 font-bold text-lg">
+                               <td className="border border-slate-300 p-3 w-2/3">ยอดรวมเงินสดในลิ้นชัก (รวมเงินทอน)</td>
+                               <td className="border border-slate-300 p-3 text-right font-bold text-emerald-600">฿{actualInDrawer.toLocaleString()}</td>
+                             </tr>
+                             <tr>
+                               <td className="border border-slate-300 p-3">ยอดขายช่องทางอื่น (โอน/Shopee/COD)</td>
+                               <td className="border border-slate-300 p-3 text-right font-bold text-blue-600">฿{nonCash.toLocaleString()}</td>
+                             </tr>
+                             <tr className="bg-slate-50 font-bold text-lg">
+                               <td className="border border-slate-300 p-3 text-right">ยอดรวมสุทธิทั้งระบบ</td>
+                               <td className="border border-slate-300 p-3 text-right text-indigo-700">฿{totalSystem.toLocaleString()}</td>
+                             </tr>
+                             <tr>
+                               <td className="border border-slate-300 p-3">ยอดส่งรวมทั้งหมด (เงินสดเต็มจำนวน + โอน/อื่นๆ)</td>
+                               <td className="border border-slate-300 p-3 text-right font-bold text-slate-700">฿{totalDepositAmt.toLocaleString()}</td>
+                             </tr>
+                             <tr>
+                               <td className="border border-slate-300 p-3 text-rose-600">ยอดส่งเงินสดจริง (เต็มจำนวน)</td>
+                               <td className="border border-slate-300 p-3 text-right font-bold text-rose-600">- ฿{remitCash.toLocaleString()}</td>
+                             </tr>
+                             <tr className="bg-slate-50 font-bold text-lg">
+                               <td className="border border-slate-300 p-3 text-right">ยอดเหลือ / เงินทอนยกไปพรุ่งนี้ (คงเดิม)</td>
+                               <td className="border border-slate-300 p-3 text-right text-indigo-700">฿{floatNum.toLocaleString()}</td>
+                             </tr>
+                           </>
+                         );
+                       })()}
                      </tbody>
                    </table>
                 </div>

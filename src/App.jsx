@@ -164,6 +164,7 @@ const PromotionManager = lazy(() => import('./components/PromotionManager'));
 const CouponManager = lazy(() => import('./components/CouponManager'));
 const MarketingPromoManager = lazy(() => import('./components/MarketingPromoManager'));
 const GamificationManager = lazy(() => import('./components/GamificationManager'));
+const StoreInstallmentManager = lazy(() => import('./components/StoreInstallmentManager'));
 const EmployeePortal = lazy(() => import('./components/EmployeePortal'));
 const RoomManagementBoard = lazy(() => import('./components/RoomManagementBoard'));
 const MoleRemovalSystem = lazy(() => import('./components/MoleRemovalSystem'));
@@ -3434,6 +3435,8 @@ export default function App() {
         matchStatus = true;
       } else if (filterCustomerStatus === 'legacy') {
         matchStatus = isLegacyCustomer(c);
+      } else if (filterCustomerStatus === 'line_linked') {
+        matchStatus = Boolean(String(c.lineUid || c.lineUserId || '').trim());
       } else if (filterCustomerStatus === 'อนุมัติแล้ว (Member)') {
         matchStatus = c.isApproved;
       } else if (filterCustomerStatus === 'บัตรสะสมยอด' || filterCustomerStatus === 'has_card') {
@@ -3472,16 +3475,18 @@ export default function App() {
   // 🌟 สรุปภาพรวมลูกค้า (Summary Cards) 🌟
   const customerSummaryStats = useMemo(() => {
     if (activeTab !== 'customers') {
-      return { total: 0, vipCount: 0, cardCount: 0, legacyCount: 0, avgAccumulated: 0, totalCourses: 0, topSpender: null };
+      return { total: 0, vipCount: 0, cardCount: 0, legacyCount: 0, lineLinkedCount: 0, lineLinkedPercent: 0, avgAccumulated: 0, totalCourses: 0, topSpender: null };
     }
     const validCustomers = customers.filter(c => !c.isWalkIn);
     const vipCount = validCustomers.filter(c => c.isApproved).length;
     const cardCount = validCustomers.filter(c => c.hasAccumCard).length;
     const legacyCount = validCustomers.filter(isLegacyCustomer).length;
+    const lineLinkedCount = validCustomers.filter(c => Boolean(String(c.lineUid || c.lineUserId || '').trim())).length;
+    const lineLinkedPercent = validCustomers.length > 0 ? Math.round((lineLinkedCount / validCustomers.length) * 100) : 0;
     const avgAccumulated = validCustomers.length > 0 ? Math.round(validCustomers.reduce((sum, c) => sum + (c.realAccumulatedAmount || 0), 0) / validCustomers.length) : 0;
     const totalCourses = processedCourses.reduce((sum, c) => sum + c.computedRemainQty, 0);
     const topSpender = validCustomers.length > 0 ? validCustomers.reduce((max, c) => (c.realAccumulatedAmount || 0) > (max.realAccumulatedAmount || 0) ? c : max, validCustomers[0]) : null;
-    return { total: validCustomers.length, vipCount, cardCount, legacyCount, avgAccumulated, totalCourses, topSpender };
+    return { total: validCustomers.length, vipCount, cardCount, legacyCount, lineLinkedCount, lineLinkedPercent, avgAccumulated, totalCourses, topSpender };
   }, [activeTab, customers, processedCourses]);
 
   // 🌟 จัดอันดับลูกค้า (Rankings) 🌟
@@ -3496,6 +3501,8 @@ export default function App() {
         matchStatus = true;
       } else if (filterCustomerStatus === 'legacy') {
         matchStatus = isLegacyCustomer(c);
+      } else if (filterCustomerStatus === 'line_linked') {
+        matchStatus = Boolean(String(c.lineUid || c.lineUserId || '').trim());
       } else if (filterCustomerStatus === 'อนุมัติแล้ว (Member)') {
         matchStatus = c.isApproved;
       } else if (filterCustomerStatus === 'บัตรสะสมยอด' || filterCustomerStatus === 'has_card') {
@@ -7795,6 +7802,7 @@ const flexMessage = {
           <SidebarItem activeTab={activeTab} setActiveTab={(t) => { setActiveTab(t); if(t === "bookings") setFilterBookingStatus("today_upcoming"); }} setSidebarOpen={setSidebarOpen} id="bookings" icon={Calendar} label="ตารางนัดหมาย" badge={bookingStats.badgeCount} />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="calendar_dashboard" icon={CalendarDays} label="ปฏิทินวันหยุดและคิวจอง" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="orders" icon={ShoppingCart} label="คำสั่งซื้อ" badge={orderStats.pending} />
+          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="store_bnpl" icon={CreditCard} label="แบ่งจ่ายร้าน (BNPL)" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="masterCourses" icon={Layers} label="คอร์สโปรโมชั่น" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="promotions" icon={Tag} label="จัดการโปรโมชั่น (POS)" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="marketing_promos" icon={Sparkles} label="แบนเนอร์โปรโมชั่น" />
@@ -7961,6 +7969,14 @@ const flexMessage = {
         {activeTab === 'marketing_promos' && (
           <MarketingPromoManager 
              showToast={showToast} 
+          />
+        )}
+
+        {/* --- STORE BNPL TAB --- */}
+        {activeTab === 'store_bnpl' && (
+          <StoreInstallmentManager
+            showToast={triggerToast}
+            activeStaff={activeStaff}
           />
         )}
 
@@ -9916,6 +9932,44 @@ const flexMessage = {
                   <p className="text-xl sm:text-2xl font-black">{customerSummaryStats.vipCount}</p>
                 </div>
 
+                {/* 💬 ยอดลูกค้าที่เชื่อม LINE แล้ว */}
+                <div 
+                  onClick={() => setFilterCustomerStatus(filterCustomerStatus === 'line_linked' ? 'all' : 'line_linked')} 
+                  className={`p-3 sm:p-4 rounded-2xl shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all cursor-pointer border ${
+                    filterCustomerStatus === 'line_linked'
+                      ? 'bg-gradient-to-br from-[#06C755] to-emerald-600 text-white border-emerald-500 shadow-md ring-2 ring-emerald-300'
+                      : 'bg-gradient-to-br from-emerald-50 to-green-50/70 border-emerald-200 text-gray-800 hover:border-[#06C755]'
+                  }`}
+                  title="คลิกเพื่อกรองเฉพาะลูกค้าที่เชื่อมต่อ LINE แล้ว"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider mb-0.5 ${
+                      filterCustomerStatus === 'line_linked' ? 'text-emerald-50' : 'text-emerald-700'
+                    }`}>
+                      💬 เชื่อม LINE แล้ว
+                    </p>
+                    {filterCustomerStatus === 'line_linked' ? (
+                      <span className="text-[9px] bg-white/20 px-1.5 py-0.2 rounded-full text-white font-bold">กำลังดู</span>
+                    ) : (
+                      <span className="text-[9px] bg-emerald-100 px-1.5 py-0.2 rounded-full text-emerald-700 font-bold">
+                        {customerSummaryStats.lineLinkedPercent || 0}%
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-baseline justify-between">
+                    <p className={`text-xl sm:text-2xl font-black ${
+                      filterCustomerStatus === 'line_linked' ? 'text-white' : 'text-[#06C755]'
+                    }`}>
+                      {customerSummaryStats.lineLinkedCount?.toLocaleString() || '0'}
+                    </p>
+                    <span className={`text-[10px] font-bold ${
+                      filterCustomerStatus === 'line_linked' ? 'text-emerald-50' : 'text-emerald-600/80'
+                    }`}>
+                      คน
+                    </span>
+                  </div>
+                </div>
+
                 {/* 📇 บัตรสะสมยอด (แทนที่ ยอดสะสมเฉลี่ย ตามที่ผู้ใช้สั่ง) */}
                 <div 
                   onClick={() => setFilterCustomerStatus(filterCustomerStatus === 'บัตรสะสมยอด' ? 'all' : 'บัตรสะสมยอด')} 
@@ -9984,6 +10038,7 @@ const flexMessage = {
                       className="bg-gray-50 rounded-xl px-3 py-2 text-sm font-bold flex-1 sm:w-auto outline-none border border-gray-200 cursor-pointer"
                     >
                       <option value="all">ลูกค้าทั้งหมด</option>
+                      <option value="line_linked">💬 เชื่อม LINE แล้ว ({customerSummaryStats.lineLinkedCount || 0})</option>
                       <option value="legacy">🏛️ ลูกค้าระบบเก่า ({customerSummaryStats.legacyCount || 0})</option>
                       <option value="บัตรสะสมยอด">📇 บัตรสะสมยอดทั้งหมด ({customerSummaryStats.cardCount})</option>
                       <option value="อนุมัติแล้ว (Member)">⭐ VIP Member ({customerSummaryStats.vipCount})</option>
@@ -15315,6 +15370,7 @@ const flexMessage = {
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="course_deduction" icon={Scissors} label="ตัดคอร์สบริการ" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="calendar_dashboard" icon={CalendarDays} label="ปฏิทินวันหยุด" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="orders" icon={ShoppingCart} label="คำสั่งซื้อ" badge={orderStats.pending} />
+                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="store_bnpl" icon={CreditCard} label="แบ่งจ่ายร้าน (BNPL)" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="masterCourses" icon={Layers} label="คอร์สโปรโมชัน" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="promotions" icon={Tag} label="โปรโมชัน(POS)" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="marketing_promos" icon={Sparkles} label="แบนเนอร์" />

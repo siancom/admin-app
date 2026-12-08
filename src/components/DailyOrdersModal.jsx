@@ -42,7 +42,12 @@ export default function DailyOrdersModal({
         order,
         globalBranch: branch || 'เฉวง'
       });
-      alert(`ยกเลิกบิล #${order.orderNo || order.id} สำเร็จ!\nระบบได้คืนสต๊อกสินค้า สิทธิ์คอร์ส และเครดิตกลับสู่สถานะเดิมเรียบร้อยแล้ว`);
+      const ishipMsg = res?.ishipCancelResult?.attempted
+        ? (res.ishipCancelResult.success
+            ? `\n🚚 ยกเลิกพัสดุ iShip (${res.ishipCancelResult.trackingNo}) อัตโนมัติแล้ว`
+            : `\n⚠️ ยกเลิกพัสดุ iShip (${res.ishipCancelResult.trackingNo}) ไม่สำเร็จ: ${res.ishipCancelResult.message}`)
+        : '';
+      alert(`ยกเลิกบิล #${order.orderNo || order.id} สำเร็จ!\nระบบได้คืนสต๊อกสินค้า สิทธิ์คอร์ส และเครดิตกลับสู่สถานะเดิมเรียบร้อยแล้ว${ishipMsg}`);
       order.status = 'ยกเลิก';
       order.isCancelled = true;
     } catch (err) {

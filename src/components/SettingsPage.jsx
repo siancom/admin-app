@@ -218,7 +218,10 @@ export default function SettingsPage({
 
   const [omiseConfig, setOmiseConfig] = useState({
     enabled: false, publicKey: '', secretKey: '', installmentMinAmount: 2000,
-    enable_promptpay: true, enable_cash: true, enable_credit: true,
+    enable_promptpay: true, enable_cash: true, enable_credit: true, enable_cod: true,
+    codFeeType: 'fixed', codFeeValue: 30, codMinFee: 20, codMaxAmount: 10000,
+    enable_store_bnpl: true, bnplLimitGeneral: 0, bnplLimitAccum: 2000, bnplLimitVip: 5000,
+    bnplIntervalDays: 30, bnplFeePercent: 0, bnplMinOrder: 500,
     enable_omise_promptpay: true, enable_omise_mobile: true, enable_omise_creditcard: true, enable_omise_installment: true, enable_omise_shopeepay: true
   });
   const [isSavingOmise, setIsSavingOmise] = useState(false);
@@ -239,6 +242,18 @@ export default function SettingsPage({
             enable_promptpay: pubData.enable_promptpay !== false,
             enable_cash: pubData.enable_cash !== false,
             enable_credit: pubData.enable_credit !== false,
+            enable_cod: pubData.enable_cod !== false,
+            codFeeType: pubData.codFeeType || 'fixed',
+            codFeeValue: pubData.codFeeValue !== undefined ? Number(pubData.codFeeValue) : 30,
+            codMinFee: pubData.codMinFee !== undefined ? Number(pubData.codMinFee) : 20,
+            codMaxAmount: pubData.codMaxAmount !== undefined ? Number(pubData.codMaxAmount) : 10000,
+            enable_store_bnpl: pubData.enable_store_bnpl !== false,
+            bnplLimitGeneral: pubData.bnplLimitGeneral !== undefined ? Number(pubData.bnplLimitGeneral) : 0,
+            bnplLimitAccum: pubData.bnplLimitAccum !== undefined ? Number(pubData.bnplLimitAccum) : 2000,
+            bnplLimitVip: pubData.bnplLimitVip !== undefined ? Number(pubData.bnplLimitVip) : 5000,
+            bnplIntervalDays: pubData.bnplIntervalDays !== undefined ? Number(pubData.bnplIntervalDays) : 30,
+            bnplFeePercent: pubData.bnplFeePercent !== undefined ? Number(pubData.bnplFeePercent) : 0,
+            bnplMinOrder: pubData.bnplMinOrder !== undefined ? Number(pubData.bnplMinOrder) : 500,
             enable_omise_promptpay: pubData.enable_omise_promptpay !== false,
             enable_omise_mobile: pubData.enable_omise_mobile !== false,
             enable_omise_creditcard: pubData.enable_omise_creditcard !== false,
@@ -275,6 +290,18 @@ export default function SettingsPage({
         enable_promptpay: omiseConfig.enable_promptpay,
         enable_cash: omiseConfig.enable_cash,
         enable_credit: omiseConfig.enable_credit,
+        enable_cod: omiseConfig.enable_cod !== false,
+        codFeeType: omiseConfig.codFeeType || 'fixed',
+        codFeeValue: Math.max(0, Number(omiseConfig.codFeeValue) || 0),
+        codMinFee: Math.max(0, Number(omiseConfig.codMinFee) || 0),
+        codMaxAmount: Math.max(0, Number(omiseConfig.codMaxAmount) || 10000),
+        enable_store_bnpl: omiseConfig.enable_store_bnpl !== false,
+        bnplLimitGeneral: Math.max(0, Number(omiseConfig.bnplLimitGeneral) || 0),
+        bnplLimitAccum: Math.max(0, Number(omiseConfig.bnplLimitAccum) || 0),
+        bnplLimitVip: Math.max(0, Number(omiseConfig.bnplLimitVip) || 0),
+        bnplIntervalDays: Math.max(7, Number(omiseConfig.bnplIntervalDays) || 30),
+        bnplFeePercent: Math.max(0, Number(omiseConfig.bnplFeePercent) || 0),
+        bnplMinOrder: Math.max(0, Number(omiseConfig.bnplMinOrder) || 0),
         enable_omise_promptpay: omiseConfig.enable_omise_promptpay,
         enable_omise_mobile: omiseConfig.enable_omise_mobile,
         enable_omise_creditcard: omiseConfig.enable_omise_creditcard,
@@ -284,7 +311,7 @@ export default function SettingsPage({
       await setDoc(doc(db, 'app_settings', 'payment'), {
         omiseSecretKey: omiseConfig.secretKey
       }, { merge: true });
-      alert('บันทึกการตั้งค่า Omise สำเร็จ');
+      alert('บันทึกการตั้งค่าการชำระเงินสำเร็จ');
     } catch (e) {
       console.error(e);
       alert('เกิดข้อผิดพลาดในการบันทึก');
@@ -1749,40 +1776,29 @@ export default function SettingsPage({
       )}
 
       {/* ═══════════════════════════════════════════
-          💳 TAB: การชำระเงิน (Omise)
+          💳 TAB: การชำระเงินและระบบแบ่งจ่ายร้าน
           ═══════════════════════════════════════════ */}
       {settingsSection === 'payment' && (
         <div className="bg-white p-6 sm:p-8 rounded-[32px] shadow-sm border border-gray-100">
           <h3 className="text-xl font-black text-gray-800 mb-2 flex items-center">
             <Wallet className="mr-3 text-blue-500"/>
-            การชำระเงิน (Omise)
+            การชำระเงินและระบบแบ่งจ่ายร้าน
           </h3>
-          <p className="text-sm text-gray-500 mb-6">ตั้งค่า Public Key และ Secret Key ของ Omise สำหรับรับชำระเงินผ่านบัตรเครดิต</p>
+          <p className="text-sm text-gray-500 mb-6">จัดการช่องทางรับชำระของร้าน (โอนเงิน, COD/iShip, แบ่งจ่ายตรงกับร้านแบบไม่ผ่านตัวกลาง) และตัวเลือกเสริม Omise</p>
           
           <div className="space-y-4 max-w-2xl">
-            <div className={`flex items-center justify-between p-4 rounded-2xl border transition-all ${omiseConfig.enabled ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
-              <div className="flex-1 mr-4">
-                <div className={`font-bold text-sm ${omiseConfig.enabled ? 'text-gray-900' : 'text-gray-400'}`}>เปิดใช้งาน Omise</div>
-                <div className="text-xs text-gray-400 mt-0.5">อนุญาตให้ลูกค้าชำระเงินด้วยบัตรเครดิตผ่าน Omise ได้ในแอปลูกค้า</div>
-              </div>
-              <button
-                onClick={() => handlePaymentToggle('enabled', omiseConfig.enabled)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-sm transition-all shrink-0 ${omiseConfig.enabled ? 'bg-green-500 text-white shadow-md shadow-green-200' : 'bg-gray-200 text-gray-500'}`}
-              >
-                {omiseConfig.enabled ? <ToggleRight size={18}/> : <ToggleLeft size={18}/>}
-                {omiseConfig.enabled ? 'เปิด' : 'ปิด'}
-              </button>
-            </div>
-
-            <div className="border-t border-gray-100 pt-4 mt-2">
-              <h4 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-                เปิด/ปิด ช่องทางชำระเงินมาตรฐาน
+            <div className="pt-1">
+              <h4 className="font-bold text-gray-800 mb-1 flex items-center gap-2">
+                ช่องทางชำระเงินของร้านโดยตรง (ไม่เชื่อม Omise)
               </h4>
+              <p className="text-xs text-gray-500 mb-4">ลูกค้าโอนเข้าบัญชีร้านโดยตรงและแนบสลิป หรือเก็บปลายทางกับขนส่ง ไม่เสียค่าธรรมเนียมตัวกลาง</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {[
                   { key: 'enable_promptpay', label: 'โอนเงิน (แนบสลิป)' },
                   { key: 'enable_cash', label: 'จ่ายหน้าคลินิก' },
-                  { key: 'enable_credit', label: 'หักวงเงินเครดิต' }
+                  { key: 'enable_credit', label: 'หักวงเงินเครดิต' },
+                  { key: 'enable_cod', label: '🚚 เก็บเงินปลายทาง (COD / iShip)' },
+                  { key: 'enable_store_bnpl', label: '💳 แบ่งจ่ายตรงกับร้าน (0% ตามสถานะสมาชิก)' }
                 ].map(({ key, label }) => {
                   const isOn = omiseConfig[key];
                   return (
@@ -1795,76 +1811,252 @@ export default function SettingsPage({
                   );
                 })}
               </div>
+
+              {/* 🚚 ตั้งค่าค่าธรรมเนียมเก็บเงินปลายทาง (COD) สำหรับเชื่อม iShip */}
+              {omiseConfig.enable_cod !== false && (
+                <div className="mt-4 p-4 rounded-2xl bg-orange-50/70 border border-orange-200 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <div className="font-black text-sm text-orange-900">🚚 ตั้งค่าค่าธรรมเนียมเก็บเงินปลายทาง (COD / iShip)</div>
+                      <div className="text-[11px] text-orange-700">บวกเพิ่มอัตโนมัติในหน้าสั่งซื้อ LINE LIFF และส่งยอด COD รวมเข้า iShip อัตโนมัติ</div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-orange-900 mb-1">รูปแบบค่าธรรมเนียม</label>
+                      <select
+                        value={omiseConfig.codFeeType || 'fixed'}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, codFeeType: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-orange-200 text-xs font-bold text-gray-800 outline-none focus:border-orange-500"
+                      >
+                        <option value="fixed">คงที่ (บาท/ออเดอร์)</option>
+                        <option value="percent">เปอร์เซ็นต์ (% ของยอดซื้อ)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-orange-900 mb-1">
+                        {omiseConfig.codFeeType === 'percent' ? 'ค่าธรรมเนียม (%)' : 'ค่าธรรมเนียม (฿)'}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step={omiseConfig.codFeeType === 'percent' ? '0.5' : '1'}
+                        value={omiseConfig.codFeeValue ?? 30}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, codFeeValue: Number(e.target.value) || 0 }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-orange-200 text-xs font-black text-gray-900 outline-none focus:border-orange-500"
+                      />
+                    </div>
+                    {omiseConfig.codFeeType === 'percent' && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-orange-900 mb-1">ค่าธรรมเนียมขั้นต่ำ (฿)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={omiseConfig.codMinFee ?? 20}
+                          onChange={(e) => setOmiseConfig(p => ({ ...p, codMinFee: Number(e.target.value) || 0 }))}
+                          className="w-full px-3 py-2 rounded-xl bg-white border border-orange-200 text-xs font-black text-gray-900 outline-none focus:border-orange-500"
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-[11px] font-bold text-orange-900 mb-1">ยอด COD สูงสุด (฿)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={omiseConfig.codMaxAmount ?? 10000}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, codMaxAmount: Number(e.target.value) || 0 }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-orange-200 text-xs font-black text-gray-900 outline-none focus:border-orange-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={isSavingOmise}
+                      onClick={saveOmiseConfig}
+                      className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-black shadow-sm cursor-pointer"
+                    >
+                      {isSavingOmise ? 'กำลังบันทึก...' : 'บันทึกค่าธรรมเนียม COD'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* 💳 ตั้งค่าวงเงินแบ่งจ่ายตรงกับร้าน (Store BNPL ตามสถานะสมาชิก) */}
+              {omiseConfig.enable_store_bnpl !== false && (
+                <div className="mt-4 p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+                  <div>
+                    <div className="font-black text-sm text-indigo-900">💳 ตั้งค่าวงเงินแบ่งจ่ายตรงกับร้าน (ตามสถานะสมาชิก)</div>
+                    <div className="text-[11px] text-indigo-700">
+                      ลูกค้าจ่ายงวดแรกทันทีตอนสั่งซื้อ ยอดที่เหลือหักจากวงเงินสมาชิก (เลือกผ่อน 2 หรือ 3 งวด และล็อกวงเงินอัตโนมัติเมื่อมียอดค้างเกินกำหนด)
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-900 mb-1">วงเงินสมาชิกทั่วไป (฿)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={omiseConfig.bnplLimitGeneral ?? 0}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, bnplLimitGeneral: Number(e.target.value) || 0 }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-black text-gray-900 outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-900 mb-1">วงเงินสมาชิกสะสมยอด (฿)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={omiseConfig.bnplLimitAccum ?? 2000}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, bnplLimitAccum: Number(e.target.value) || 0 }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-black text-gray-900 outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-900 mb-1">วงเงิน VIP Member (฿)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={omiseConfig.bnplLimitVip ?? 5000}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, bnplLimitVip: Number(e.target.value) || 0 }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-black text-gray-900 outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-900 mb-1">ระยะห่างแต่ละงวด (วัน)</label>
+                      <select
+                        value={omiseConfig.bnplIntervalDays ?? 30}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, bnplIntervalDays: Number(e.target.value) || 30 }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-bold text-gray-800 outline-none focus:border-indigo-500"
+                      >
+                        <option value={15}>ทุก 15 วัน</option>
+                        <option value={30}>ทุก 30 วัน</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-900 mb-1">ยอดสั่งซื้อขั้นต่ำ (฿)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={omiseConfig.bnplMinOrder ?? 500}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, bnplMinOrder: Number(e.target.value) || 0 }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-black text-gray-900 outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-900 mb-1">ดอกเบี้ย/ค่าธรรมเนียม (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={omiseConfig.bnplFeePercent ?? 0}
+                        onChange={(e) => setOmiseConfig(p => ({ ...p, bnplFeePercent: Number(e.target.value) || 0 }))}
+                        className="w-full px-3 py-2 rounded-xl bg-white border border-indigo-200 text-xs font-black text-gray-900 outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={isSavingOmise}
+                      onClick={saveOmiseConfig}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black shadow-sm cursor-pointer"
+                    >
+                      {isSavingOmise ? 'กำลังบันทึก...' : 'บันทึกตั้งค่าแบ่งจ่ายร้าน'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {omiseConfig.enabled && (
-            <div className="border-t border-gray-100 pt-4 mt-2">
-              <h4 className="font-bold text-gray-800 mb-4 flex items-center gap-2">
-                เปิด/ปิด ช่องทางชำระเงิน Omise
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  { key: 'enable_omise_promptpay', label: 'PromptPay' },
-                  { key: 'enable_omise_mobile', label: 'แอปธนาคาร (Mobile Banking)' },
-                  { key: 'enable_omise_creditcard', label: 'บัตรเครดิต' },
-                  { key: 'enable_omise_installment', label: 'ผ่อนชำระ' },
-                  { key: 'enable_omise_shopeepay', label: 'ShopeePay' }
-                ].map(({ key, label }) => {
-                  const isOn = omiseConfig[key];
-                  return (
-                    <div key={key} className={`flex items-center justify-between p-3 rounded-2xl border transition-all ${isOn ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
-                      <div className="font-bold text-sm text-gray-900">{label}</div>
-                      <button onClick={() => handlePaymentToggle(key, isOn)} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${isOn ? 'bg-green-500 text-white shadow-sm' : 'bg-gray-200 text-gray-500'}`}>
-                        {isOn ? <ToggleRight size={16}/> : <ToggleLeft size={16}/>} {isOn ? 'เปิด' : 'ปิด'}
-                      </button>
-                    </div>
-                  );
-                })}
+            <div className="border-t border-gray-200 pt-6 mt-4 space-y-4">
+              <div>
+                <h4 className="font-bold text-gray-800 text-sm">Omise Payment Gateway (ตัวเลือกเสริมสำหรับรับบัตรเครดิต)</h4>
+                <p className="text-xs text-gray-400 mt-0.5">ไม่เกี่ยวข้องกับระบบแบ่งจ่ายตรงกับร้าน สามารถปิดไว้ได้หากรับโอน/ผ่อนกับร้านเอง</p>
               </div>
+              <div className={`flex items-center justify-between p-4 rounded-2xl border transition-all ${omiseConfig.enabled ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
+                <div className="flex-1 mr-4">
+                  <div className={`font-bold text-sm ${omiseConfig.enabled ? 'text-gray-900' : 'text-gray-400'}`}>เปิดใช้งาน Omise</div>
+                  <div className="text-xs text-gray-400 mt-0.5">อนุญาตให้ลูกค้าชำระเงินด้วยบัตรเครดิต/ผ่อนบัตรผ่าน Omise ในแอปลูกค้า</div>
+                </div>
+                <button
+                  onClick={() => handlePaymentToggle('enabled', omiseConfig.enabled)}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-sm transition-all shrink-0 ${omiseConfig.enabled ? 'bg-green-500 text-white shadow-md shadow-green-200' : 'bg-gray-200 text-gray-500'}`}
+                >
+                  {omiseConfig.enabled ? <ToggleRight size={18}/> : <ToggleLeft size={18}/>}
+                  {omiseConfig.enabled ? 'เปิด' : 'ปิด'}
+                </button>
+              </div>
+
+              {omiseConfig.enabled && (
+                <div className="space-y-4 pt-2">
+                  <div>
+                    <h4 className="font-bold text-gray-800 mb-3 text-sm">เปิด/ปิด ช่องทางชำระเงิน Omise</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {[
+                        { key: 'enable_omise_promptpay', label: 'PromptPay (Omise)' },
+                        { key: 'enable_omise_mobile', label: 'แอปธนาคาร (Omise)' },
+                        { key: 'enable_omise_creditcard', label: 'บัตรเครดิต (Omise)' },
+                        { key: 'enable_omise_installment', label: 'ผ่อนบัตรเครดิต (Omise)' },
+                        { key: 'enable_omise_shopeepay', label: 'ShopeePay (Omise)' }
+                      ].map(({ key, label }) => {
+                        const isOn = omiseConfig[key];
+                        return (
+                          <div key={key} className={`flex items-center justify-between p-3 rounded-2xl border transition-all ${isOn ? 'border-green-200 bg-green-50' : 'border-gray-200 bg-gray-50'}`}>
+                            <div className="font-bold text-sm text-gray-900">{label}</div>
+                            <button onClick={() => handlePaymentToggle(key, isOn)} className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs transition-all ${isOn ? 'bg-green-500 text-white shadow-sm' : 'bg-gray-200 text-gray-500'}`}>
+                              {isOn ? <ToggleRight size={16}/> : <ToggleLeft size={16}/>} {isOn ? 'เปิด' : 'ปิด'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase tracking-wider">Omise Public Key (แสดงที่ฝั่งลูกค้า)</label>
+                    <input
+                      type="text"
+                      placeholder="pkey_test_..."
+                      value={omiseConfig.publicKey}
+                      onChange={e => setOmiseConfig(p => ({ ...p, publicKey: e.target.value }))}
+                      className="w-full border border-gray-200 rounded-xl p-3 text-sm font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase tracking-wider">Omise Secret Key (เก็บเป็นความลับ)</label>
+                    <input
+                      type="password"
+                      placeholder="skey_test_..."
+                      value={omiseConfig.secretKey}
+                      onChange={e => setOmiseConfig(p => ({ ...p, secretKey: e.target.value }))}
+                      className="w-full border border-gray-200 rounded-xl p-3 text-sm font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase tracking-wider">ยอดขั้นต่ำผ่อนบัตรเครดิตผ่าน Omise (บาท)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="เช่น 2000"
+                      value={omiseConfig.installmentMinAmount}
+                      onChange={e => setOmiseConfig(p => ({ ...p, installmentMinAmount: e.target.value }))}
+                      className="w-full border border-gray-200 rounded-xl p-3 text-sm font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
+                    />
+                    <p className="text-[10px] text-gray-400 mt-1">ใช้เฉพาะการผ่อนบัตรเครดิตผ่าน Omise เท่านั้น (ไม่เกี่ยวกับระบบแบ่งจ่ายตรงกับร้าน)</p>
+                  </div>
+                  <button
+                    onClick={saveOmiseConfig}
+                    disabled={isSavingOmise}
+                    className="mt-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-all shadow-sm flex items-center gap-2"
+                  >
+                    {isSavingOmise ? <Loader2 size={18} className="animate-spin" /> : <Settings size={18} />}
+                    บันทึกการตั้งค่า Omise
+                  </button>
+                </div>
+              )}
             </div>
-            )}
-            
-            <div>
-              <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase tracking-wider">Public Key (แสดงที่ฝั่งลูกค้า)</label>
-              <input
-                type="text"
-                placeholder="pkey_test_..."
-                value={omiseConfig.publicKey}
-                onChange={e => setOmiseConfig(p => ({ ...p, publicKey: e.target.value }))}
-                className="w-full border border-gray-200 rounded-xl p-3 text-sm font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase tracking-wider">Secret Key (เก็บเป็นความลับ)</label>
-              <input
-                type="password"
-                placeholder="skey_test_..."
-                value={omiseConfig.secretKey}
-                onChange={e => setOmiseConfig(p => ({ ...p, secretKey: e.target.value }))}
-                className="w-full border border-gray-200 rounded-xl p-3 text-sm font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-gray-500 mb-1.5 uppercase tracking-wider">ยอดขั้นต่ำสำหรับการผ่อนชำระ (บาท)</label>
-              <input
-                type="number"
-                min="0"
-                placeholder="เช่น 2000"
-                value={omiseConfig.installmentMinAmount}
-                onChange={e => setOmiseConfig(p => ({ ...p, installmentMinAmount: e.target.value }))}
-                className="w-full border border-gray-200 rounded-xl p-3 text-sm font-medium text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-400"
-              />
-              <p className="text-[10px] text-gray-400 mt-1">ยอดขั้นต่ำในการเปิดให้ลูกค้าเลือกผ่อนชำระได้ (ค่าเริ่มต้น 2,000 บาท)</p>
-            </div>
-            
-            <button
-              onClick={saveOmiseConfig}
-              disabled={isSavingOmise}
-              className="mt-4 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition-all shadow-sm flex items-center gap-2"
-            >
-              {isSavingOmise ? <Loader2 size={18} className="animate-spin" /> : <Settings size={18} />}
-              บันทึกการตั้งค่า
-            </button>
           </div>
         </div>
       )}
