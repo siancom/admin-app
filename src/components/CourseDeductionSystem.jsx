@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo, Suspense } from 'react';
+import React, { useState, useRef, useMemo, useEffect, Suspense } from 'react';
 import { Search, User, CheckCircle, Scissors, X, Upload, Plus, History, CheckSquare } from 'lucide-react';
 import { db, storage } from '../config/firebase';
 import { collection, doc, writeBatch } from 'firebase/firestore';
