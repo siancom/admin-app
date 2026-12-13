@@ -14,6 +14,7 @@ import { ADMIN_FEATURE_GROUPS } from '../App';
 import { DEFAULT_BOOKING_CONFIG, calculateBookingDuration } from '../utils/bookingConfig';
 import TieredCommissionSettingsCard from './TieredCommissionSettingsCard';
 import SmsKubSettingsCard from './SmsKubSettingsCard';
+import GoogleSheetSyncCard from './GoogleSheetSyncCard';
 
 // ─────────────────────────────────────────────
 // SettingsPage — หน้าตั้งค่าระบบ (แยกจาก App.jsx)
@@ -2116,6 +2117,14 @@ export default function SettingsPage({
           ⚠️ TAB: ข้อมูล & ความปลอดภัย
           ═══════════════════════════════════════════ */}
       {settingsSection === 'data' && (<>
+        {/* 📊 ซิงค์ข้อมูลจาก Google Sheet (Read-Only + พรีวิวก่อนบันทึก) */}
+        <GoogleSheetSyncCard
+          customersRaw={customersRaw}
+          courses={courses}
+          histories={histories}
+          showToast={showToast}
+        />
+
         {/* รีเซ็ตสต๊อกสินค้าทั้งหมด */}
         <div className="bg-red-50 p-6 sm:p-8 rounded-[32px] shadow-sm border border-red-100 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div>
