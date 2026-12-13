@@ -32,11 +32,75 @@ import {
   Zap,
   Crosshair,
   Tag,
+  RotateCw,
 } from 'lucide-react';
 import { db, storage } from '../config/firebase';
 import { getFuzzyKey } from '../utils/fuzzy';
 import { compressImage, normalizeBranchName } from '../utils/parse';
 import SkinReviewCardStudio from './SkinReviewCardStudio';
+
+const AI_REVIEW_HELPER_URL =
+  'https://asia-southeast1-iris-clinic-app.cloudfunctions.net/aiReviewCardHelper';
+
+/**
+ * หมุนภาพตามเข็มนาฬิกา (90 / 180 / 270 องศา) บน Canvas แล้วคืนค่าเป็น JPEG Blob
+ * รองรับทั้ง File/Blob ในเครื่อง และ URL ระยะไกล (ผ่าน CORS proxy อัตโนมัติ)
+ */
+async function rotateImageToBlob(source, degrees = 90) {
+  const normDeg = ((Number(degrees) % 360) + 360) % 360;
+  if (normDeg === 0) return source instanceof Blob ? source : null;
+
+  let objectUrl = '';
+  let imgSrc = '';
+  try {
+    if (source instanceof Blob) {
+      objectUrl = URL.createObjectURL(source);
+      imgSrc = objectUrl;
+    } else {
+      const s = String(source || '').trim();
+      if (s.startsWith('data:')) {
+        imgSrc = s;
+      } else {
+        const proxyUrl = `${AI_REVIEW_HELPER_URL}?proxyImage=${encodeURIComponent(s)}`;
+        const resp = await fetch(proxyUrl);
+        if (!resp.ok) throw new Error(`โหลดรูปไม่สำเร็จ (HTTP ${resp.status})`);
+        const blob = await resp.blob();
+        objectUrl = URL.createObjectURL(blob);
+        imgSrc = objectUrl;
+      }
+    }
+
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์ภาพเพื่อหมุนได้'));
+      el.src = imgSrc;
+    });
+
+    const swap = normDeg === 90 || normDeg === 270;
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = swap ? h : w;
+    canvas.height = swap ? w : h;
+    const ctx = canvas.getContext('2d');
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.rotate((normDeg * Math.PI) / 180);
+    ctx.drawImage(img, -w / 2, -h / 2);
+
+    const outBlob = await new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('สร้างไฟล์ภาพหลังหมุนไม่สำเร็จ'))),
+        'image/jpeg',
+        0.88
+      );
+    });
+    return outBlob;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
 
 export const SKIN_REVIEW_CATEGORIES = [
   { id: 'all', label: 'ทั้งหมด', icon: Layers, badge: 'bg-slate-100 text-slate-700 border-slate-200' },
@@ -510,6 +574,37 @@ export default function SkinReviewManager({
     }
   };
 
+  const handleRotateExistingPhoto = async (photoUrl, slotKey) => {
+    if (!photoUrl || uploadingSlot || isAiOrganizing) return;
+    setUploadingSlot(`rotate_${slotKey}`);
+    try {
+      const rotatedBlob = await rotateImageToBlob(photoUrl, 90);
+      if (!rotatedBlob) return;
+      const fileRef = ref(
+        storage,
+        `skin_reviews/rotated_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.jpg`
+      );
+      await uploadBytes(fileRef, rotatedBlob, { contentType: 'image/jpeg' });
+      const newUrl = await getDownloadURL(fileRef);
+
+      setForm((prev) => ({
+        ...prev,
+        beforePhoto: prev.beforePhoto === photoUrl ? newUrl : prev.beforePhoto,
+        afterPhoto: prev.afterPhoto === photoUrl ? newUrl : prev.afterPhoto,
+        timelineEntries: (prev.timelineEntries || []).map((step) => ({
+          ...step,
+          photos: (step.photos || []).map((u) => (u === photoUrl ? newUrl : u)),
+        })),
+      }));
+      if (showToast) showToast('หมุนปรับมุมรูป 90° เรียบร้อยแล้ว');
+    } catch (err) {
+      console.error('Rotate photo error:', err);
+      if (showToast) showToast('หมุนรูปไม่สำเร็จ: ' + (err.message || 'กรุณาลองใหม่'), 'error');
+    } finally {
+      setUploadingSlot('');
+    }
+  };
+
   const handleSmartBatchAiUpload = async (e) => {
     const files = Array.from(e.target.files || []).slice(0, 16);
     if (files.length < 2) {
@@ -521,6 +616,7 @@ export default function SkinReviewManager({
     setIsAiOrganizing(true);
     try {
       const uploadedItems = [];
+      const localBlobs = [];
       for (let i = 0; i < files.length; i += 1) {
         const file = files[i];
         setAiBatchStatus(`กำลังอัปโหลดรูปที่ ${i + 1} / ${files.length}...`);
@@ -557,6 +653,7 @@ export default function SkinReviewManager({
             fileName: file.name || '',
             dateHint: file.lastModified ? new Date(file.lastModified).toISOString().slice(0, 10) : '',
           });
+          localBlobs.push(uploadBlob);
         }
       }
 
@@ -564,8 +661,8 @@ export default function SkinReviewManager({
         throw new Error('อัปโหลดรูปได้ไม่ครบ กรุณาลองใหม่อีกครั้ง');
       }
 
-      setAiBatchStatus(`✨ Gemini AI กำลังวิเคราะห์และจัดเรียง ${uploadedItems.length} รูปเป็นไทม์ไลน์...`);
-      const resp = await fetch('https://asia-southeast1-iris-clinic-app.cloudfunctions.net/aiReviewCardHelper', {
+      setAiBatchStatus(`✨ Gemini AI กำลังวิเคราะห์มุมรูปและจัดเรียง ${uploadedItems.length} รูปเป็นไทม์ไลน์...`);
+      const resp = await fetch(AI_REVIEW_HELPER_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -580,6 +677,44 @@ export default function SkinReviewManager({
         throw new Error(data?.error || 'AI ไม่สามารถจัดเรียงรูปได้ในขณะนี้');
       }
 
+      // 🔄 หมุนปรับมุมรูปที่ AI ตรวจพบว่าตะแคง/กลับหัวให้ตั้งตรงอัตโนมัติ
+      const rotations = Array.isArray(data.rotations) ? data.rotations : [];
+      const toRotateIndices = rotations
+        .map((deg, idx) => ({ deg: Number(deg) || 0, idx }))
+        .filter((x) => [90, 180, 270].includes(x.deg) && localBlobs[x.idx]);
+
+      const urlMap = new Map();
+      if (toRotateIndices.length > 0) {
+        for (let rIdx = 0; rIdx < toRotateIndices.length; rIdx += 1) {
+          const { deg, idx } = toRotateIndices[rIdx];
+          setAiBatchStatus(`🔄 กำลังหมุนปรับมุมรูปให้ตั้งตรงอัตโนมัติ (${rIdx + 1}/${toRotateIndices.length})...`);
+          try {
+            const rotatedBlob = await rotateImageToBlob(localBlobs[idx], deg);
+            if (rotatedBlob) {
+              const rotRef = ref(
+                storage,
+                `skin_reviews/batch_rot_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}.jpg`
+              );
+              await uploadBytes(rotRef, rotatedBlob, { contentType: 'image/jpeg' });
+              const rotatedUrl = await getDownloadURL(rotRef);
+              urlMap.set(uploadedItems[idx].url, rotatedUrl);
+            }
+          } catch (rotErr) {
+            console.warn(`Auto-rotate image ${idx} failed:`, rotErr);
+          }
+        }
+      }
+
+      const mapUrl = (u) => (u && urlMap.has(u) ? urlMap.get(u) : u);
+      const finalBefore = mapUrl(data.beforePhoto || '');
+      const finalAfter = mapUrl(data.afterPhoto || '');
+      const finalTimeline = Array.isArray(data.timelineEntries)
+        ? data.timelineEntries.map((step) => ({
+            ...step,
+            photos: (step.photos || []).map(mapUrl),
+          }))
+        : [];
+
       setForm((prev) => ({
         ...prev,
         category: data.category || prev.category,
@@ -587,15 +722,16 @@ export default function SkinReviewManager({
         courseName: prev.courseName || data.courseName || '',
         sessionLabel: data.sessionLabel || prev.sessionLabel,
         notes: data.notes || prev.notes,
-        beforePhoto: data.beforePhoto || prev.beforePhoto,
-        afterPhoto: data.afterPhoto || prev.afterPhoto,
-        timelineEntries: Array.isArray(data.timelineEntries) ? data.timelineEntries : prev.timelineEntries,
+        beforePhoto: finalBefore || prev.beforePhoto,
+        afterPhoto: finalAfter || prev.afterPhoto,
+        timelineEntries: finalTimeline.length > 0 ? finalTimeline : prev.timelineEntries,
         status: 'ready',
       }));
 
       if (showToast) {
+        const rotNote = urlMap.size > 0 ? ` + หมุนปรับมุมตรงอัตโนมัติ ${urlMap.size} รูป` : '';
         showToast(
-          `✨ AI จัดเรียง ${uploadedItems.length} รูป เป็นไทม์ไลน์ ${data.timelineEntries?.length || 0} ช่วงเวลาเรียบร้อย! ตรวจทานแล้วกดบันทึกได้เลย`
+          `✨ AI จัดเรียง ${uploadedItems.length} รูป เป็นไทม์ไลน์ ${finalTimeline.length} ช่วงเวลา${rotNote}เรียบร้อย!`
         );
       }
     } catch (err) {
@@ -1534,7 +1670,25 @@ export default function SkinReviewManager({
                   { key: 'after', label: 'รูปหลังทำ (AFTER)', val: form.afterPhoto, badge: 'bg-emerald-600 text-white' },
                 ].map((slot) => (
                   <div key={slot.key} className="space-y-1.5">
-                    <div className="text-xs font-black text-slate-700">{slot.label}</div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-black text-slate-700">{slot.label}</span>
+                      {slot.val && (
+                        <button
+                          type="button"
+                          disabled={Boolean(uploadingSlot)}
+                          onClick={() => handleRotateExistingPhoto(slot.val, slot.key)}
+                          className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                          title="หมุนภาพ 90° ตามเข็มนาฬิกา"
+                        >
+                          {uploadingSlot === `rotate_${slot.key}` ? (
+                            <Loader2 size={11} className="animate-spin" />
+                          ) : (
+                            <RotateCw size={11} />
+                          )}
+                          <span>หมุน 90°</span>
+                        </button>
+                      )}
+                    </div>
                     <label className="block relative aspect-[4/3] rounded-2xl border-2 border-dashed border-slate-300 hover:border-teal-400 bg-slate-50 overflow-hidden cursor-pointer group">
                       {slot.val ? (
                         <>
@@ -1816,6 +1970,19 @@ export default function SkinReviewManager({
                               className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 group"
                             >
                               <img src={photoUrl} alt="" className="w-full h-full object-cover" />
+                              <button
+                                type="button"
+                                disabled={Boolean(uploadingSlot)}
+                                onClick={() => handleRotateExistingPhoto(photoUrl, `tl_${stepIdx}_${pIdx}`)}
+                                className="absolute bottom-0.5 left-0.5 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center opacity-90 hover:bg-indigo-600 cursor-pointer disabled:opacity-40"
+                                title="หมุนภาพ 90°"
+                              >
+                                {uploadingSlot === `rotate_tl_${stepIdx}_${pIdx}` ? (
+                                  <Loader2 size={10} className="animate-spin" />
+                                ) : (
+                                  <RotateCw size={10} />
+                                )}
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => removeTimelinePhoto(stepIdx, pIdx)}

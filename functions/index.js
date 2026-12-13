@@ -1454,6 +1454,7 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
    - date: วันที่หากเห็นบนภาพหรือเดาได้จากข้อมูล (ถ้าไม่แน่ใจให้ส่งค่าว่าง "")
    - note: อธิบายสภาพผิวหรือความเปลี่ยนแปลงที่สังเกตเห็นในภาพช่วงนี้ 1-2 ประโยค
    - photoIndices: array ของเลข index ภาพ (0-based) ในช่วงเวลานี้
+8. ตรวจสอบมุมเอียง/การหมุนของภาพทุกภาพ (rotations): ส่งเป็น array ของตัวเลขความยาวเท่ากับจำนวนภาพ (${batchItems.length} ค่า) โดยแต่ละค่าคือองศาที่ต้องหมุนตามเข็มนาฬิกา (0, 90, 180, หรือ 270) เพื่อให้ใบหน้า/ตัวอักษรในภาพตั้งตรงปกติ (ถ้าตั้งตรงดีแล้วให้ส่ง 0, ถ้าเอียงตะแคงซ้ายให้หมุน 90, ถ้ากลับหัวให้หมุน 180, ถ้าเอียงตะแคงขวาให้หมุน 270)
 
 ส่งกลับเป็น JSON โครงสร้างนี้เท่านั้น:
 {
@@ -1464,6 +1465,7 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
   "notes": "...",
   "beforeIndex": 0,
   "afterIndex": 1,
+  "rotations": [0, 90],
   "timeline": [
     {
       "stageLabel": "ก่อนเริ่มดูแล",
@@ -1730,6 +1732,11 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
           ? Number(parsed.afterIndex)
           : timeline[timeline.length - 1]?.photoIndices?.slice(-1)?.[0] ?? totalImgs - 1;
 
+      const safeRotations = Array.from({ length: totalImgs }, (_, i) => {
+        const raw = Number(Array.isArray(parsed.rotations) ? parsed.rotations[i] : 0);
+        return [0, 90, 180, 270].includes(raw) ? raw : 0;
+      });
+
       return res.status(200).json({
         ok: true,
         category: validCats.includes(parsed.category) ? parsed.category : 'other',
@@ -1740,6 +1747,7 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
         notes: String(parsed.notes || '').trim(),
         beforePhoto: batchItems[safeBeforeIdx]?.url || batchItems[0]?.url || '',
         afterPhoto: batchItems[safeAfterIdx]?.url || batchItems[totalImgs - 1]?.url || '',
+        rotations: safeRotations,
         timelineEntries: timeline.map(({ photoIndices, ...rest }) => rest)
       });
     }
