@@ -1318,8 +1318,8 @@ ${shopCatalogJson}
 // URL: https://asia-southeast1-iris-clinic-app.cloudfunctions.net/aiReviewCardHelper
 // ============================================================================
 exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
-  timeoutSeconds: 90,
-  memory: '512MB'
+  timeoutSeconds: 120,
+  memory: '1GB'
 }).https.onRequest(async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   if (req.method === 'OPTIONS') {
@@ -1354,6 +1354,8 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
     const {
       beforeImage,
       afterImage,
+      images = [],
+      hintText = '',
       courseName = '',
       sessionLabel = '',
       categoryLabel = '',
@@ -1364,8 +1366,12 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
     } = req.body || {};
 
     const isRedesignOnly = mode === 'redesign_frame';
-    if (!isRedesignOnly && (!beforeImage || !afterImage)) {
+    const isOrganizeTimeline = mode === 'organize_timeline';
+    if (!isRedesignOnly && !isOrganizeTimeline && (!beforeImage || !afterImage)) {
       return res.status(400).json({ ok: false, error: 'กรุณาระบุทั้งรูป Before และ After' });
+    }
+    if (isOrganizeTimeline && (!Array.isArray(images) || images.length < 2)) {
+      return res.status(400).json({ ok: false, error: 'กรุณาอัปโหลดรูปอย่างน้อย 2 รูปเพื่อให้ AI จัดเรียงไทม์ไลน์' });
     }
 
     const resolveImagePart = async (src) => {
@@ -1389,7 +1395,23 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
 
     let beforePart = null;
     let afterPart = null;
-    if (!isRedesignOnly) {
+    let batchItems = [];
+    if (isOrganizeTimeline) {
+      const sliced = images.slice(0, 16);
+      batchItems = await Promise.all(
+        sliced.map(async (imgObj, idx) => {
+          const url = typeof imgObj === 'string' ? imgObj : imgObj?.url;
+          const part = await resolveImagePart(url);
+          return {
+            index: idx,
+            url,
+            fileName: typeof imgObj === 'object' ? String(imgObj?.fileName || '') : '',
+            dateHint: typeof imgObj === 'object' ? String(imgObj?.dateHint || '') : '',
+            part,
+          };
+        })
+      );
+    } else if (!isRedesignOnly) {
       [beforePart, afterPart] = await Promise.all([
         resolveImagePart(beforeImage),
         resolveImagePart(afterImage)
@@ -1412,7 +1434,50 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
   - palette: ชุดสี Hex (#RRGGBB) ที่ตัดกันอ่านชัด 100% (ถ้าพื้นหลังเข้ม textMain ต้องเป็นสีขาว/สว่าง, ถ้าพื้นหลังสว่าง textMain ต้องเป็นสีเข้ม!):
     { "bgTop": "#...", "bgBottom": "#...", "accent": "#...", "textMain": "#...", "textSub": "#...", "badgeBeforeBg": "#...", "badgeBeforeText": "#...", "badgeAfterBg": "#...", "badgeAfterText": "#...", "chipBg": "#...", "chipBorder": "#...", "chipText": "#..." }`;
 
-    const prompt = isRedesignOnly
+    const organizeTimelinePrompt = isOrganizeTimeline
+      ? `คุณคือผู้เชี่ยวชาญด้านการวิเคราะห์ผิวพรรณและการจัดทำเคสรีวิวของ Iris Clinic (ไอริส คลินิก)
+แอดมินได้โยนรูปภาพเคสลูกค้าจากอัลบั้มแชทเข้ามาพร้อมกันทั้งหมด ${batchItems.length} รูป (ภาพลำดับที่ 0 ถึง ${batchItems.length - 1}) โดยอาจไม่ได้เรียงลำดับมาก่อน และอาจมีหลายมุมในวัน/ช่วงเวลาเดียวกัน หรือมีภาพผลิตภัณฑ์/แชทรีวิวปนอยู่ด้วย
+
+ข้อมูลเบื้องต้นจากแอดมิน (ถ้ามี):
+- คำใบ้ / รายละเอียดเคส: ${hintText || notes || '-'}
+- คอร์ส/ผลิตภัณฑ์ที่ระบุ: ${courseName || '-'}
+
+หน้าที่ของคุณคือดูภาพทั้งหมดอย่างละเอียด วิเคราะห์ความเปลี่ยนแปลงของสภาพผิว (เช่น รอยสิวอักเสบ/ฝ้า/จุดด่างดำ/ความเรียบเนียน) และตัวอักษร/วันที่บนภาพ (ถ้ามี) แล้วจัดเรียงเป็นเคสรีวิวไทม์ไลน์ที่น่าเชื่อถือ:
+1. จัดกลุ่มและเรียงลำดับภาพจาก "ช่วงเริ่มต้น (Before / อาการชัดที่สุด)" -> "ช่วงระหว่างดูแล / ติดตามผล" -> "ช่วงผลลัพธ์ล่าสุดที่ดีที่สุด (After)"
+2. ภาพที่ถ่ายช่วงเวลาเดียวกัน (เช่น มุมซ้าย มุมขวา หน้าตรง หรือภาพครีมคู่กับผิวช่วงนั้น) ให้รวมอยู่ในช่วงเวลาเดียวกัน (timeline step เดียวกัน)
+3. ต้องใส่ index ของภาพครบทุกภาพ (0 ถึง ${batchItems.length - 1}) ไม่ให้ตกหล่น
+4. เลือก beforeIndex (index ของภาพ 1 รูปที่เหมาะเป็นภาพปก BEFORE ที่สุด) และ afterIndex (index ของภาพ 1 รูปที่เหมาะเป็นภาพปก AFTER ที่สุด)
+5. ระบุ category ที่ตรงที่สุด 1 ค่า จาก: "acne" (สิว/รอยสิว), "melasma" (ฝ้า/กระ/จุดด่างดำ), "brightening" (หน้าใส/บำรุงผิว), "mole" (จี้ไฝ/ติ่งเนื้อ), "ipl" (IPL/เลเซอร์), "cream" (รีวิวครีม/ผลิตภัณฑ์), "other"
+6. คิดพาดหัวรีวิว (headline ภาษาไทยสั้นๆ น่าเชื่อถือ ไม่เกิน 36 ตัวอักษร ห้ามใช้คำโอ้อวดผิดกฎหมาย เช่น หายขาด 100%, ขาวทันใจ, การันตีผล), ชื่อคอร์ส/ผลิตภัณฑ์ (courseName), ระยะเวลาสรุป (sessionLabel เช่น "ไทม์ไลน์ 3 ช่วงเวลา") และสรุปภาพรวมเคส (notes 2-3 ประโยค)
+7. สำหรับแต่ละช่วงเวลาใน timeline ให้ระบุ:
+   - stageLabel: ชื่อช่วงเวลาชัดเจน เช่น "ก่อนเริ่มดูแล", "ระหว่างติดตามผล", "ผลลัพธ์หลังดูแลต่อเนื่อง"
+   - date: วันที่หากเห็นบนภาพหรือเดาได้จากข้อมูล (ถ้าไม่แน่ใจให้ส่งค่าว่าง "")
+   - note: อธิบายสภาพผิวหรือความเปลี่ยนแปลงที่สังเกตเห็นในภาพช่วงนี้ 1-2 ประโยค
+   - photoIndices: array ของเลข index ภาพ (0-based) ในช่วงเวลานี้
+
+ส่งกลับเป็น JSON โครงสร้างนี้เท่านั้น:
+{
+  "category": "acne",
+  "headline": "...",
+  "courseName": "...",
+  "sessionLabel": "...",
+  "notes": "...",
+  "beforeIndex": 0,
+  "afterIndex": 1,
+  "timeline": [
+    {
+      "stageLabel": "ก่อนเริ่มดูแล",
+      "date": "",
+      "note": "...",
+      "photoIndices": [0, 2]
+    }
+  ]
+}`
+      : '';
+
+    const prompt = isOrganizeTimeline
+      ? organizeTimelinePrompt
+      : isRedesignOnly
       ? `คุณคือกราฟิกดีไซเนอร์มืออาชีพประจำ Iris Clinic (คลินิกความงาม)
 ข้อมูลเคสรีวิว:
 - โปรแกรม/คอร์ส: ${courseName || 'ดูแลผิวหน้า'}
@@ -1501,7 +1566,19 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
       console.warn('ListModels warning:', listErr.message);
     }
 
-    const parts = isRedesignOnly
+    const parts = isOrganizeTimeline
+      ? [
+          { text: prompt },
+          ...batchItems.flatMap((b) => [
+            {
+              text: `ภาพ index ${b.index}${b.fileName ? ` (ไฟล์: ${b.fileName})` : ''}${
+                b.dateHint ? ` [วันที่ไฟล์: ${b.dateHint}]` : ''
+              }:`
+            },
+            b.part
+          ])
+        ]
+      : isRedesignOnly
       ? [{ text: prompt }]
       : [
           { text: prompt },
@@ -1591,6 +1668,81 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
         }
       };
     };
+
+    if (isOrganizeTimeline) {
+      const validCats = ['acne', 'melasma', 'brightening', 'mole', 'ipl', 'cream', 'other'];
+      const totalImgs = batchItems.length;
+      const usedIndices = new Set();
+
+      const rawTimeline = Array.isArray(parsed.timeline) ? parsed.timeline : [];
+      const timeline = rawTimeline
+        .map((step, sIdx) => {
+          const indices = Array.isArray(step?.photoIndices)
+            ? step.photoIndices
+                .map((n) => Number(n))
+                .filter((n) => Number.isInteger(n) && n >= 0 && n < totalImgs && !usedIndices.has(n))
+            : [];
+          indices.forEach((n) => usedIndices.add(n));
+          return {
+            id: `ai_step_${sIdx + 1}_${Date.now()}`,
+            stageLabel: String(step?.stageLabel || `ช่วงที่ ${sIdx + 1}`).trim(),
+            date: String(step?.date || '').trim(),
+            note: String(step?.note || '').trim(),
+            photos: indices.map((n) => batchItems[n].url).filter(Boolean),
+            photoIndices: indices
+          };
+        })
+        .filter((s) => s.photos.length > 0 || s.note);
+
+      // เก็บตกภาพที่ AI อาจลืมใส่ index เพื่อไม่ให้รูปหาย
+      const missingIndices = [];
+      for (let i = 0; i < totalImgs; i += 1) {
+        if (!usedIndices.has(i)) missingIndices.push(i);
+      }
+      if (missingIndices.length > 0) {
+        if (timeline.length > 0) {
+          const lastStep = timeline[timeline.length - 1];
+          lastStep.photos.push(...missingIndices.map((n) => batchItems[n].url));
+          lastStep.photoIndices.push(...missingIndices);
+        } else {
+          timeline.push({
+            id: `ai_step_1_${Date.now()}`,
+            stageLabel: 'ภาพรีวิวทั้งหมด',
+            date: '',
+            note: '',
+            photos: missingIndices.map((n) => batchItems[n].url),
+            photoIndices: missingIndices
+          });
+        }
+      }
+
+      const safeBeforeIdx =
+        Number.isInteger(Number(parsed.beforeIndex)) &&
+        Number(parsed.beforeIndex) >= 0 &&
+        Number(parsed.beforeIndex) < totalImgs
+          ? Number(parsed.beforeIndex)
+          : timeline[0]?.photoIndices?.[0] ?? 0;
+
+      const safeAfterIdx =
+        Number.isInteger(Number(parsed.afterIndex)) &&
+        Number(parsed.afterIndex) >= 0 &&
+        Number(parsed.afterIndex) < totalImgs
+          ? Number(parsed.afterIndex)
+          : timeline[timeline.length - 1]?.photoIndices?.slice(-1)?.[0] ?? totalImgs - 1;
+
+      return res.status(200).json({
+        ok: true,
+        category: validCats.includes(parsed.category) ? parsed.category : 'other',
+        headline: String(parsed.headline || '').trim(),
+        courseName: String(parsed.courseName || courseName || '').trim(),
+        sessionLabel:
+          String(parsed.sessionLabel || '').trim() || `ไทม์ไลน์ ${timeline.length} ช่วงเวลา (${totalImgs} รูป)`,
+        notes: String(parsed.notes || '').trim(),
+        beforePhoto: batchItems[safeBeforeIdx]?.url || batchItems[0]?.url || '',
+        afterPhoto: batchItems[safeAfterIdx]?.url || batchItems[totalImgs - 1]?.url || '',
+        timelineEntries: timeline.map(({ photoIndices, ...rest }) => rest)
+      });
+    }
 
     const frameDesign = sanitizeFrameDesign(parsed.frameDesign);
     if (isRedesignOnly) {

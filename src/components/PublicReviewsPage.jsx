@@ -330,37 +330,71 @@ export default function PublicReviewsPage() {
                 <X size={18} />
               </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 bg-stone-100">
-              {lightboxReview.beforePhoto && (
-                <div className="relative border-b sm:border-b-0 sm:border-r border-white">
-                  <img
-                    src={lightboxReview.beforePhoto}
-                    alt="Before"
-                    className="w-full max-h-[55vh] object-cover"
-                  />
-                  <span className="absolute bottom-3 left-3 px-3 py-1 rounded-full bg-black/65 text-white text-xs font-bold">
-                    BEFORE
-                  </span>
+            <div className="max-h-[82vh] overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 bg-stone-100">
+                {lightboxReview.beforePhoto && (
+                  <div className="relative border-b sm:border-b-0 sm:border-r border-white">
+                    <img
+                      src={lightboxReview.beforePhoto}
+                      alt="Before"
+                      className="w-full max-h-[50vh] object-cover"
+                    />
+                    <span className="absolute bottom-3 left-3 px-3 py-1 rounded-full bg-black/65 text-white text-xs font-bold">
+                      BEFORE
+                    </span>
+                  </div>
+                )}
+                {lightboxReview.afterPhoto && (
+                  <div className="relative">
+                    <img
+                      src={lightboxReview.afterPhoto}
+                      alt="After"
+                      className="w-full max-h-[50vh] object-cover"
+                    />
+                    <span className="absolute bottom-3 right-3 px-3 py-1 rounded-full bg-teal-600/90 text-white text-xs font-bold">
+                      AFTER
+                    </span>
+                  </div>
+                )}
+              </div>
+              {lightboxReview.notes && (
+                <div className="p-4 text-xs sm:text-sm text-stone-600 leading-relaxed bg-[#FAF8F5]">
+                  {lightboxReview.notes}
                 </div>
               )}
-              {lightboxReview.afterPhoto && (
-                <div className="relative">
-                  <img
-                    src={lightboxReview.afterPhoto}
-                    alt="After"
-                    className="w-full max-h-[55vh] object-cover"
-                  />
-                  <span className="absolute bottom-3 right-3 px-3 py-1 rounded-full bg-teal-600/90 text-white text-xs font-bold">
-                    AFTER
-                  </span>
+              {Array.isArray(lightboxReview.timelineEntries) && lightboxReview.timelineEntries.length > 0 && (
+                <div className="p-4 sm:p-5 bg-white border-t border-stone-100 space-y-3">
+                  <p className="text-xs font-bold text-stone-800">
+                    ไทม์ไลน์พัฒนาการ ({lightboxReview.timelineEntries.length} ช่วงเวลา)
+                  </p>
+                  <div className="relative pl-5 space-y-3 before:content-[''] before:absolute before:left-[7px] before:top-2 before:bottom-2 before:w-0.5 before:bg-teal-200">
+                    {lightboxReview.timelineEntries.map((step, sIdx) => (
+                      <div key={step.id || sIdx} className="relative bg-stone-50 rounded-2xl p-3 border border-stone-100 space-y-2">
+                        <span className="absolute -left-5 top-3 w-4 h-4 rounded-full bg-teal-600 text-white text-[9px] font-bold flex items-center justify-center ring-4 ring-white">
+                          {sIdx + 1}
+                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-stone-900">{step.stageLabel || `ช่วงที่ ${sIdx + 1}`}</span>
+                          {step.date && (
+                            <span className="text-[10px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-full">
+                              {step.date}
+                            </span>
+                          )}
+                        </div>
+                        {step.note && <p className="text-xs text-stone-600 leading-relaxed">{step.note}</p>}
+                        {Array.isArray(step.photos) && step.photos.length > 0 && (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                            {step.photos.map((u, pIdx) => (
+                              <img key={pIdx} src={u} alt="" className="w-full aspect-square object-cover rounded-xl border border-stone-200" />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
-            {lightboxReview.notes && (
-              <div className="p-4 text-xs sm:text-sm text-stone-600 leading-relaxed bg-[#FAF8F5]">
-                {lightboxReview.notes}
-              </div>
-            )}
           </div>
         </div>
       )}

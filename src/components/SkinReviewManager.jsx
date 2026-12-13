@@ -92,6 +92,9 @@ export default function SkinReviewManager({
   const [editingReviewId, setEditingReviewId] = useState(null);
   const [isSavingForm, setIsSavingForm] = useState(false);
   const [uploadingSlot, setUploadingSlot] = useState(''); // 'before' | 'after' | ''
+  const [aiBatchHint, setAiBatchHint] = useState('');
+  const [aiBatchStatus, setAiBatchStatus] = useState('');
+  const [isAiOrganizing, setIsAiOrganizing] = useState(false);
   const [customerLookup, setCustomerLookup] = useState('');
   const [form, setForm] = useState({
     customerId: '',
@@ -110,6 +113,7 @@ export default function SkinReviewManager({
     consentGranted: true,
     status: 'ready',
     sourceHistoryId: '',
+    timelineEntries: [],
   });
 
   // Review Card Studio Modal
@@ -303,8 +307,12 @@ export default function SkinReviewManager({
       headline: prefill?.headline || '',
       notes: prefill?.notes || '',
       consentGranted: prefill?.consentGranted !== false,
-      status: prefill?.beforePhoto && prefill?.afterPhoto ? 'ready' : 'draft',
+      status:
+        (prefill?.beforePhoto && prefill?.afterPhoto) || (prefill?.timelineEntries?.length > 0)
+          ? 'ready'
+          : 'draft',
       sourceHistoryId: prefill?.sourceHistoryId || '',
+      timelineEntries: Array.isArray(prefill?.timelineEntries) ? prefill.timelineEntries : [],
     });
     setIsFormModalOpen(true);
   };
@@ -329,8 +337,129 @@ export default function SkinReviewManager({
       consentGranted: r.consentGranted !== false,
       status: r.status || 'ready',
       sourceHistoryId: r.sourceHistoryId || '',
+      timelineEntries: Array.isArray(r.timelineEntries)
+        ? r.timelineEntries.map((entry, i) => ({
+            id: entry.id || `step_${i}_${Date.now()}`,
+            stageLabel: entry.stageLabel || '',
+            date: entry.date || '',
+            note: entry.note || '',
+            photos: Array.isArray(entry.photos) ? entry.photos.filter(Boolean) : [],
+          }))
+        : [],
     });
     setIsFormModalOpen(true);
+  };
+
+  const addTimelineStep = () => {
+    setForm((prev) => {
+      const nextNum = (prev.timelineEntries?.length || 0) + 1;
+      const defaultLabel =
+        nextNum === 1 ? 'ก่อนเริ่มดูแล (Day 1)' : `ช่วงติดตามผลครั้งที่ ${nextNum}`;
+      return {
+        ...prev,
+        timelineEntries: [
+          ...(prev.timelineEntries || []),
+          {
+            id: `step_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            stageLabel: defaultLabel,
+            date: '',
+            note: '',
+            photos: [],
+          },
+        ],
+      };
+    });
+  };
+
+  const updateTimelineStep = (idx, patch) => {
+    setForm((prev) => ({
+      ...prev,
+      timelineEntries: (prev.timelineEntries || []).map((step, i) =>
+        i === idx ? { ...step, ...patch } : step
+      ),
+    }));
+  };
+
+  const removeTimelineStep = (idx) => {
+    setForm((prev) => ({
+      ...prev,
+      timelineEntries: (prev.timelineEntries || []).filter((_, i) => i !== idx),
+    }));
+  };
+
+  const moveTimelineStep = (idx, dir) => {
+    setForm((prev) => {
+      const arr = [...(prev.timelineEntries || [])];
+      const target = idx + dir;
+      if (target < 0 || target >= arr.length) return prev;
+      [arr[idx], arr[target]] = [arr[target], arr[idx]];
+      return { ...prev, timelineEntries: arr };
+    });
+  };
+
+  const removeTimelinePhoto = (stepIdx, photoIdx) => {
+    setForm((prev) => ({
+      ...prev,
+      timelineEntries: (prev.timelineEntries || []).map((step, i) =>
+        i === stepIdx
+          ? { ...step, photos: (step.photos || []).filter((_, pIdx) => pIdx !== photoIdx) }
+          : step
+      ),
+    }));
+  };
+
+  const handleUploadTimelinePhotos = async (e, stepIdx) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    setUploadingSlot(`timeline_${stepIdx}`);
+    try {
+      const uploadedUrls = [];
+      for (const file of files) {
+        let uploadBlob = file;
+        let fallbackDataUrl = '';
+        try {
+          const compressed = await compressImage(file, 1080, 0.84);
+          if (typeof compressed === 'string' && compressed.startsWith('data:')) {
+            fallbackDataUrl = compressed;
+            const res = await fetch(compressed);
+            uploadBlob = await res.blob();
+          } else if (compressed instanceof Blob) {
+            uploadBlob = compressed;
+          }
+        } catch (compErr) {
+          console.warn('compressImage fallback:', compErr);
+        }
+
+        let finalUrl = fallbackDataUrl;
+        try {
+          const fileRef = ref(
+            storage,
+            `skin_reviews/timeline_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.jpg`
+          );
+          await uploadBytes(fileRef, uploadBlob, { contentType: 'image/jpeg' });
+          finalUrl = await getDownloadURL(fileRef);
+        } catch (storageErr) {
+          console.warn('Storage upload failed, using compressed data URL:', storageErr);
+        }
+        if (finalUrl) uploadedUrls.push(finalUrl);
+      }
+
+      if (uploadedUrls.length > 0) {
+        setForm((prev) => ({
+          ...prev,
+          timelineEntries: (prev.timelineEntries || []).map((step, i) =>
+            i === stepIdx
+              ? { ...step, photos: [...(step.photos || []), ...uploadedUrls] }
+              : step
+          ),
+        }));
+      }
+    } catch (err) {
+      if (showToast) showToast('อัปโหลดรูปไทม์ไลน์ไม่สำเร็จ: ' + err.message, 'error');
+    } finally {
+      setUploadingSlot('');
+      e.target.value = '';
+    }
   };
 
   const handleUploadPhoto = async (e, slot) => {
@@ -381,10 +510,124 @@ export default function SkinReviewManager({
     }
   };
 
+  const handleSmartBatchAiUpload = async (e) => {
+    const files = Array.from(e.target.files || []).slice(0, 16);
+    if (files.length < 2) {
+      if (showToast) showToast('กรุณาเลือกรูปอย่างน้อย 2 รูปขึ้นไป (สูงสุด 16 รูป) เพื่อให้ AI จัดไทม์ไลน์', 'error');
+      e.target.value = '';
+      return;
+    }
+
+    setIsAiOrganizing(true);
+    try {
+      const uploadedItems = [];
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setAiBatchStatus(`กำลังอัปโหลดรูปที่ ${i + 1} / ${files.length}...`);
+        let uploadBlob = file;
+        let fallbackDataUrl = '';
+        try {
+          const compressed = await compressImage(file, 1080, 0.84);
+          if (typeof compressed === 'string' && compressed.startsWith('data:')) {
+            fallbackDataUrl = compressed;
+            const res = await fetch(compressed);
+            uploadBlob = await res.blob();
+          } else if (compressed instanceof Blob) {
+            uploadBlob = compressed;
+          }
+        } catch (compErr) {
+          console.warn('compressImage fallback:', compErr);
+        }
+
+        let finalUrl = fallbackDataUrl;
+        try {
+          const fileRef = ref(
+            storage,
+            `skin_reviews/batch_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}.jpg`
+          );
+          await uploadBytes(fileRef, uploadBlob, { contentType: 'image/jpeg' });
+          finalUrl = await getDownloadURL(fileRef);
+        } catch (storageErr) {
+          console.warn('Storage upload failed, using data URL:', storageErr);
+        }
+
+        if (finalUrl) {
+          uploadedItems.push({
+            url: finalUrl,
+            fileName: file.name || '',
+            dateHint: file.lastModified ? new Date(file.lastModified).toISOString().slice(0, 10) : '',
+          });
+        }
+      }
+
+      if (uploadedItems.length < 2) {
+        throw new Error('อัปโหลดรูปได้ไม่ครบ กรุณาลองใหม่อีกครั้ง');
+      }
+
+      setAiBatchStatus(`✨ Gemini AI กำลังวิเคราะห์และจัดเรียง ${uploadedItems.length} รูปเป็นไทม์ไลน์...`);
+      const resp = await fetch('https://asia-southeast1-iris-clinic-app.cloudfunctions.net/aiReviewCardHelper', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'organize_timeline',
+          images: uploadedItems,
+          hintText: aiBatchHint.trim() || form.notes || '',
+          courseName: form.courseName || '',
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.ok) {
+        throw new Error(data?.error || 'AI ไม่สามารถจัดเรียงรูปได้ในขณะนี้');
+      }
+
+      setForm((prev) => ({
+        ...prev,
+        category: data.category || prev.category,
+        headline: data.headline || prev.headline,
+        courseName: prev.courseName || data.courseName || '',
+        sessionLabel: data.sessionLabel || prev.sessionLabel,
+        notes: data.notes || prev.notes,
+        beforePhoto: data.beforePhoto || prev.beforePhoto,
+        afterPhoto: data.afterPhoto || prev.afterPhoto,
+        timelineEntries: Array.isArray(data.timelineEntries) ? data.timelineEntries : prev.timelineEntries,
+        status: 'ready',
+      }));
+
+      if (showToast) {
+        showToast(
+          `✨ AI จัดเรียง ${uploadedItems.length} รูป เป็นไทม์ไลน์ ${data.timelineEntries?.length || 0} ช่วงเวลาเรียบร้อย! ตรวจทานแล้วกดบันทึกได้เลย`
+        );
+      }
+    } catch (err) {
+      console.error('Smart batch AI organize error:', err);
+      if (showToast) showToast(err.message || 'AI จัดเรียงรูปไม่สำเร็จ', 'error');
+    } finally {
+      setIsAiOrganizing(false);
+      setAiBatchStatus('');
+      e.target.value = '';
+    }
+  };
+
   const handleSaveReview = async (e) => {
     e.preventDefault();
-    if (!form.beforePhoto && !form.afterPhoto) {
-      if (showToast) showToast('กรุณาอัปโหลดรูปอย่างน้อย 1 รูป (Before หรือ After)', 'error');
+    const cleanedTimeline = (form.timelineEntries || [])
+      .map((step, idx) => ({
+        id: step.id || `step_${idx + 1}`,
+        stageLabel: String(step.stageLabel || '').trim() || `ช่วงที่ ${idx + 1}`,
+        date: String(step.date || '').trim(),
+        note: String(step.note || '').trim(),
+        photos: Array.isArray(step.photos) ? step.photos.filter(Boolean) : [],
+      }))
+      .filter((step) => step.photos.length > 0 || step.note || step.date);
+
+    const allTimelinePhotos = cleanedTimeline.flatMap((s) => s.photos);
+    const resolvedBeforePhoto = form.beforePhoto || allTimelinePhotos[0] || '';
+    const resolvedAfterPhoto =
+      form.afterPhoto ||
+      (allTimelinePhotos.length > 1 ? allTimelinePhotos[allTimelinePhotos.length - 1] : '');
+
+    if (!resolvedBeforePhoto && !resolvedAfterPhoto && allTimelinePhotos.length === 0) {
+      if (showToast) showToast('กรุณาอัปโหลดรูปอย่างน้อย 1 รูป (Before/After หรือในไทม์ไลน์)', 'error');
       return;
     }
     setIsSavingForm(true);
@@ -392,6 +635,9 @@ export default function SkinReviewManager({
       const nowIso = new Date().toISOString();
       const payload = {
         ...form,
+        beforePhoto: resolvedBeforePhoto,
+        afterPhoto: resolvedAfterPhoto,
+        timelineEntries: cleanedTimeline,
         courseName: form.courseName.trim() || 'โปรแกรมดูแลผิวหน้า',
         customerName: form.customerName.trim() || 'ลูกค้า (ไม่ระบุชื่อ)',
         headline:
@@ -479,14 +725,24 @@ export default function SkinReviewManager({
               จัดหมวดหมู่เคสรีวิวอย่างเป็นระบบ • ดึงรูปจากประวัติ POS อัตโนมัติ • แต่งกรอบคลินิก+ปิดตา PDPA พร้อมโพสต์
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => openNewForm()}
-            className="px-5 py-3 bg-white text-teal-800 hover:bg-teal-50 rounded-2xl font-black text-sm shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer shrink-0"
-          >
-            <Plus size={18} />
-            <span>เพิ่มเคสรีวิวใหม่</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openNewForm()}
+              className="px-4 py-3 bg-gradient-to-r from-violet-500 to-indigo-600 hover:from-violet-600 hover:to-indigo-700 text-white rounded-2xl font-black text-xs sm:text-sm shadow-lg border border-white/20 flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer"
+            >
+              <Sparkles size={17} className="text-amber-300" />
+              <span>AI โยนหลายรูปจัดไทม์ไลน์</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openNewForm()}
+              className="px-5 py-3 bg-white text-teal-800 hover:bg-teal-50 rounded-2xl font-black text-sm shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-all cursor-pointer"
+            >
+              <Plus size={18} />
+              <span>เพิ่มเคสรีวิวใหม่</span>
+            </button>
+          </div>
         </div>
 
         {/* KPI Pills */}
@@ -742,6 +998,15 @@ export default function SkinReviewManager({
                           {r.headline || r.courseName}
                         </h3>
 
+                        {Array.isArray(r.timelineEntries) && r.timelineEntries.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 flex items-center gap-1">
+                              <Clock size={10} /> ไทม์ไลน์ {r.timelineEntries.length} ช่วงเวลา •{' '}
+                              {r.timelineEntries.reduce((sum, s) => sum + (s.photos?.length || 0), 0)} รูป
+                            </span>
+                          </div>
+                        )}
+
                         <div className="text-xs text-slate-600 space-y-0.5">
                           <div className="font-bold text-teal-700 truncate">
                             ✨ {r.courseName} {r.sessionLabel ? `• ${r.sessionLabel}` : ''}
@@ -990,34 +1255,88 @@ export default function SkinReviewManager({
                       แตะปุ่มใต้รูปเพื่อเลือกคู่ Before และ After ข้ามวัน/ข้ามครั้ง
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={!pickedBeforePhoto || !pickedAfterPhoto}
-                    onClick={() =>
-                      openNewForm({
-                        customerName: activeTimelineGroup.customerName,
-                        customerPhone: activeTimelineGroup.customerPhone,
-                        branch: activeTimelineGroup.branch,
-                        courseName: pickedAfterPhoto.courseName || pickedBeforePhoto.courseName,
-                        category: detectSkinCategory(
-                          pickedAfterPhoto.courseName || pickedBeforePhoto.courseName
-                        ),
-                        sessionLabel:
-                          pickedBeforePhoto.dateStr && pickedAfterPhoto.dateStr
-                            ? `${pickedBeforePhoto.dateStr} → ${pickedAfterPhoto.dateStr}`
-                            : 'เทียบพัฒนาการข้ามครั้ง',
-                        beforePhoto: pickedBeforePhoto.url,
-                        afterPhoto: pickedAfterPhoto.url,
-                        beforeDate: pickedBeforePhoto.dateStr,
-                        afterDate: pickedAfterPhoto.dateStr,
-                      })
-                    }
-                    className="px-4 py-2.5 bg-gradient-to-r from-teal-600 to-emerald-600 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    <Sparkles size={14} />
-                    <span>สร้างเคสรีวิวจากคู่นี้</span>
-                    <ArrowRight size={14} />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!activeTimelineGroup.photos?.length}
+                      onClick={() => {
+                        // จัดกลุ่มรูปทั้งหมดตามวันที่ (เรียงจากเก่าไปใหม่) เพื่อสร้างไทม์ไลน์ละเอียดในคลิกเดียว
+                        const byDate = new Map();
+                        [...activeTimelineGroup.photos]
+                          .reverse()
+                          .forEach((ph) => {
+                            const key = ph.dateStr || 'ไม่ระบุวันที่';
+                            if (!byDate.has(key)) {
+                              byDate.set(key, {
+                                date: ph.dateStr || '',
+                                courseName: ph.courseName || '',
+                                photos: [],
+                              });
+                            }
+                            byDate.get(key).photos.push(ph.url);
+                          });
+                        const entries = Array.from(byDate.values()).map((g, idx, arr) => ({
+                          id: `tl_${idx}_${Date.now()}`,
+                          stageLabel:
+                            idx === 0
+                              ? 'ก่อนเริ่มดูแล (ครั้งที่ 1)'
+                              : idx === arr.length - 1
+                              ? `ผลลัพธ์ล่าสุด (ครั้งที่ ${idx + 1})`
+                              : `ติดตามผลครั้งที่ ${idx + 1}`,
+                          date: g.date,
+                          note: g.courseName ? `บริการ: ${g.courseName}` : '',
+                          photos: g.photos,
+                        }));
+                        const allUrls = entries.flatMap((en) => en.photos);
+                        openNewForm({
+                          customerName: activeTimelineGroup.customerName,
+                          customerPhone: activeTimelineGroup.customerPhone,
+                          branch: activeTimelineGroup.branch,
+                          courseName: activeTimelineGroup.photos[0]?.courseName || '',
+                          category: detectSkinCategory(activeTimelineGroup.photos[0]?.courseName || ''),
+                          sessionLabel: `ไทม์ไลน์ ${entries.length} ช่วงเวลา (${allUrls.length} รูป)`,
+                          beforePhoto: allUrls[0] || '',
+                          afterPhoto: allUrls[allUrls.length - 1] || '',
+                          beforeDate: entries[0]?.date || '',
+                          afterDate: entries[entries.length - 1]?.date || '',
+                          timelineEntries: entries,
+                        });
+                      }}
+                      className="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <History size={14} />
+                      <span>นำเข้าทุกรูปเป็นไทม์ไลน์ ({activeTimelineGroup.photos?.length || 0} รูป)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!pickedBeforePhoto || !pickedAfterPhoto}
+                      onClick={() =>
+                        openNewForm({
+                          customerName: activeTimelineGroup.customerName,
+                          customerPhone: activeTimelineGroup.customerPhone,
+                          branch: activeTimelineGroup.branch,
+                          courseName: pickedAfterPhoto.courseName || pickedBeforePhoto.courseName,
+                          category: detectSkinCategory(
+                            pickedAfterPhoto.courseName || pickedBeforePhoto.courseName
+                          ),
+                          sessionLabel:
+                            pickedBeforePhoto.dateStr && pickedAfterPhoto.dateStr
+                              ? `${pickedBeforePhoto.dateStr} → ${pickedAfterPhoto.dateStr}`
+                              : 'เทียบพัฒนาการข้ามครั้ง',
+                          beforePhoto: pickedBeforePhoto.url,
+                          afterPhoto: pickedAfterPhoto.url,
+                          beforeDate: pickedBeforePhoto.dateStr,
+                          afterDate: pickedAfterPhoto.dateStr,
+                        })
+                      }
+                      className="px-4 py-2.5 bg-gradient-to-r from-teal-600 to-emerald-600 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles size={14} />
+                      <span>สร้างเคสรีวิวจากคู่นี้</span>
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Selected Pair Bar */}
@@ -1148,6 +1467,66 @@ export default function SkinReviewManager({
             </div>
 
             <form onSubmit={handleSaveReview} className="p-5 space-y-4 overflow-y-auto flex-1">
+              {/* ✨ SMART BATCH AI ORGANIZER (โยนรูปจากอัลบั้มแชททีเดียว 2-16 รูป) ✨ */}
+              <div className="bg-gradient-to-br from-violet-50 via-indigo-50/80 to-teal-50/60 border-2 border-dashed border-indigo-300 rounded-2xl p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h4 className="text-xs sm:text-sm font-black text-indigo-950 flex items-center gap-1.5">
+                      <Sparkles size={15} className="text-violet-600" />
+                      <span>โยนหลายรูปจากอัลบั้มแชท ให้ AI จัดเรียงเป็นรีวิวไทม์ไลน์อัตโนมัติ</span>
+                    </h4>
+                    <p className="text-[11px] text-indigo-800/80 mt-0.5 leading-relaxed">
+                      เลือกรูปพร้อมกันทีเดียว 2–16 รูป ระบบจะช่วยเรียง Before → ระหว่างทำ → After, จัดกลุ่มมุมกล้อง, เลือกภาพปก และเขียนพาดหัว+คำอธิบายแต่ละช่วงให้ครบ
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={aiBatchHint}
+                    onChange={(e) => setAiBatchHint(e.target.value)}
+                    disabled={isAiOrganizing}
+                    placeholder="คำใบ้เพิ่มเติมให้ AI (ไม่บังคับ) เช่น เคสสิวอักเสบ 4 ครั้ง, รีวิวครีมทาฝ้า 1 เดือน..."
+                    className="flex-1 px-3 py-2 bg-white border border-indigo-200 rounded-xl text-xs focus:outline-none focus:border-indigo-500"
+                  />
+                  <label
+                    className={`px-4 py-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all shrink-0 ${
+                      isAiOrganizing
+                        ? 'bg-indigo-400 text-white cursor-wait'
+                        : 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white cursor-pointer active:scale-95'
+                    }`}
+                  >
+                    {isAiOrganizing ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" />
+                        <span>กำลังประมวลผล...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload size={14} />
+                        <span>เลือกรูปหลายรูป (AI จัดให้)</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={isAiOrganizing}
+                      onChange={handleSmartBatchAiUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {aiBatchStatus && (
+                  <div className="flex items-center gap-2 text-xs font-bold text-indigo-700 bg-white/80 border border-indigo-200 rounded-xl px-3 py-2">
+                    <Loader2 size={14} className="animate-spin text-violet-600 shrink-0" />
+                    <span>{aiBatchStatus}</span>
+                  </div>
+                )}
+              </div>
+
               {/* Upload Before & After Photos */}
               <div className="grid grid-cols-2 gap-3">
                 {[
@@ -1340,6 +1719,136 @@ export default function SkinReviewManager({
                   placeholder="บันทึกผลลัพธ์หลังทำ หรือข้อควรแนะนำสำหรับทำแคปชั่น..."
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-teal-400"
                 />
+              </div>
+
+              {/* ==================== TIMELINE & MULTI-PHOTO BUILDER ==================== */}
+              <div className="bg-indigo-50/60 border border-indigo-200/80 rounded-2xl p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                      <Clock size={14} className="text-indigo-600" />
+                      <span>ไทม์ไลน์พัฒนาการ &amp; รูปประกอบหลายมุม ({form.timelineEntries?.length || 0} ช่วงเวลา)</span>
+                    </h4>
+                    <p className="text-[10px] text-indigo-700/80">
+                      เพิ่มช่วงเวลา (เช่น ก่อนทำ / สัปดาห์ที่ 2 / ครบ 1 เดือน) และแนบรูปได้หลายรูปต่อช่วงเวลา
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addTimelineStep}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-[11px] font-black flex items-center gap-1 shrink-0 shadow-xs active:scale-95 transition-all cursor-pointer"
+                  >
+                    <Plus size={13} /> เพิ่มช่วงเวลา
+                  </button>
+                </div>
+
+                {form.timelineEntries && form.timelineEntries.length > 0 && (
+                  <div className="space-y-2.5">
+                    {form.timelineEntries.map((step, stepIdx) => (
+                      <div
+                        key={step.id || stepIdx}
+                        className="bg-white rounded-xl border border-indigo-100 p-3 space-y-2.5 shadow-2xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-black bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full">
+                            ช่วงที่ {stepIdx + 1}
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={stepIdx === 0}
+                              onClick={() => moveTimelineStep(stepIdx, -1)}
+                              className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                              title="เลื่อนขึ้น"
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              disabled={stepIdx === form.timelineEntries.length - 1}
+                              onClick={() => moveTimelineStep(stepIdx, 1)}
+                              className="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-bold disabled:opacity-40 cursor-pointer"
+                              title="เลื่อนลง"
+                            >
+                              ↓
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeTimelineStep(stepIdx)}
+                              className="p-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 cursor-pointer"
+                              title="ลบช่วงเวลานี้"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={step.stageLabel}
+                            onChange={(e) => updateTimelineStep(stepIdx, { stageLabel: e.target.value })}
+                            placeholder="ชื่อช่วงเวลา เช่น ก่อนเริ่ม / สัปดาห์ที่ 2"
+                            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold focus:outline-none focus:border-indigo-400"
+                          />
+                          <input
+                            type="text"
+                            value={step.date}
+                            onChange={(e) => updateTimelineStep(stepIdx, { date: e.target.value })}
+                            placeholder="วันที่ เช่น 15 พ.ย. 69 (ไม่บังคับ)"
+                            className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-indigo-400"
+                          />
+                        </div>
+
+                        <textarea
+                          rows={2}
+                          value={step.note}
+                          onChange={(e) => updateTimelineStep(stepIdx, { note: e.target.value })}
+                          placeholder="อธิบายพัฒนาการหรือสภาพผิวในช่วงเวลานี้..."
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-indigo-400 resize-none"
+                        />
+
+                        {/* Photos Grid for this Timeline Step */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {(step.photos || []).map((photoUrl, pIdx) => (
+                            <div
+                              key={pIdx}
+                              className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 group"
+                            >
+                              <img src={photoUrl} alt="" className="w-full h-full object-cover" />
+                              <button
+                                type="button"
+                                onClick={() => removeTimelinePhoto(stepIdx, pIdx)}
+                                className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center opacity-90 hover:bg-rose-600 cursor-pointer"
+                                title="ลบรูปนี้"
+                              >
+                                <X size={10} />
+                              </button>
+                            </div>
+                          ))}
+
+                          <label className="w-16 h-16 rounded-xl border-2 border-dashed border-indigo-300 hover:border-indigo-500 bg-indigo-50/50 flex flex-col items-center justify-center text-indigo-600 cursor-pointer transition-colors">
+                            {uploadingSlot === `timeline_${stepIdx}` ? (
+                              <Loader2 size={16} className="animate-spin" />
+                            ) : (
+                              <>
+                                <Plus size={16} />
+                                <span className="text-[9px] font-bold">เพิ่มรูป</span>
+                              </>
+                            )}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              onChange={(e) => handleUploadTimelinePhotos(e, stepIdx)}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* PDPA Consent + Status */}
