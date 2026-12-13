@@ -149,6 +149,7 @@ import CourseDataInspectorModal from './components/CourseDataInspectorModal';
 import AddressManagerModal from './components/AddressManagerModal';
 import CustomerTablePrintView from './components/CustomerTablePrintView';
 import CustomerProductsGalleryModal from './components/CustomerProductsGalleryModal';
+import CustomerReviewGalleryModal from './components/CustomerReviewGalleryModal';
 import StandardAddressForm from './components/StandardAddressForm';
 import {
   extractCustomerStandardAddress,
@@ -656,6 +657,7 @@ export default function App() {
   const [inspectorCourse, setInspectorCourse] = useState(null);
   const [selectedAccumCardCustomer, setSelectedAccumCardCustomer] = useState(null);
   const [selectedProductGalleryCustomer, setSelectedProductGalleryCustomer] = useState(null);
+  const [selectedReviewGalleryCustomer, setSelectedReviewGalleryCustomer] = useState(null);
   const [zoomedCustomerPhoto, setZoomedCustomerPhoto] = useState(null);
 
   const [bookingTicket, setBookingTicket] = useState(null);
@@ -10306,6 +10308,18 @@ const flexMessage = {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  setSelectedReviewGalleryCustomer(customer);
+                                }}
+                                className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition-all flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
+                                title="ดูรูปรีวิวและภาพก่อน-หลังของลูกค้ารายนี้"
+                              >
+                                <Camera size={12} className="text-amber-600" />
+                                <span>รีวิว</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
                                   setSelectedProductGalleryCustomer(customer);
                                 }}
                                 className="text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition-all flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
@@ -13984,6 +13998,17 @@ const flexMessage = {
           products={products}
           orders={orders}
           onClose={() => setSelectedProductGalleryCustomer(null)}
+        />
+      )}
+
+      {/* 🌟 หน้าต่างดูรูปรีวิวและภาพก่อน-หลังของลูกค้า 🌟 */}
+      {selectedReviewGalleryCustomer && (
+        <CustomerReviewGalleryModal
+          isOpen={Boolean(selectedReviewGalleryCustomer)}
+          customer={selectedReviewGalleryCustomer}
+          histories={histories}
+          onClose={() => setSelectedReviewGalleryCustomer(null)}
+          onGoToSkinReviews={() => setActiveTab('skin_reviews')}
         />
       )}
 
