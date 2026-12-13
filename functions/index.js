@@ -1362,12 +1362,18 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
       branchLabel = 'สาขาเฉวง • ละไม',
       notes = '',
       mode = 'full',
-      previousStyleName = ''
+      previousStyleName = '',
+      posterType = 'thankyou',
+      priceText = '',
+      promoText = '',
+      bgPrompt = ''
     } = req.body || {};
 
     const isRedesignOnly = mode === 'redesign_frame';
     const isOrganizeTimeline = mode === 'organize_timeline';
-    if (!isRedesignOnly && !isOrganizeTimeline && (!beforeImage || !afterImage)) {
+    const isMarketingPoster = mode === 'marketing_poster';
+    const isGeneratePosterBg = mode === 'generate_poster_bg';
+    if (!isRedesignOnly && !isOrganizeTimeline && !isMarketingPoster && !isGeneratePosterBg && (!beforeImage || !afterImage)) {
       return res.status(400).json({ ok: false, error: 'กรุณาระบุทั้งรูป Before และ After' });
     }
     if (isOrganizeTimeline && (!Array.isArray(images) || images.length < 2)) {
@@ -1396,6 +1402,20 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
     let beforePart = null;
     let afterPart = null;
     let batchItems = [];
+    if (isMarketingPoster) {
+      return res.status(200).json({
+        ok: true,
+        headline: String(parsed.headline || (posterType === 'promo' ? 'โปรโมชั่นพิเศษ' : 'ขอบคุณลูกค้า')).trim(),
+        subHeadline: String(parsed.subHeadline || (posterType === 'promo' ? 'สิทธิพิเศษสำหรับคุณ' : 'ที่เข้ามาใช้บริการ')).trim(),
+        programBadge: String(parsed.programBadge || courseName || 'โปรแกรมดูแลผิวหน้า').trim(),
+        checklistTitle: String(parsed.checklistTitle || courseName || 'จุดเด่นของโปรแกรม').trim(),
+        bullets: Array.isArray(parsed.bullets)
+          ? parsed.bullets.map((b) => String(b || '').trim()).filter(Boolean).slice(0, 4)
+          : [],
+        caption: String(parsed.caption || '').trim(),
+      });
+    }
+
     if (isOrganizeTimeline) {
       const sliced = images.slice(0, 16);
       batchItems = await Promise.all(
@@ -1411,7 +1431,7 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
           };
         })
       );
-    } else if (!isRedesignOnly) {
+    } else if (!isRedesignOnly && !isMarketingPoster && !isGeneratePosterBg) {
       [beforePart, afterPart] = await Promise.all([
         resolveImagePart(beforeImage),
         resolveImagePart(afterImage)
@@ -1424,6 +1444,58 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
     const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(500).json({ ok: false, error: 'ยังไม่ได้ตั้งค่า Gemini API Key ในระบบหลังบ้าน' });
+    }
+
+    // 🎨 โหมดวาดภาพพื้นหลังโปสเตอร์ด้วย Gemini Image Generation (ไม่ใส่ตัวอักษร เพื่อให้ระบบซ้อนฟอนต์ไทยคมชัด)
+    if (isGeneratePosterBg) {
+      const stylePrompt =
+        String(bgPrompt || '').trim() ||
+        'Luxury Thai botanical facial clinic promotional poster background, soft warm cream and ivory silk lighting, delicate golden rose gold curved accents, fresh white plumeria flowers and soft emerald green herbal leaves framing the corners, plenty of clean bright open space in the center for typography, photorealistic editorial beauty photography, NO TEXT, NO LETTERS, NO WATERMARK';
+
+      const imageModels = [
+        'gemini-2.5-flash-image',
+        'gemini-2.0-flash-exp-image-generation',
+        'gemini-2.0-flash-preview-image-generation',
+      ];
+      let generatedDataUrl = '';
+      let imgErr = null;
+      for (const mName of imageModels) {
+        try {
+          const genRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mName)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: stylePrompt }] }],
+                generationConfig: { responseModalities: ['TEXT', 'IMAGE'] }
+              })
+            }
+          );
+          const genJson = await genRes.json().catch(() => ({}));
+          if (!genRes.ok) {
+            throw new Error(`[${mName}] ${genJson?.error?.message || `HTTP ${genRes.status}`}`);
+          }
+          const respParts = genJson?.candidates?.[0]?.content?.parts || [];
+          const imgPart = respParts.find((p) => p?.inlineData?.data);
+          if (imgPart?.inlineData?.data) {
+            const mime = imgPart.inlineData.mimeType || 'image/png';
+            generatedDataUrl = `data:${mime};base64,${imgPart.inlineData.data}`;
+            break;
+          }
+        } catch (err) {
+          imgErr = err;
+          console.warn(`generate_poster_bg model ${mName} failed:`, err.message);
+        }
+      }
+
+      if (!generatedDataUrl) {
+        return res.status(200).json({
+          ok: false,
+          error: imgErr?.message || 'API Key ปัจจุบันยังไม่รองรับโหมดวาดภาพ (สามารถใช้พื้นหลังสตูดิโอในตัวหรืออัปโหลดรูปเองได้ทันที)'
+        });
+      }
+      return res.status(200).json({ ok: true, imageDataUrl: generatedDataUrl });
     }
 
     const frameSpecGuide = `ออกแบบกรอบการ์ดรีวิวเฉพาะเคส (frameDesign) ให้สวยงามระดับกราฟิกดีไซเนอร์คลินิกความงามพรีเมียม:
@@ -1477,7 +1549,36 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
 }`
       : '';
 
-    const prompt = isOrganizeTimeline
+    const marketingPosterPrompt = isMarketingPoster
+      ? `คุณคือครีเอทีฟและนักการตลาดคลินิกความงามมืออาชีพประจำ Iris Clinic (ไอริส คลินิก ดูแลผิวหน้าและสมุนไพร)
+โจทย์งานออกแบบ: ${posterType === 'promo' ? 'โปสเตอร์โปรโมชั่น / แนะนำคอร์สหรือผลิตภัณฑ์' : 'ภาพขอบคุณลูกค้าที่เข้ามาใช้บริการ'}
+- ชื่อโปรแกรม/คอร์ส/ครีม: ${courseName || 'โปรแกรมกดสิว & ดูแลผิวหน้า'}
+- ราคา/โปรโมชั่น (ถ้ามี): ${priceText || promoText || '-'}
+- สาขา: ${branchLabel || 'ไอริส คลินิก'}
+- รายละเอียดเพิ่มเติม: ${notes || '-'}
+
+จงคิดข้อความภาษาไทยสำหรับวางบนโปสเตอร์ให้สวยงาม กระชับ อ่านง่าย และปลอดภัยตามกฎหมายโฆษณาสถานพยาบาล (ห้ามโอ้อวด หายขาด 100% / ขาวทันที / การันตีผล):
+1. headline: หัวข้อใหญ่ด้านบน (เช่น "ขอบคุณลูกค้า" สำหรับภาพขอบคุณ หรือหัวข้อโปรสั้นๆ ไม่เกิน 20 ตัวอักษรสำหรับโปสเตอร์โปรโมชั่น)
+2. subHeadline: ข้อความรองบนป้ายทอง (เช่น "ที่เข้ามาใช้บริการ" หรือ "โปรโมชั่นพิเศษเฉพาะเดือนนี้")
+3. programBadge: ชื่อโปรแกรม/สินค้าแบบกระชับบนป้ายทอง (ไม่เกิน 26 ตัวอักษร)
+4. checklistTitle: หัวข้อกล่องจุดเด่น (เช่น ชื่อโปรแกรม หรือ "สิ่งที่คุณจะได้รับ")
+5. bullets: จุดเด่น 4 ข้อสั้นๆ กระชับ น่าสนใจ (ข้อละ 18-38 ตัวอักษร เหมาะวางในกล่องเช็กลิสต์ 2 บรรทัด)
+6. caption: แคปชั่นพร้อมโพสต์ลง Facebook / LINE OA ความยาวพอดีๆ อ่านเป็นธรรมชาติ พร้อมอีโมจิและแฮชแท็ก #IrisClinic #ไอริสคลินิก
+
+ส่งกลับเป็น JSON โครงสร้างนี้เท่านั้น:
+{
+  "headline": "...",
+  "subHeadline": "...",
+  "programBadge": "...",
+  "checklistTitle": "...",
+  "bullets": ["...", "...", "...", "..."],
+  "caption": "..."
+}`
+      : '';
+
+    const prompt = isMarketingPoster
+      ? marketingPosterPrompt
+      : isOrganizeTimeline
       ? organizeTimelinePrompt
       : isRedesignOnly
       ? `คุณคือกราฟิกดีไซเนอร์มืออาชีพประจำ Iris Clinic (คลินิกความงาม)
@@ -1568,7 +1669,9 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
       console.warn('ListModels warning:', listErr.message);
     }
 
-    const parts = isOrganizeTimeline
+    const parts = isMarketingPoster
+      ? [{ text: prompt }]
+      : isOrganizeTimeline
       ? [
           { text: prompt },
           ...batchItems.flatMap((b) => [
@@ -1670,6 +1773,20 @@ exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
         }
       };
     };
+
+    if (isMarketingPoster) {
+      return res.status(200).json({
+        ok: true,
+        headline: String(parsed.headline || (posterType === 'promo' ? 'โปรโมชั่นพิเศษ' : 'ขอบคุณลูกค้า')).trim(),
+        subHeadline: String(parsed.subHeadline || (posterType === 'promo' ? 'สิทธิพิเศษสำหรับคุณ' : 'ที่เข้ามาใช้บริการ')).trim(),
+        programBadge: String(parsed.programBadge || courseName || 'โปรแกรมดูแลผิวหน้า').trim(),
+        checklistTitle: String(parsed.checklistTitle || courseName || 'จุดเด่นของโปรแกรม').trim(),
+        bullets: Array.isArray(parsed.bullets)
+          ? parsed.bullets.map((b) => String(b || '').trim()).filter(Boolean).slice(0, 4)
+          : [],
+        caption: String(parsed.caption || '').trim(),
+      });
+    }
 
     if (isOrganizeTimeline) {
       const validCats = ['acne', 'melasma', 'brightening', 'mole', 'ipl', 'cream', 'other'];

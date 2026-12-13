@@ -173,6 +173,7 @@ const RoomManagementBoard = lazy(() => import('./components/RoomManagementBoard'
 const MoleRemovalSystem = lazy(() => import('./components/MoleRemovalSystem'));
 const SkinReviewManager = lazy(() => import('./components/SkinReviewManager'));
 const KnowledgeArticleManager = lazy(() => import('./components/KnowledgeArticleManager'));
+const MarketingPosterStudio = lazy(() => import('./components/MarketingPosterStudio'));
 const CalendarBookingDashboard = lazy(() => import('./components/CalendarBookingDashboard'));
 const SettingsPage = lazy(() => import('./components/SettingsPage'));
 import DailySalesBannerChart from './components/DailySalesBannerChart';
@@ -7860,6 +7861,7 @@ const flexMessage = {
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="mole_removal" icon={Sparkles} label="ระบบจี้ไฝ" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="skin_reviews" icon={Camera} label="รีวิวผิวหน้า" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="articles" icon={BookOpen} label="บทความความรู้" />
+          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="poster_studio" icon={Sparkles} label="สตูดิโอโปสเตอร์ AI" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="histories" icon={HistoryIcon} label="ประวัติบริการ" />
           {globalRole === 'owner' && (
              <>
@@ -7876,7 +7878,7 @@ const flexMessage = {
         <header className="hidden lg:flex h-20 bg-white/80 backdrop-blur-md border-b border-gray-200 items-center justify-between px-8 z-30 sticky top-0 shrink-0 shadow-sm print:hidden">
           <div className="flex items-center">
             <h1 className="text-lg lg:text-2xl font-black text-gray-800 tracking-tight flex items-center">
-              {activeTab === 'dashboard' && 'แดชบอร์ดสรุปผล'}{activeTab === 'promotions' && 'จัดการโปรโมชั่น'}{activeTab === 'pos' && 'ระบบ POS (จุดขาย)'}{activeTab === 'bookings' && 'ตารางนัดหมาย (คิว)'}{activeTab === 'orders' && 'คำสั่งซื้อ / อนุมัติคอร์ส'}{activeTab === 'masterCourses' && 'รายการคอร์สโปรโมชั่น'}{activeTab === 'products' && 'คลังสินค้า'}{activeTab === 'courses' && 'จัดการใบคอร์สลูกค้า'}{activeTab === 'customers' && 'ระบบฐานลูกค้า'}{activeTab === 'mole_removal' && 'ระบบจี้ไฝ'}{activeTab === 'skin_reviews' && 'คลังรีวิวผิวหน้า Before & After'}{activeTab === 'articles' && 'คลังบทความความรู้ดูแลผิว'}{activeTab === 'histories' && 'ประวัติการใช้บริการ'}{activeTab === 'employees' && 'ระบบพนักงาน'}{activeTab === 'financials' && 'บัญชีการเงิน'}{activeTab === 'settings' && 'การตั้งค่าระบบ'}{activeTab === 'gamification' && 'กิจกรรมแจกรางวัล'}{activeTab === 'calendar_dashboard' && 'ปฏิทินวันหยุดและคิวจอง'}
+              {activeTab === 'dashboard' && 'แดชบอร์ดสรุปผล'}{activeTab === 'promotions' && 'จัดการโปรโมชั่น'}{activeTab === 'pos' && 'ระบบ POS (จุดขาย)'}{activeTab === 'bookings' && 'ตารางนัดหมาย (คิว)'}{activeTab === 'orders' && 'คำสั่งซื้อ / อนุมัติคอร์ส'}{activeTab === 'masterCourses' && 'รายการคอร์สโปรโมชั่น'}{activeTab === 'products' && 'คลังสินค้า'}{activeTab === 'courses' && 'จัดการใบคอร์สลูกค้า'}{activeTab === 'customers' && 'ระบบฐานลูกค้า'}{activeTab === 'mole_removal' && 'ระบบจี้ไฝ'}{activeTab === 'skin_reviews' && 'คลังรีวิวผิวหน้า Before & After'}{activeTab === 'articles' && 'คลังบทความความรู้ดูแลผิว'}{activeTab === 'poster_studio' && 'สตูดิโอทำภาพขอบคุณลูกค้า & โปสเตอร์ AI'}{activeTab === 'histories' && 'ประวัติการใช้บริการ'}{activeTab === 'employees' && 'ระบบพนักงาน'}{activeTab === 'financials' && 'บัญชีการเงิน'}{activeTab === 'settings' && 'การตั้งค่าระบบ'}{activeTab === 'gamification' && 'กิจกรรมแจกรางวัล'}{activeTab === 'calendar_dashboard' && 'ปฏิทินวันหยุดและคิวจอง'}
             </h1>
           </div>
           <div className="flex items-center space-x-2 sm:space-x-4 relative">
@@ -10515,6 +10517,16 @@ const flexMessage = {
               <KnowledgeArticleManager
                   customers={customers}
                   activeStaff={activeStaff}
+                  showToast={showToast}
+              />
+          )}
+
+          {activeTab === 'poster_studio' && (
+              <MarketingPosterStudio
+                  masterCourses={masterCourses}
+                  products={products}
+                  branches={branches}
+                  globalBranch={globalBranch}
                   showToast={showToast}
               />
           )}
@@ -15554,6 +15566,7 @@ const flexMessage = {
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="customers" icon={Users} label="ฐานลูกค้า" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="skin_reviews" icon={Camera} label="รีวิวผิวหน้า" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="articles" icon={BookOpen} label="บทความความรู้" />
+                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="poster_studio" icon={Sparkles} label="สตูดิโอโปสเตอร์ AI" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="histories" icon={HistoryIcon} label="ประวัติบริการ" />
                   {globalRole === 'owner' && (
                      <>
