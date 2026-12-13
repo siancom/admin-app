@@ -295,8 +295,8 @@ export default function SalesHistoryModal({
                 const expectedCash = (todaySalesBreakdown?.cash || 0) + (Number(String(eodData?.floatCash).replace(/,/g, '')) || 0);
                 const shopeeSales = todaySalesBreakdown?.online || 0;
                 const pureCodSales = Math.max(0, (todaySalesBreakdown?.cod || 0) - shopeeSales);
-                const nonCashSales = (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
-                const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
+                const nonCashSales = (todaySalesBreakdown?.transfer || 0) + shopeeSales;
+                const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + shopeeSales;
                 
                 const floatCashNum = Number(String(eodData?.floatCash).replace(/,/g, '')) || 0;
                 const expectedDeposit = (todaySalesBreakdown?.cash || 0) + nonCashSales;
@@ -320,6 +320,11 @@ export default function SalesHistoryModal({
                             {shopeeSales > 0 && (
                               <span className="text-[10px] text-orange-700 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-full font-bold">
                                 รวม Shopee ฿{shopeeSales.toLocaleString()}
+                              </span>
+                            )}
+                            {pureCodSales > 0 && (
+                              <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-bold">
+                                ยอดค้าง/COD ฿{pureCodSales.toLocaleString()} (ไม่รวมยอดขาย)
                               </span>
                             )}
                             {todaySalesBreakdown?.credit > 0 && (

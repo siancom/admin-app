@@ -2348,9 +2348,8 @@ export default function POSSystem({
       if (dayEod && dayEod.id) {
         const cashSales = parseNumber(dayEod.cashSales || 0);
         const transferSales = parseNumber(dayEod.transferSales || 0);
-        const creditSales = parseNumber(dayEod.creditSales || 0);
-        const codSales = parseNumber(dayEod.codSales || 0);
-        const nonCashSales = transferSales + creditSales + codSales;
+        const onlineSales = parseNumber(dayEod.onlineSales || 0);
+        const nonCashSales = transferSales + onlineSales;
 
         const newExpectedCash = cashSales + numVal;
         const newExpectedTotalSys = newExpectedCash + nonCashSales;
@@ -3160,14 +3159,15 @@ export default function POSSystem({
       if (hDate === today && !h.isCancelled && status !== 'ยกเลิก' && (!globalBranch || normalizeBranchName(hBranch) === normalizeBranchName(globalBranch))) {
         const amt = parseNumber(getFuzzyKey(h, ["ยอดเงิน", "ยอดจัดซื้อ", "ยอดสินค้า", "ยอด", "col_19"]));
         if ((type.includes('ซื้อสินค้า') || type.includes('ซื้อคอร์ส')) && !type.includes('PO')) {
-            // 🌟 หักยอดเครดิตที่ใช้เบิกสินค้าออก ไม่นับรวมในยอดขายรายวัน (เนื่องจากบันทึกรับรู้รายได้ไปแล้วตอนเปิดคอร์ส)
+            // 🌟 หักยอดเครดิตและยอดค้างชำระออก ไม่นับรวมในยอดขายรายวัน
             let creditPaid = parseNumber(h.creditPaidAmount || 0);
             if (!creditPaid && h["หมายเหตุ"]) {
               const match = String(h["หมายเหตุ"]).match(/ชำระด้วยเครดิต\s*฿?([\d,.]+)/);
               if (match) creditPaid = parseNumber(match[1]);
             }
+            const pendingAmt = parseNumber(h.pendingAmount || h.unpaidAmount || h["ยอดค้างชำระ"] || h.splitPayment?.cod || 0);
             const isFullyCreditPaid = h.isCreditPaid === true || h.isCreditPaid === 'true' || (creditPaid >= amt && amt > 0);
-            const netAmt = isFullyCreditPaid ? 0 : Math.max(0, amt - creditPaid);
+            const netAmt = isFullyCreditPaid ? 0 : Math.max(0, amt - creditPaid - pendingAmt);
             return sum + netAmt;
         }
       }
@@ -3275,34 +3275,39 @@ export default function POSSystem({
               });
             }
          } else {
-            if (paymentStr.includes('เงินสด:')) {
-               const match = paymentStr.match(/เงินสด:\s*([\d.]+)/);
-               if (match) cash += parseFloat(match[1]);
-            }
-            if (paymentStr.includes('โอนเงิน:')) {
-               const match = paymentStr.match(/โอนเงิน:\s*([\d.]+)/);
-               if (match) {
-                 tAmt = parseFloat(match[1]);
-                 transfer += tAmt;
+            const isCompositePayment = paymentStr.includes(':');
+            if (isCompositePayment) {
+               if (paymentStr.includes('เงินสด:')) {
+                  const match = paymentStr.match(/เงินสด:\s*([\d,.]+)/);
+                  if (match) cash += parseNumber(match[1]);
                }
-            }
-            if (paymentStr.includes('ค้าง\/COD:')) {
-               const match = paymentStr.match(/ค้าง\/COD:\s*([\d.]+)/);
-               if (match) currentCod += parseFloat(match[1]);
-            }
-            if (paymentStr === 'เงินสด') cash += resolvedOrderPrice;
-            if (paymentStr === 'โอนเงิน' || paymentStr === 'promptpay' || paymentStr === 'omise' || paymentStr.startsWith('omise_')) {
-               tAmt = resolvedOrderPrice;
-               transfer += tAmt;
-            }
-            if (
-              paymentStr === 'ค้าง/COD' ||
-              paymentStr.includes('ปลายทาง') ||
-              paymentStr.toUpperCase().includes('COD') ||
-              o.isCod ||
-              o.paymentGateway === 'cod'
-            ) {
-               currentCod += resolvedOrderPrice;
+               if (paymentStr.includes('โอนเงิน:')) {
+                  const match = paymentStr.match(/โอนเงิน:\s*([\d,.]+)/);
+                  if (match) {
+                    tAmt = parseNumber(match[1]);
+                    transfer += tAmt;
+                  }
+               }
+               if (paymentStr.includes('ค้าง/COD:')) {
+                  const match = paymentStr.match(/ค้าง\/COD:\s*([\d,.]+)/);
+                  if (match) currentCod += parseNumber(match[1]);
+               } else if (o.splitPayment?.cod > 0 || o.pendingAmount > 0 || o.unpaidAmount > 0) {
+                  currentCod += parseNumber(o.splitPayment?.cod || o.pendingAmount || o.unpaidAmount || 0);
+               }
+            } else {
+               if (paymentStr === 'เงินสด') cash += resolvedOrderPrice;
+               else if (paymentStr === 'โอนเงิน' || paymentStr === 'promptpay' || paymentStr === 'omise' || paymentStr.startsWith('omise_')) {
+                  tAmt = resolvedOrderPrice;
+                  transfer += tAmt;
+               } else if (
+                 paymentStr === 'ค้าง/COD' ||
+                 paymentStr.includes('ปลายทาง') ||
+                 paymentStr.toUpperCase().includes('COD') ||
+                 o.isCod ||
+                 o.paymentGateway === 'cod'
+               ) {
+                  currentCod += resolvedOrderPrice;
+               }
             }
             
             if (currentCod > 0) {
@@ -3338,9 +3343,10 @@ export default function POSSystem({
          }
          
          let orderTotal = isShopeeOrder ? shopeeAmt : resolvedOrderPrice;
-         // 🌟 หักยอดเครดิตที่ใช้ในบิลนี้ เพื่อไม่นับรวมเป็นยอดขายสินค้า/คอร์สรายวัน (ตัดสต็อก แต่ไม่เพิ่มยอดขายรายวัน)
+         // 🌟 หักยอดเครดิตและยอดค้างชำระ/COD ออก ไม่นับรวมเป็นยอดขายสินค้า/คอร์สรายวัน (จะนับเป็นรายได้เมื่อลูกค้าชำระเงินจริง)
          const orderCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
-         const nonCreditOrderTotal = o.price !== undefined ? Math.max(0, orderTotal - (o.isCreditPaid ? orderTotal : 0)) : Math.max(0, orderTotal - orderCredit);
+         const baseAfterCredit = o.price !== undefined ? Math.max(0, orderTotal - (o.isCreditPaid ? orderTotal : 0)) : Math.max(0, orderTotal - orderCredit);
+         const nonCreditOrderTotal = isShopeeOrder ? baseAfterCredit : Math.max(0, baseAfterCredit - currentCod);
 
          let pSum = 0;
          let cSum = 0;
@@ -3418,9 +3424,9 @@ export default function POSSystem({
     return { cash, transfer, totalTransferTip, cod, credit, transferDetails, pendingDetails, shopeeDetails, allSalesDetails, productSalesAmt, courseSalesAmt, manualSalesAmt, online };
   }, [orders, histories, globalBranch, posFilterDate]);
 
-  // 🌟 คำนวณยอดขายรวมจริงวันนี้ (สด + โอน + COD ไม่รวมเครดิต) และจำนวนบิลสำหรับแถบแสดงยอดขาย
+  // 🌟 คำนวณยอดขายรวมจริงวันนี้ (สด + โอน + Shopee สุทธิ ไม่รวมยอดค้างชำระ/COD และไม่รวมเบิกเครดิต)
   const totalTodayRevenue = useMemo(() => {
-    const fromBreakdown = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.cod || 0);
+    const fromBreakdown = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.online || 0);
     return fromBreakdown > 0 ? fromBreakdown : (todaySales || 0);
   }, [todaySalesBreakdown, todaySales]);
 
@@ -3492,7 +3498,26 @@ export default function POSSystem({
               : parseNumber(o.price ?? o.totalPrice ?? 0);
             const orderCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
             if (o.isCreditPaid || o.isCreditRequisition) return sum;
-            return sum + (o.price !== undefined ? rawOrdPrice : Math.max(0, rawOrdPrice - orderCredit));
+            // 🌟 หักยอดค้างชำระ/COD ออก ไม่นับรวมในยอดขายสะสมรายเดือน (จะนับเมื่อลูกค้าชำระเงินจริง)
+            let orderPendingCod = 0;
+            if (!isShopeeOrder) {
+              if (paymentStr.includes('ค้าง/COD:')) {
+                const match = paymentStr.match(/ค้าง\/COD:\s*([\d.]+)/);
+                if (match) orderPendingCod = parseFloat(match[1]) || 0;
+              } else if (
+                paymentStr === 'ค้าง/COD' ||
+                paymentStr.includes('ปลายทาง') ||
+                paymentStr.toUpperCase().includes('COD') ||
+                o.isCod ||
+                o.paymentGateway === 'cod'
+              ) {
+                orderPendingCod = rawOrdPrice;
+              } else {
+                orderPendingCod = parseNumber(o.splitPayment?.cod || o.pendingAmount || o.unpaidAmount || 0);
+              }
+            }
+            const baseAfterCredit = o.price !== undefined ? rawOrdPrice : Math.max(0, rawOrdPrice - orderCredit);
+            return sum + Math.max(0, baseAfterCredit - orderPendingCod);
          }
       }
       return sum;
@@ -5804,7 +5829,7 @@ export default function POSSystem({
       const floatCashNum = parseNumber(eodData.floatCash) || 0;
       const expectedCash = safeNum(eodBreakdown.cash) + floatCashNum;
       const pureCodSales = Math.max(0, safeNum(eodBreakdown.cod) - safeNum(eodBreakdown.online));
-      const nonCashSales = safeNum(eodBreakdown.transfer) + safeNum(eodBreakdown.cod);
+      const nonCashSales = safeNum(eodBreakdown.transfer) + safeNum(eodBreakdown.online);
 
       // มาตรฐานแบบที่ 1: ส่งยอดเงินสดเต็มจำนวน + คงเงินทอนตั้งต้นเท่าเดิมทุกวัน (ไม่ปัดเศษหลักร้อย)
       const expectedRemitAmount = safeNum(eodBreakdown.cash);
@@ -5826,7 +5851,7 @@ export default function POSSystem({
         posFilterDateObj.setFullYear(Number(y), Number(m) - 1, Number(d));
       }
       const todayForFilter = posFilterDateObj.toLocaleDateString('th-TH');
-      const computedTotalSales = safeNum(eodBreakdown.cash) + safeNum(eodBreakdown.transfer) + safeNum(eodBreakdown.cod);
+      const computedTotalSales = safeNum(eodBreakdown.cash) + safeNum(eodBreakdown.transfer) + safeNum(eodBreakdown.online);
       const submittedByName =
         eodData.submittedBy === 'owner'
           ? 'เจ้าของร้าน'
@@ -12775,7 +12800,7 @@ export default function POSSystem({
                 {(() => {
                   const floatCashNum = parseNumber(eodData.floatCash) || 0;
                   const expectedCash = (eodBreakdown.cash || 0) + floatCashNum;
-                  const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
+                  const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.online || 0);
 
                   // มาตรฐานแบบที่ 1: ส่งเงินสดเต็มจำนวน + คงเงินทอนตั้งต้นเท่าเดิม
                   const expectedRemitAmount = eodBreakdown.cash || 0;
@@ -12923,10 +12948,13 @@ export default function POSSystem({
             {eodTab === 'cod' && Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0)) > 0 && (
               <div className="space-y-4 animate-in fade-in zoom-in-95 duration-200">
                 <div className="bg-rose-50 p-4 rounded-xl border border-rose-100 flex flex-col">
-                  <div className="flex justify-between text-base mb-2">
-                    <span className="text-rose-700 font-bold">ยอดค้างชำระ / COD</span>
+                  <div className="flex justify-between text-base mb-1.5">
+                    <span className="text-rose-700 font-bold">ยอดค้างชำระ / COD (ไม่รวมยอดขาย)</span>
                     <span className="font-black text-rose-700 text-lg">฿{Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0)).toLocaleString()}</span>
                   </div>
+                  <p className="text-xs text-rose-600/90 mb-2 leading-relaxed">
+                    * ยอดค้างชำระและ COD จะแยกบันทึกไว้ติดตามหนี้ ไม่นำมารวมเป็นยอดขายรายวันหรือยอดนำฝาก จนกว่าลูกค้าจะชำระเงินจริง
+                  </p>
                   {eodBreakdown.pendingDetails && eodBreakdown.pendingDetails.filter(p => p.channel !== 'Shopee').length > 0 && (
                     <div className="mt-2 pt-2 border-t border-rose-200">
                       <div className="text-[10px] font-bold text-rose-500 mb-2">รายการยอดค้าง:</div>
@@ -12950,13 +12978,13 @@ export default function POSSystem({
 
             {eodTab === 'confirm' && (() => {
               const pureCodSales = Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0));
-              const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
+              const nonCashSales = (eodBreakdown.transfer || 0) + (eodBreakdown.online || 0);
               const expectedRemitAmount = eodBreakdown.cash || 0;
               const hasActualInput = eodData.actualCash !== '' && eodData.actualCash !== null && eodData.actualCash !== undefined;
               const actualRemittedCash = parseNumber(eodData.actualCash) || 0;
               const displayCashAmount = hasActualInput ? actualRemittedCash : expectedRemitAmount;
               const totalTheoreticalDeposit = displayCashAmount + nonCashSales;
-              const totalDayRevenueWithShopee = (eodBreakdown.cash || 0) + (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
+              const totalDayRevenueWithShopee = (eodBreakdown.cash || 0) + (eodBreakdown.transfer || 0) + (eodBreakdown.online || 0);
 
               return (
               <div className="space-y-4 animate-in fade-in zoom-in-95 duration-200">
@@ -12979,9 +13007,9 @@ export default function POSSystem({
                       </div>
                     )}
                     {pureCodSales > 0 && (
-                      <div className="flex justify-between items-center text-sm">
-                        <span className="text-indigo-100">ยอดค้าง (COD):</span>
-                        <span className="font-bold text-amber-200">฿{pureCodSales.toLocaleString()}</span>
+                      <div className="flex justify-between items-center text-xs text-amber-200">
+                        <span>ยอดค้างชำระ / COD (ไม่รวมยอดขาย):</span>
+                        <span className="font-bold">฿{pureCodSales.toLocaleString()}</span>
                       </div>
                     )}
                     {eodBreakdown.credit > 0 && (
@@ -13181,14 +13209,14 @@ export default function POSSystem({
                          </tr>
                        )}
                        {Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0)) > 0 && (
-                         <tr>
-                           <td className="border border-slate-300 p-3">ยอดค้างชำระ / COD</td>
+                         <tr className="text-slate-600 text-sm">
+                           <td className="border border-slate-300 p-3 italic">ยอดค้างชำระ / COD (ไม่รวมยอดขาย)</td>
                            <td className="border border-slate-300 p-3 text-right font-bold text-rose-600">฿{Math.max(0, (eodBreakdown.cod || 0) - (eodBreakdown.online || 0)).toLocaleString()}</td>
                          </tr>
                        )}
                        <tr className="bg-slate-50 font-bold text-lg">
                          <td className="border border-slate-300 p-3 text-right">รวมยอดขายสุทธิทั้งหมด</td>
-                         <td className="border border-slate-300 p-3 text-right text-indigo-700">฿{(eodBreakdown.cash + eodBreakdown.transfer + eodBreakdown.cod).toLocaleString()}</td>
+                         <td className="border border-slate-300 p-3 text-right text-indigo-700">฿{((eodBreakdown.cash || 0) + (eodBreakdown.transfer || 0) + (eodBreakdown.online || 0)).toLocaleString()}</td>
                        </tr>
                        {eodBreakdown.credit > 0 && (
                          <tr className="text-slate-600 text-sm">
@@ -13217,7 +13245,7 @@ export default function POSSystem({
                          const hasActual = eodData.actualCash !== '' && eodData.actualCash !== null && eodData.actualCash !== undefined;
                          const remitCash = hasActual ? (parseNumber(eodData.actualCash) || 0) : (eodBreakdown.cash || 0);
                          const actualInDrawer = remitCash + floatNum;
-                         const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.cod || 0);
+                         const nonCash = (eodBreakdown.transfer || 0) + (eodBreakdown.online || 0);
                          const totalSystem = actualInDrawer + nonCash;
                          const totalDepositAmt = remitCash + nonCash;
                          return (

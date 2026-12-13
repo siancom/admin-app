@@ -163,14 +163,46 @@ export const isOrderCompletedForRevenue = (o) => {
   );
 };
 
+export const getOrderPendingCodAmount = (o) => {
+  if (!o || isShopeeOrder(o)) return 0;
+  const rawPrice = parseNumber(o?.price ?? o?.total ?? o?.totalPrice ?? o?.netPrice ?? 0);
+  const splitCod = parseNumber(o?.splitPayment?.cod ?? o?.pendingAmount ?? o?.unpaidAmount ?? 0);
+  if (splitCod > 0) return splitCod;
+  const methodStr = String(o?.paymentMethod || o?.method || o?.paymentType || '').trim();
+  if (methodStr.includes(':')) {
+    let parsedCod = 0;
+    methodStr.split(',').forEach((part) => {
+      const t = part.trim();
+      if (t.includes('COD') || t.includes('ค้าง')) {
+        parsedCod += parseNumber(t.replace(/[^0-9.]/g, ''));
+      }
+    });
+    if (parsedCod > 0) return parsedCod;
+  } else {
+    const lower = methodStr.toLowerCase();
+    if (
+      lower === 'cod' ||
+      lower.includes('ค้าง') ||
+      lower.includes('ปลายทาง') ||
+      lower.includes('cod') ||
+      o.isCod ||
+      o.paymentGateway === 'cod'
+    ) {
+      return rawPrice;
+    }
+  }
+  return 0;
+};
+
 export const getEffectiveOrderPrice = (o) => {
   if (isShopeeOrder(o) && o?.shopeeNetReceived !== undefined && o?.shopeeNetReceived !== '') {
     return parseNumber(o.shopeeNetReceived);
   }
   const rawPrice = parseNumber(o?.price ?? o?.total ?? o?.totalPrice ?? o?.netPrice ?? 0);
   const creditPaid = parseNumber(o?.splitPayment?.credit || o?.creditPaidAmount || 0);
-  if (creditPaid >= rawPrice && rawPrice > 0) return 0;
-  return Math.max(0, rawPrice - creditPaid);
+  const pendingCod = getOrderPendingCodAmount(o);
+  if (creditPaid + pendingCod >= rawPrice && rawPrice > 0) return 0;
+  return Math.max(0, rawPrice - creditPaid - pendingCod);
 };
 
 export const parsePaymentBreakdown = (o) => {
@@ -180,6 +212,7 @@ export const parsePaymentBreakdown = (o) => {
   let shopee = 0;
   let other = 0;
   const price = getEffectiveOrderPrice(o);
+  const pendingCod = getOrderPendingCodAmount(o);
   const isShopee = isShopeeOrder(o);
   if (isShopee) {
     shopee = price;
@@ -203,6 +236,7 @@ export const parsePaymentBreakdown = (o) => {
         other += parseNumber(trimmed.replace(/[^0-9.]/g, ''));
       }
     });
+    if (cod === 0 && pendingCod > 0) cod = pendingCod;
   } else {
     const lower = methodStr.toLowerCase();
     if (isShopee) {
@@ -211,8 +245,8 @@ export const parsePaymentBreakdown = (o) => {
       cash = price;
     } else if (lower === 'transfer' || lower.includes('โอน') || lower.includes('promptpay') || lower.includes('qr')) {
       transfer = price;
-    } else if (lower.includes('cod') || lower.includes('ค้าง')) {
-      cod = price;
+    } else if (lower.includes('cod') || lower.includes('ค้าง') || lower.includes('ปลายทาง') || o?.isCod || o?.paymentGateway === 'cod') {
+      cod = pendingCod;
     } else {
       // Default clinic checkout without explicit label is Bank/QR transfer
       transfer = price;
@@ -344,8 +378,12 @@ export default function DailySalesBannerChart({
       const manualTransfer = parseNumber(ds.manualTransfer || 0);
       const diff = parseNumber(ds.difference || 0);
       const extra = manualTransfer + diff;
-      const tSales = parseNumber(ds.totalSales);
-      const baseSales = tSales > 0 ? tSales : (parseNumber(ds.cashSales) + parseNumber(ds.transferSales) + manualTransfer);
+      const rawCod = parseNumber(ds.codSales || 0);
+      const sumPaidChannels = parseNumber(ds.cashSales) + parseNumber(ds.transferSales) + parseNumber(ds.onlineSales || 0);
+      const rawTotal = parseNumber(ds.totalSales);
+      // หัก codSales ออกหากใบส่งยอดเก่าเคยรวมยอดค้างชำระไว้ใน totalSales
+      const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
+      const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
       const dayEod = Math.max(0, baseSales + diff);
       
       eodByDate[dateIso] = {
@@ -482,10 +520,13 @@ export default function DailySalesBannerChart({
       }
       const dateIso = extractIsoDate(ds.date) || extractIsoDate(ds.createdAt);
       if (dateIso && dateIso.startsWith(currentMonthPrefix) && dateIso <= todayIso) {
-        const tSales = parseNumber(ds.totalSales);
+        const rawCod = parseNumber(ds.codSales || 0);
+        const sumPaidChannels = parseNumber(ds.cashSales) + parseNumber(ds.transferSales) + parseNumber(ds.onlineSales || 0);
+        const rawTotal = parseNumber(ds.totalSales);
+        const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
         const manualTransfer = parseNumber(ds.manualTransfer || 0);
         const diff = parseNumber(ds.difference || 0);
-        const baseSales = tSales > 0 ? tSales : (parseNumber(ds.cashSales) + parseNumber(ds.transferSales) + manualTransfer);
+        const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
         const dayEod = Math.max(0, baseSales + diff);
         mtdEodSum += dayEod;
         mtdDepositSum += parseNumber(ds.totalDeposit || 0);

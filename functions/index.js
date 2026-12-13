@@ -233,6 +233,315 @@ exports.ishipProxy = functions.region('asia-southeast1').https.onRequest(async (
   }
 });
 
+// 📱 SMS-KUB API Proxy — ส่ง SMS ลิงก์ตั๋วจองอัตโนมัติ & เช็คเครดิต/รายชื่อผู้ส่ง (Sender Name)
+exports.smsKubProxy = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    return res.status(204).send('');
+  }
+
+  try {
+    const db = getFirestore('iris-care');
+    const smsDocRef = db.collection('app_settings').doc('sms');
+    const smsSnap = await smsDocRef.get();
+    const smsCfg = smsSnap.exists ? (smsSnap.data() || {}) : {};
+
+    const body = (req.body && typeof req.body === 'object') ? req.body : {};
+    const subPath = String(req.path || req.query.action || body.action || '').replace(/^\/+|\/+$/g, '');
+    const action = req.method === 'GET' ? (subPath || 'status') : (subPath || (body.to ? 'send' : 'status'));
+    const provider = String(body.provider || smsCfg.provider || 'sms-kub').trim().toLowerCase();
+
+    // =========================================================================
+    // 📱 MODE A: TRACCAR SMS GATEWAY (ส่ง SMS อัตโนมัติผ่านซิมมือถือ Android ของร้าน)
+    // =========================================================================
+    if (provider === 'traccar') {
+      const traccarUrl = String(body.traccarUrl || smsCfg.traccarUrl || 'https://www.traccar.org/sms/').trim();
+      const traccarToken = String(body.traccarToken || smsCfg.traccarToken || '').trim();
+      const rawSlot = body.traccarSlot !== undefined ? body.traccarSlot : smsCfg.traccarSlot;
+      const traccarSlot = (rawSlot === 0 || rawSlot === 1 || rawSlot === '0' || rawSlot === '1') ? Number(rawSlot) : null;
+
+      if (action === 'status' || action === 'balance') {
+        if (!traccarToken) {
+          return res.status(200).json({
+            ok: false,
+            provider: 'traccar',
+            error: 'ยังไม่ได้วาง Cloud API Key จากแอป Traccar SMS Gateway ในหน้าตั้งค่า'
+          });
+        }
+        return res.status(200).json({
+          ok: true,
+          provider: 'traccar',
+          activeSender: 'ซิมมือถือร้าน (Traccar)',
+          enabled: smsCfg.enabled !== false,
+          balance: null
+        });
+      }
+
+      if (action === 'send') {
+        if (smsCfg.enabled === false && !body.forceTest) {
+          return res.status(200).json({
+            ok: false,
+            skipped: true,
+            error: 'ระบบส่ง SMS อัตโนมัติถูกปิดใช้งานอยู่ในหน้าตั้งค่า'
+          });
+        }
+        if (!traccarToken) {
+          return res.status(400).json({
+            ok: false,
+            error: 'ยังไม่ได้ตั้งค่า Cloud API Key ของ Traccar SMS Gateway ในหน้าตั้งค่าระบบ'
+          });
+        }
+
+        let rawPhone = String(body.to || body.phone || '').replace(/\D/g, '');
+        if (rawPhone.startsWith('66') && rawPhone.length === 11) {
+          rawPhone = '0' + rawPhone.slice(2);
+        }
+        if (!/^0[1-9]\d{7,8}$/.test(rawPhone)) {
+          return res.status(400).json({
+            ok: false,
+            error: `เบอร์โทรศัพท์ปลายทางไม่ถูกต้อง (${body.to || '-'})`
+          });
+        }
+
+        const message = String(body.message || '').trim();
+        if (!message) {
+          return res.status(400).json({ ok: false, error: 'กรุณาระบุข้อความ SMS ที่ต้องการส่ง' });
+        }
+
+        const payload = { to: rawPhone, message };
+        if (traccarSlot !== null) payload.slot = traccarSlot;
+
+        const traccarRes = await fetch(traccarUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': traccarToken
+          },
+          body: JSON.stringify(payload)
+        });
+
+        const respText = await traccarRes.text().catch(() => '');
+        if (!traccarRes.ok) {
+          return res.status(200).json({
+            ok: false,
+            provider: 'traccar',
+            error: `ส่งผ่าน Traccar ไม่สำเร็จ (HTTP ${traccarRes.status}): ${respText || 'ตรวจสอบ Cloud API Key และอินเทอร์เน็ตมือถือร้าน'}`
+          });
+        }
+
+        if (body.bookingId) {
+          await db.collection('bookings').doc(String(body.bookingId)).set({
+            smsSent: true,
+            smsSentAt: new Date().toISOString(),
+            smsSender: 'Traccar-SIM',
+            smsProvider: 'traccar'
+          }, { merge: true }).catch(err => console.warn('Failed to update booking smsSent:', err));
+        }
+
+        return res.status(200).json({
+          ok: true,
+          provider: 'traccar',
+          to: rawPhone,
+          from: 'ซิมมือถือร้าน (Traccar)',
+          sent: 1,
+          used: 0,
+          balance: null,
+          raw: respText
+        });
+      }
+
+      return res.status(400).json({ ok: false, error: `Unsupported Traccar SMS action: ${action}` });
+    }
+
+    // =========================================================================
+    // 📱 MODE B: SMS-KUB API
+    // =========================================================================
+    const baseUrl = String(body.baseUrl || smsCfg.baseUrl || 'https://console.sms-kub.com/api').replace(/\/+$/, '');
+    const apiKey = String(body.apiKey || smsCfg.apiKey || '').trim();
+
+    if (!apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error: 'ยังไม่ได้ตั้งค่า SMS-KUB API Key ในหน้าตั้งค่าระบบ'
+      });
+    }
+
+    // 1. ตรวจสอบเครดิตคงเหลือและรายชื่อ Sender ที่อนุมัติแล้ว
+    if (action === 'status' || action === 'balance') {
+      const [balRes, senderRes] = await Promise.all([
+        fetch(`${baseUrl}/transactions/balance`, {
+          method: 'GET',
+          headers: { 'key': apiKey, 'Accept': 'application/json' }
+        }),
+        fetch(`${baseUrl}/senders/usable`, {
+          method: 'GET',
+          headers: { 'key': apiKey, 'Accept': 'application/json' }
+        })
+      ]);
+
+      const balJson = await balRes.json().catch(() => ({}));
+      const senderJson = await senderRes.json().catch(() => ({}));
+
+      if (!balRes.ok || (balJson.code && balJson.code !== 200)) {
+        return res.status(balRes.status === 200 ? 400 : balRes.status).json({
+          ok: false,
+          error: balJson.error || balJson.message || 'API Key ไม่ถูกต้อง หรือไม่สามารถเชื่อมต่อ SMS-KUB ได้',
+          raw: balJson
+        });
+      }
+
+      const senders = Array.isArray(senderJson?.data)
+        ? senderJson.data.map(s => ({
+            id: s.id || '',
+            name: s.name || '',
+            type: s.type || '',
+            status: s.status || ''
+          })).filter(s => s.name)
+        : [];
+
+      const balance = balJson?.data?.balance ?? balJson?.balance ?? 0;
+      const expireDate = balJson?.data?.expire_date || null;
+      const activeSender = smsCfg.sender || (senders[0]?.name || '');
+
+      // อัปเดตแคชยอดเครดิตและผู้ส่งเริ่มต้นลง Firestore
+      const cachePatch = {
+        lastBalance: Number(balance),
+        expireDate,
+        availableSenders: senders.map(s => s.name),
+        balanceUpdatedAt: new Date().toISOString()
+      };
+      if (!smsCfg.sender && activeSender) {
+        cachePatch.sender = activeSender;
+      }
+      await smsDocRef.set(cachePatch, { merge: true });
+
+      return res.status(200).json({
+        ok: true,
+        balance: Number(balance),
+        expireDate,
+        senders,
+        activeSender,
+        enabled: smsCfg.enabled !== false
+      });
+    }
+
+    // 2. ส่งข้อความ SMS ด่วน (Instant SMS)
+    if (action === 'send') {
+      if (smsCfg.enabled === false && !body.forceTest) {
+        return res.status(200).json({
+          ok: false,
+          skipped: true,
+          error: 'ระบบส่ง SMS อัตโนมัติถูกปิดใช้งานอยู่ในหน้าตั้งค่า'
+        });
+      }
+
+      let rawPhone = String(body.to || body.phone || '').replace(/\D/g, '');
+      if (rawPhone.startsWith('66') && rawPhone.length === 11) {
+        rawPhone = '0' + rawPhone.slice(2);
+      }
+      if (!/^0[1-9]\d{7,8}$/.test(rawPhone)) {
+        return res.status(400).json({
+          ok: false,
+          error: `เบอร์โทรศัพท์ปลายทางไม่ถูกต้อง (${body.to || '-'})`
+        });
+      }
+
+      const message = String(body.message || '').trim();
+      if (!message) {
+        return res.status(400).json({ ok: false, error: 'กรุณาระบุข้อความ SMS ที่ต้องการส่ง' });
+      }
+
+      let senderName = String(body.sender || body.from || smsCfg.sender || '').trim();
+      if (!senderName) {
+        const senderRes = await fetch(`${baseUrl}/senders/usable`, {
+          method: 'GET',
+          headers: { 'key': apiKey, 'Accept': 'application/json' }
+        });
+        const senderJson = await senderRes.json().catch(() => ({}));
+        const firstSender = Array.isArray(senderJson?.data) && senderJson.data[0]?.name;
+        senderName = firstSender || 'SMS-DEMO';
+        if (firstSender) {
+          await smsDocRef.set({ sender: firstSender }, { merge: true });
+        }
+      }
+
+      const sendRes = await fetch(`${baseUrl}/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'key': apiKey
+        },
+        body: JSON.stringify({
+          to: [rawPhone],
+          from: senderName,
+          message
+        })
+      });
+
+      const sendJson = await sendRes.json().catch(() => ({}));
+      const isCodeOk = sendRes.ok && Number(sendJson?.code) === 200;
+      const sentCount = Number(sendJson?.data?.send ?? 0);
+      const blockedCount = Number(sendJson?.data?.block ?? 0);
+      const usedCredits = Number(sendJson?.data?.used ?? 0);
+      const newBalance = sendJson?.data?.balance ?? sendJson?.balance ?? null;
+
+      if (newBalance !== null && newBalance !== undefined) {
+        await smsDocRef.set({
+          lastBalance: Number(newBalance),
+          balanceUpdatedAt: new Date().toISOString()
+        }, { merge: true });
+      }
+
+      if (!isCodeOk) {
+        return res.status(200).json({
+          ok: false,
+          error: sendJson?.error || sendJson?.message || 'ส่ง SMS ไม่สำเร็จ กรุณาตรวจสอบ Sender Name หรือเครดิตคงเหลือ',
+          balance: newBalance,
+          raw: sendJson
+        });
+      }
+
+      if (sentCount <= 0 && blockedCount > 0) {
+        return res.status(200).json({
+          ok: false,
+          blocked: true,
+          error: 'เครือข่ายบล็อกการส่งข้อความนี้ (เบอร์อาจติด Blocklist หรือข้อความที่มีลิงก์ยังไม่ได้ Whitelist กับผู้ให้บริการ SMS)',
+          balance: newBalance,
+          data: sendJson?.data
+        });
+      }
+
+      if (body.bookingId) {
+        await db.collection('bookings').doc(String(body.bookingId)).set({
+          smsSent: true,
+          smsSentAt: new Date().toISOString(),
+          smsSender: senderName,
+          smsUsedCredits: usedCredits
+        }, { merge: true }).catch(err => console.warn('Failed to update booking smsSent:', err));
+      }
+
+      return res.status(200).json({
+        ok: true,
+        to: rawPhone,
+        from: senderName,
+        sent: sentCount,
+        blocked: blockedCount,
+        used: usedCredits,
+        balance: newBalance,
+        type: sendJson?.data?.type || ''
+      });
+    }
+
+    return res.status(400).json({ ok: false, error: `Unsupported SMS action: ${action}` });
+  } catch (e) {
+    console.error('smsKubProxy error:', e);
+    return res.status(502).json({ ok: false, error: e.toString() });
+  }
+});
+
 exports.omiseCharge = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   if (req.method === 'OPTIONS') {
@@ -1005,6 +1314,330 @@ ${shopCatalogJson}
 });
 
 // ============================================================================
+// ✨ AI Review Card Helper — วิเคราะห์ Before/After, หาพิกัดตา PDPA, คิดพาดหัว/จุดเด่น/แคปชั่น 3 โทน
+// URL: https://asia-southeast1-iris-clinic-app.cloudfunctions.net/aiReviewCardHelper
+// ============================================================================
+exports.aiReviewCardHelper = functions.region('asia-southeast1').runWith({
+  timeoutSeconds: 90,
+  memory: '512MB'
+}).https.onRequest(async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    return res.status(204).send('');
+  }
+
+  // 🖼️ CORS-safe Image Proxy สำหรับให้ Review Card Studio ส่งออกภาพ PNG จากรูปใน Firebase Storage ได้โดยไม่ติด Tainted Canvas
+  if (req.method === 'GET' && req.query.proxyImage) {
+    try {
+      const targetUrl = String(req.query.proxyImage || '').trim();
+      if (!/^https:\/\/(firebasestorage\.googleapis\.com|storage\.googleapis\.com|crm\.irisnatures\.com|lh3\.googleusercontent\.com|iris-clinic-app\.)/i.test(targetUrl)) {
+        return res.status(400).send('Unsupported image host');
+      }
+      const imgRes = await fetch(targetUrl);
+      if (!imgRes.ok) return res.status(imgRes.status).send('Image fetch failed');
+      const ct = imgRes.headers.get('content-type') || 'image/jpeg';
+      const buf = Buffer.from(await imgRes.arrayBuffer());
+      res.set('Content-Type', ct);
+      res.set('Cache-Control', 'public, max-age=86400');
+      return res.status(200).send(buf);
+    } catch (proxyErr) {
+      console.error('proxyImage error:', proxyErr);
+      return res.status(502).send('Proxy image failed');
+    }
+  }
+
+  if (req.method !== 'POST') return res.status(405).send('Method Not Allowed');
+
+  try {
+    const {
+      beforeImage,
+      afterImage,
+      courseName = '',
+      sessionLabel = '',
+      categoryLabel = '',
+      branchLabel = 'สาขาเฉวง • ละไม',
+      notes = '',
+      mode = 'full',
+      previousStyleName = ''
+    } = req.body || {};
+
+    const isRedesignOnly = mode === 'redesign_frame';
+    if (!isRedesignOnly && (!beforeImage || !afterImage)) {
+      return res.status(400).json({ ok: false, error: 'กรุณาระบุทั้งรูป Before และ After' });
+    }
+
+    const resolveImagePart = async (src) => {
+      const s = String(src || '').trim();
+      if (s.startsWith('data:')) {
+        const mimeMatch = s.match(/^data:([^;]+);base64,/);
+        const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+        const data = s.includes(',') ? s.split(',')[1] : s;
+        return { inlineData: { mimeType, data } };
+      }
+      if (s.startsWith('http://') || s.startsWith('https://')) {
+        const resp = await fetch(s);
+        if (!resp.ok) throw new Error(`ไม่สามารถโหลดรูปภาพได้ (HTTP ${resp.status})`);
+        const ct = resp.headers.get('content-type') || 'image/jpeg';
+        const mimeType = ct.split(';')[0].trim() || 'image/jpeg';
+        const buf = Buffer.from(await resp.arrayBuffer());
+        return { inlineData: { mimeType, data: buf.toString('base64') } };
+      }
+      throw new Error('รูปแบบรูปภาพไม่รองรับ');
+    };
+
+    let beforePart = null;
+    let afterPart = null;
+    if (!isRedesignOnly) {
+      [beforePart, afterPart] = await Promise.all([
+        resolveImagePart(beforeImage),
+        resolveImagePart(afterImage)
+      ]);
+    }
+
+    const db = getFirestore('iris-care');
+    const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+    const aiData = aiSnap && aiSnap.exists ? (aiSnap.data() || {}) : {};
+    const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.status(500).json({ ok: false, error: 'ยังไม่ได้ตั้งค่า Gemini API Key ในระบบหลังบ้าน' });
+    }
+
+    const frameSpecGuide = `ออกแบบกรอบการ์ดรีวิวเฉพาะเคส (frameDesign) ให้สวยงามระดับกราฟิกดีไซเนอร์คลินิกความงามพรีเมียม:
+  - styleName: ตั้งชื่อสไตล์กรอบภาษาไทยสั้นๆ น่าสนใจ (เช่น "โรสโกลด์มุกหรู", "คลีนิกมิ้นต์เกาหลี", "มินิมอลนิตยสารผิวใส", "เอเมอรัลด์ทองพรีเมียม")${previousStyleName ? ` (ห้ามซ้ำกับสไตล์เดิม "${previousStyleName}" ให้เปลี่ยนโทนสีและลวดลายใหม่ชัดเจน)` : ''}
+  - decorStyle: เลือก 1 อย่างจาก "luxury_gold" (เส้นขอบทองคู่+ดาวประกาย), "botanical_clinic" (วงกลมแสงละมุน+เส้นโค้งคลินิกเกาหลี), "editorial_magazine" (กรอบเส้นบางสไตล์นิตยสาร+ริบบิ้นหัวเรื่อง), "glow_glass" (แสงออร่า+กรอบแก้วทันสมัย)
+  - layoutVariant: เลือก 1 อย่างจาก "split_vs" (คู่ซ้าย-ขวา+วงกลม VS), "polaroid_tilt" (กรอบขาวโพลารอยด์คลินิกพรีเมียม), "ribbon_hero" (กรอบเต็มพร้อมแถบริบบิ้นพาดหัว)
+  - cornerBadgeText: ข้อความตราประทับมุมภาพสั้นๆ ไม่เกิน 18 ตัวอักษร (เช่น "เคสจริง Iris Clinic", "ดูแลโดยผู้เชี่ยวชาญ", "รีวิวจากลูกค้าจริง")
+  - palette: ชุดสี Hex (#RRGGBB) ที่ตัดกันอ่านชัด 100% (ถ้าพื้นหลังเข้ม textMain ต้องเป็นสีขาว/สว่าง, ถ้าพื้นหลังสว่าง textMain ต้องเป็นสีเข้ม!):
+    { "bgTop": "#...", "bgBottom": "#...", "accent": "#...", "textMain": "#...", "textSub": "#...", "badgeBeforeBg": "#...", "badgeBeforeText": "#...", "badgeAfterBg": "#...", "badgeAfterText": "#...", "chipBg": "#...", "chipBorder": "#...", "chipText": "#..." }`;
+
+    const prompt = isRedesignOnly
+      ? `คุณคือกราฟิกดีไซเนอร์มืออาชีพประจำ Iris Clinic (คลินิกความงาม)
+ข้อมูลเคสรีวิว:
+- โปรแกรม/คอร์ส: ${courseName || 'ดูแลผิวหน้า'}
+- หมวดปัญหาผิว: ${categoryLabel || 'ผิวหน้า'}
+- จำนวนครั้ง: ${sessionLabel || 'หลังทำ'}
+
+จง${frameSpecGuide}
+
+ส่งกลับเป็น JSON โครงสร้างนี้เท่านั้น:
+{
+  "frameDesign": {
+    "styleName": "...",
+    "decorStyle": "luxury_gold",
+    "layoutVariant": "polaroid_tilt",
+    "cornerBadgeText": "เคสจริง Iris Clinic",
+    "palette": {
+      "bgTop": "#...", "bgBottom": "#...", "accent": "#...", "textMain": "#...", "textSub": "#...",
+      "badgeBeforeBg": "#...", "badgeBeforeText": "#...", "badgeAfterBg": "#...", "badgeAfterText": "#...",
+      "chipBg": "#...", "chipBorder": "#...", "chipText": "#..."
+    }
+  }
+}`
+      : `คุณคือผู้เชี่ยวชาญด้านคอนเทนต์ กราฟิกดีไซน์ และการวิเคราะห์ผิวพรรณประจำ Iris Clinic (ไอริส คลินิก เกาะสมุย)
+ภาพที่ 1 คือภาพ BEFORE (ก่อนทำ) และภาพที่ 2 คือภาพ AFTER (หลังทำ)
+ข้อมูลประกอบเคส:
+- โปรแกรม/คอร์ส: ${courseName || 'ดูแลผิวหน้า'}
+- จำนวนครั้ง/ระยะเวลา: ${sessionLabel || 'หลังทำ'}
+- หมวดปัญหาผิว: ${categoryLabel || 'ผิวหน้า'}
+- สาขา: ${branchLabel}
+- บันทึกเพิ่มเติม: ${notes || '-'}
+
+จงวิเคราะห์ภาพทั้ง 2 รูปอย่างละเอียดและส่งผลลัพธ์เป็น JSON เท่านั้น:
+1. ตรวจหาพิกัดบริเวณดวงตา (ทั้ง 2 ข้างรวมกัน) เพื่อวางแถบคาดตา PDPA ในสเกล 0-1000 รูปแบบ [ymin, xmin, ymax, xmax] สำหรับภาพที่ 1 (beforeEyeBox) และภาพที่ 2 (afterEyeBox) — หากในภาพไม่เห็นดวงตา ให้ส่ง null
+2. คิดพาดหัวสั้นๆ น่าดึงดูดสำหรับแปะบนการ์ดรีวิว (headline: ไม่เกิน 32 ตัวอักษร ภาษาไทยสวยงาม **ห้ามใช้คำโอ้อวดผิดกฎหมายโฆษณาสถานพยาบาล เช่น หายขาด 100%, ขาวทันใจ, การันตีผล**)
+3. สรุปจุดเด่นความเปลี่ยนแปลงที่เห็นจริงจากภาพ 3 ข้อสั้นๆ สำหรับทำป้ายชิปบนการ์ด (highlights: array ของสตริง 3 ข้อ ข้อละไม่เกิน 20 ตัวอักษร)
+4. ${frameSpecGuide}
+5. เขียนแคปชั่นสำหรับโพสต์โซเชียล 3 โทน (สุภาพ ปลอดภัย ไม่ผิดกฎ สธ. พร้อมแฮชแท็ก #IrisClinic):
+   - clinic: โทนคลินิกน่าเชื่อถือ มืออาชีพ
+   - friendly: โทนรีวิวเป็นกันเอง อ่านง่าย น่ารัก
+   - tiktok: โทนสั้นกระชับสำหรับ TikTok/Reels ดึงดูดให้ทักแชทปรึกษาฟรี
+6. skinSummary: สรุปความเปลี่ยนแปลงที่สังเกตเห็น 1-2 ประโยคสั้นๆ
+
+ส่งกลับเป็น JSON โครงสร้างนี้เท่านั้น:
+{
+  "headline": "...",
+  "highlights": ["...", "...", "..."],
+  "recommendedTheme": "teal",
+  "frameDesign": {
+    "styleName": "...",
+    "decorStyle": "luxury_gold",
+    "layoutVariant": "split_vs",
+    "cornerBadgeText": "เคสจริง Iris Clinic",
+    "palette": {
+      "bgTop": "#...", "bgBottom": "#...", "accent": "#...", "textMain": "#...", "textSub": "#...",
+      "badgeBeforeBg": "#...", "badgeBeforeText": "#...", "badgeAfterBg": "#...", "badgeAfterText": "#...",
+      "chipBg": "#...", "chipBorder": "#...", "chipText": "#..."
+    }
+  },
+  "beforeEyeBox": [360, 260, 440, 740],
+  "afterEyeBox": [360, 260, 440, 740],
+  "captions": {
+    "clinic": "...",
+    "friendly": "...",
+    "tiktok": "..."
+  },
+  "skinSummary": "..."
+}`;
+
+    // Auto-discover available Gemini Flash models on v1beta using the configured API key
+    let modelCandidates = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
+    try {
+      const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+      if (listRes.ok) {
+        const listJson = await listRes.json().catch(() => ({}));
+        const available = (listJson.models || [])
+          .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map((m) => String(m.name || '').replace(/^models\//, ''))
+          .filter((name) => name && !/embedding|aqa|imagen|veo|tts|audio|robotics/i.test(name));
+        if (available.length > 0) {
+          const preferredFlash = available.filter((n) => n.includes('flash') && !n.includes('lite'));
+          const otherFlash = available.filter((n) => n.includes('flash'));
+          modelCandidates = [...new Set([...preferredFlash, ...otherFlash, ...available])].slice(0, 6);
+        }
+      }
+    } catch (listErr) {
+      console.warn('ListModels warning:', listErr.message);
+    }
+
+    const parts = isRedesignOnly
+      ? [{ text: prompt }]
+      : [
+          { text: prompt },
+          { text: 'ภาพที่ 1 (BEFORE):' },
+          beforePart,
+          { text: 'ภาพที่ 2 (AFTER):' },
+          afterPart
+        ];
+
+    const requestBody = {
+      contents: [{ role: 'user', parts }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        ...(isRedesignOnly ? { temperature: 1.0 } : {})
+      }
+    };
+
+    let responseText = '';
+    let lastErr = null;
+    for (const modelName of modelCandidates) {
+      try {
+        const genRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(requestBody)
+          }
+        );
+        const genJson = await genRes.json().catch(() => ({}));
+        if (!genRes.ok) {
+          const msg = genJson?.error?.message || `HTTP ${genRes.status}`;
+          throw new Error(`[${modelName}] ${msg}`);
+        }
+        const txt = genJson?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+        if (txt.trim()) {
+          responseText = txt;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+        console.warn(`aiReviewCardHelper model ${modelName} failed:`, err.message);
+      }
+    }
+
+    if (!responseText) {
+      throw lastErr || new Error('AI ไม่สามารถประมวลผลได้ในขณะนี้');
+    }
+
+    let jsonStr = String(responseText).trim();
+    if (jsonStr.includes('```json')) {
+      jsonStr = jsonStr.replace(/```json/g, '').replace(/```/g, '').trim();
+    } else if (jsonStr.includes('```')) {
+      jsonStr = jsonStr.replace(/```/g, '').trim();
+    }
+
+    const parsed = JSON.parse(jsonStr);
+
+    const safeHex = (val, fallback) =>
+      typeof val === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(val.trim())
+        ? val.trim()
+        : fallback;
+
+    const sanitizeFrameDesign = (fd) => {
+      if (!fd || typeof fd !== 'object') return null;
+      const p = fd.palette || {};
+      const validDecor = ['luxury_gold', 'botanical_clinic', 'editorial_magazine', 'glow_glass'];
+      const validLayout = ['split_vs', 'polaroid_tilt', 'ribbon_hero'];
+      return {
+        styleName: String(fd.styleName || 'AI Custom Frame').trim().slice(0, 40),
+        decorStyle: validDecor.includes(fd.decorStyle) ? fd.decorStyle : 'luxury_gold',
+        layoutVariant: validLayout.includes(fd.layoutVariant) ? fd.layoutVariant : 'split_vs',
+        cornerBadgeText: String(fd.cornerBadgeText || 'เคสจริง Iris Clinic').trim().slice(0, 24),
+        palette: {
+          bgTop: safeHex(p.bgTop, '#042f2e'),
+          bgBottom: safeHex(p.bgBottom, '#0f766e'),
+          accent: safeHex(p.accent, '#fbbf24'),
+          textMain: safeHex(p.textMain, '#ffffff'),
+          textSub: safeHex(p.textSub, '#ccfbf1'),
+          badgeBeforeBg: safeHex(p.badgeBeforeBg, '#0f172a'),
+          badgeBeforeText: safeHex(p.badgeBeforeText, '#fde68a'),
+          badgeAfterBg: safeHex(p.badgeAfterBg, '#059669'),
+          badgeAfterText: safeHex(p.badgeAfterText, '#ffffff'),
+          chipBg: safeHex(p.chipBg, '#134e4a'),
+          chipBorder: safeHex(p.chipBorder, '#fbbf24'),
+          chipText: safeHex(p.chipText, '#fef3c7')
+        }
+      };
+    };
+
+    const frameDesign = sanitizeFrameDesign(parsed.frameDesign);
+    if (isRedesignOnly) {
+      return res.status(200).json({ ok: true, frameDesign });
+    }
+
+    const boxToMask = (box) => {
+      if (!Array.isArray(box) || box.length !== 4) {
+        return { detected: false, x: 50, y: 42, width: 48 };
+      }
+      const [ymin, xmin, ymax, xmax] = box.map(Number);
+      if ([ymin, xmin, ymax, xmax].some((n) => Number.isNaN(n))) {
+        return { detected: false, x: 50, y: 42, width: 48 };
+      }
+      const cx = Math.max(15, Math.min(85, Math.round((xmin + xmax) / 20)));
+      const cy = Math.max(15, Math.min(85, Math.round((ymin + ymax) / 20)));
+      const rawW = Math.abs(xmax - xmin) / 10;
+      const w = Math.max(30, Math.min(75, Math.round(rawW * 1.25)));
+      return { detected: true, x: cx, y: cy, width: w };
+    };
+
+    return res.status(200).json({
+      ok: true,
+      headline: String(parsed.headline || '').trim(),
+      highlights: Array.isArray(parsed.highlights)
+        ? parsed.highlights.map((h) => String(h || '').trim()).filter(Boolean).slice(0, 3)
+        : [],
+      recommendedTheme: ['teal', 'clean', 'darkGold'].includes(parsed.recommendedTheme)
+        ? parsed.recommendedTheme
+        : 'teal',
+      frameDesign,
+      beforeEyes: boxToMask(parsed.beforeEyeBox),
+      afterEyes: boxToMask(parsed.afterEyeBox),
+      captions: {
+        clinic: String(parsed.captions?.clinic || '').trim(),
+        friendly: String(parsed.captions?.friendly || '').trim(),
+        tiktok: String(parsed.captions?.tiktok || '').trim()
+      },
+      skinSummary: String(parsed.skinSummary || '').trim()
+    });
+  } catch (err) {
+    console.error('aiReviewCardHelper error:', err);
+    return res.status(500).json({ ok: false, error: err.message || 'AI ประมวลผลไม่สำเร็จ' });
+  }
+});
+
+// ============================================================================
 // 📅 LINE OA Webhook — ตอบกลับสล็อตคิวว่างแบบเรียลไทม์ (Flex Message + Quick Reply)
 // URL: https://asia-southeast1-iris-clinic-app.cloudfunctions.net/lineWebhook
 // ============================================================================
@@ -1559,5 +2192,193 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
   } catch (err) {
     console.error('lineWebhook error:', err);
     res.status(200).json({ ok: false, error: err.message });
+  }
+});
+
+// 🔗 Dynamic Open Graph Share Page สำหรับแชร์สินค้า/คอร์สไป Facebook / Messenger / LINE พร้อมรูปภาพ + ชื่อ + ราคา
+exports.shareProduct = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
+  try {
+    const pathParts = String(req.path || '').split('/').filter(Boolean);
+    const rawId = req.query.id || req.query.productId || (pathParts[0] === 'p' ? pathParts[1] : pathParts[0]) || '';
+    const productId = decodeURIComponent(String(rawId || '').trim());
+    const liffTargetUrl = productId
+      ? `https://liff.line.me/1657901378-jqDBnplK?page=shop&productId=${encodeURIComponent(productId)}`
+      : 'https://liff.line.me/1657901378-jqDBnplK?page=shop';
+    // Universal Link ของ LINE — ใช้งานได้จริงทั้งใน Facebook/Messenger iOS และ Android (ไม่โดนบล็อกเหมือน line://)
+    const lineUniversalUrl = productId
+      ? `https://line.me/R/app/1657901378-jqDBnplK?page=shop&productId=${encodeURIComponent(productId)}`
+      : 'https://line.me/R/app/1657901378-jqDBnplK?page=shop';
+
+    let title = 'Iris Clinic — ร้านค้าสกินแคร์และคอร์สดูแลผิว';
+    let productName = 'สินค้าคุณภาพจาก Iris Clinic';
+    let desc = 'ของแท้ 100% ส่งตรงจากคลินิก พร้อมส่วนลดสมาชิก VIP และบริการส่งฟรีเก็บเงินปลายทาง';
+    let image = 'https://iris-clinic-app.web.app/help/shopping-guide-steps.jpg';
+    let priceNum = 0;
+    let memberPriceNum = 0;
+    let isCourse = false;
+
+    if (productId) {
+      const db = getFirestore('iris-care');
+      let docData = null;
+
+      const prodSnap = await db.collection('products').doc(productId).get();
+      if (prodSnap.exists) {
+        docData = prodSnap.data() || {};
+      } else {
+        const courseSnap = await db.collection('master_courses').doc(productId).get();
+        if (courseSnap.exists) {
+          docData = courseSnap.data() || {};
+          isCourse = true;
+        }
+      }
+
+      if (docData) {
+        const rawName = String(
+          docData['ชื่อสินค้า'] || docData['ชื่อคอส'] || docData.name || docData.col_2 || docData.col_4 || ''
+        ).trim();
+        const rawPriceVal = isCourse
+          ? (docData['ราคา'] || docData['ราคาขาย'] || docData.col_6 || docData.col_5 || docData.price || 0)
+          : (docData['ราคาขายเต็ม'] || docData['ราคาปกติ'] || docData['ราคา'] || docData.col_6 || docData.price || 0);
+        priceNum = Number(String(rawPriceVal || 0).replace(/[^0-9.]/g, '')) || 0;
+
+        // คำนวณราคาสมาชิก VIP (ยกเว้นสบู่มินิและแบบซอง)
+        const nameUpper = rawName.toUpperCase().replace(/\s+/g, '');
+        const codeUpper = String(docData['รหัส'] || docData.col_1 || docData.code || '').trim().toUpperCase();
+        const catUpper = String(docData['หมวดสินค้า'] || docData.col_4 || docData.category || '').trim().toUpperCase().replace(/\s+/g, '');
+        const unitLower = String(docData['หน่วยนับ'] || docData.col_7 || docData.col_5 || '').trim().toLowerCase();
+        const isNoDiscount = unitLower.includes('ซอง') || codeUpper === 'RTC013' || nameUpper.includes('สบู่มินิ') || nameUpper.includes('MINIHERBALSOAP');
+        if (!isCourse && !isNoDiscount && priceNum > 0) {
+          const isPurefresh = catUpper.includes('PUREFRESH') || nameUpper.includes('PUREFRESH') || rawName.includes('เพียว') || codeUpper.startsWith('P');
+          const isJeness = catUpper.includes('JENESS') || nameUpper.includes('JENESS') || rawName.includes('เจเนส');
+          const isIris = catUpper.includes('IRIS') || rawName.includes('ไอริส') || /^(RTC|RTT|RTE|RTS|RTB|IQ|IR)/.test(codeUpper);
+          if (isPurefresh) memberPriceNum = Math.ceil(priceNum * 0.80);
+          else if (isJeness) memberPriceNum = Math.ceil(priceNum * 0.80);
+          else if (isIris) memberPriceNum = Math.ceil(priceNum * 0.75);
+          else {
+            const rawMem = Number(String(docData['ราคาสมาชิก'] || docData.col_10 || 0).replace(/[^0-9.]/g, '')) || 0;
+            if (rawMem > 0 && rawMem < priceNum) memberPriceNum = rawMem;
+          }
+        }
+
+        if (rawName) {
+          productName = rawName;
+          title = priceNum > 0
+            ? `${rawName} (฿${priceNum.toLocaleString()}) • Iris Clinic`
+            : `${rawName} • Iris Clinic`;
+        }
+
+        const rawDesc = String(
+          docData['รายละเอียดสินค้า'] || docData['รายละเอียด'] || docData.description || docData.desc || ''
+        ).replace(/<[^>]+>/g, '').trim();
+        if (rawDesc) {
+          desc = rawDesc.slice(0, 260);
+        } else if (priceNum >= 300 && !isCourse) {
+          desc = `ราคา ฿${priceNum.toLocaleString()} • ส่งฟรี + ฟรีค่าเก็บเงินปลายทาง (COD) ของแท้ 100% จาก Iris Clinic`;
+        }
+
+        const imgRaw = docData['รูปภาพ'] || docData['รูป'] || docData.image || docData.img || docData.col_13 || '';
+        if (typeof imgRaw === 'string' && imgRaw.includes('http')) {
+          const firstUrl = imgRaw.split(/[\n, ]+/).map(s => s.trim()).find(s => s.startsWith('http'));
+          if (firstUrl) image = firstUrl;
+        } else if (Array.isArray(docData.images) && docData.images.length > 0) {
+          const first = typeof docData.images[0] === 'object' ? docData.images[0]?.src : docData.images[0];
+          if (typeof first === 'string' && first.startsWith('http')) image = first;
+        }
+      }
+    }
+
+    const esc = (str) => String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    const canonicalUrl = productId
+      ? `https://iris-clinic-app.web.app/p/${encodeURIComponent(productId)}`
+      : 'https://iris-clinic-app.web.app/';
+
+    const memberPct = memberPriceNum > 0 && priceNum > memberPriceNum
+      ? Math.round(((priceNum - memberPriceNum) / priceNum) * 100)
+      : 0;
+    const pointsEarned = Math.floor((memberPriceNum > 0 ? memberPriceNum : priceNum) / 100);
+    const showFreeShip = !isCourse && priceNum > 300;
+
+    const html = `<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>${esc(title)}</title>
+  <meta name="description" content="${esc(desc)}" />
+  <meta property="og:type" content="product" />
+  <meta property="og:site_name" content="Iris Clinic" />
+  <meta property="og:url" content="${esc(canonicalUrl)}" />
+  <meta property="og:title" content="${esc(title)}" />
+  <meta property="og:description" content="${esc(desc)}" />
+  <meta property="og:image" content="${esc(image)}" />
+  <meta property="og:image:secure_url" content="${esc(image)}" />
+  <meta property="og:image:width" content="800" />
+  <meta property="og:image:height" content="800" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${esc(title)}" />
+  <meta name="twitter:description" content="${esc(desc)}" />
+  <meta name="twitter:image" content="${esc(image)}" />
+</head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;min-height:100vh;background:linear-gradient(180deg,#f0fdfa 0%,#f8fafc 100%);color:#0f172a;margin:0;padding:16px;display:flex;align-items:center;justify-content:center;box-sizing:border-box;">
+  <div style="width:100%;max-width:400px;background:#ffffff;border-radius:28px;box-shadow:0 18px 40px rgba(15,23,42,0.12);overflow:hidden;border:1px solid #e2e8f0;">
+    <!-- รูปสินค้าสไตล์หน้าร้าน -->
+    <div style="position:relative;width:100%;aspect-ratio:1/1;background:#f8fafc;overflow:hidden;">
+      <img src="${esc(image)}" alt="${esc(productName)}" style="width:100%;height:100%;object-fit:contain;display:block;padding:12px;box-sizing:border-box;" />
+      ${memberPct > 0 ? `<div style="position:absolute;top:0;right:0;background:linear-gradient(135deg,#FF6B2B,#EE4D2D,#D9381E);color:#ffffff;font-size:12px;font-weight:900;padding:6px 12px;border-bottom-left-radius:16px;box-shadow:0 4px 10px rgba(238,77,45,0.3);">สมาชิก -${memberPct}%</div>` : ''}
+      ${!isCourse ? `
+      <div style="position:absolute;bottom:0;left:0;height:24px;display:inline-flex;align-items:stretch;border-top-right-radius:10px;overflow:hidden;background:linear-gradient(90deg,#ffca28,#ffa000);box-shadow:0 2px 6px rgba(0,0,0,0.08);">
+        ${showFreeShip ? `<div style="background:linear-gradient(90deg,#00bfa5,#00a896);color:#ffffff;font-size:11px;font-weight:900;padding:0 12px 0 10px;display:flex;align-items:center;clip-path:polygon(0 0,100% 0,90% 100%,0 100%);">🚚 ส่งฟรี</div>` : ''}
+        <div style="color:#5c2600;font-size:11px;font-weight:900;padding:0 10px;display:flex;align-items:center;">${showFreeShip ? '' : '🚚 '}เก็บปลายทาง</div>
+      </div>` : ''}
+    </div>
+
+    <!-- รายละเอียดการ์ดสินค้า -->
+    <div style="padding:18px 18px 20px;">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <span style="background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;font-size:10px;font-weight:900;padding:3px 8px;border-radius:999px;">IRIS CLINIC • ของแท้ 100%</span>
+        ${pointsEarned > 0 ? `<span style="background:#fffbeb;color:#b45309;border:1px solid #fde68a;font-size:10px;font-weight:900;padding:3px 8px;border-radius:999px;">⭐ +${pointsEarned} แต้ม</span>` : ''}
+      </div>
+
+      <h1 style="font-size:18px;font-weight:900;color:#0f172a;line-height:1.35;margin:0 0 10px;">${esc(productName)}</h1>
+
+      <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <span style="font-size:26px;font-weight:900;color:#EE4D2D;line-height:1;">${priceNum > 0 ? `฿${priceNum.toLocaleString()}` : 'ดูราคาในแอป'}</span>
+        ${memberPriceNum > 0 ? `<span style="background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;font-size:11px;font-weight:900;padding:4px 8px;border-radius:8px;">👑 สมาชิก VIP ฿${memberPriceNum.toLocaleString()}</span>` : ''}
+      </div>
+
+      <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:12px;font-size:12px;color:#475569;line-height:1.55;margin-bottom:16px;">
+        ${esc(desc)}
+      </div>
+
+      <a href="${esc(lineUniversalUrl)}" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;box-sizing:border-box;padding:14px 16px;border-radius:16px;background:linear-gradient(90deg,#06C755,#00B900);color:#ffffff;font-weight:900;font-size:15px;text-decoration:none;box-shadow:0 8px 18px rgba(6,199,85,0.3);margin-bottom:10px;">
+        💚 เปิดดู / สั่งซื้อในแอป LINE
+      </a>
+      <a href="${esc(liffTargetUrl)}" style="display:flex;align-items:center;justify-content:center;width:100%;box-sizing:border-box;padding:11px 16px;border-radius:14px;background:linear-gradient(90deg,#FF6B2B,#EE4D2D);color:#ffffff;font-weight:800;font-size:13px;text-decoration:none;box-shadow:0 4px 12px rgba(238,77,45,0.22);">
+        🛒 สั่งซื้อทันที (เปิดผ่านเว็บ / LINE)
+      </a>
+    </div>
+  </div>
+  <script>
+    (function() {
+      var ua = navigator.userAgent || '';
+      if (/\\bLine\\//i.test(ua)) {
+        window.location.replace(${JSON.stringify(liffTargetUrl)});
+      }
+    })();
+  </script>
+</body>
+</html>`;
+
+    res.set('Cache-Control', 'public, max-age=300, s-maxage=600');
+    res.set('Content-Type', 'text/html; charset=utf-8');
+    return res.status(200).send(html);
+  } catch (err) {
+    console.error('shareProduct error:', err);
+    return res.redirect('https://liff.line.me/1657901378-jqDBnplK?page=shop');
   }
 });

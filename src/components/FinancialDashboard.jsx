@@ -111,10 +111,40 @@ const isOrderCompletedForRevenue = (o) => {
 const isShopeeOrder = (o) =>
   o?.source === 'SHOPEE' || String(o?.orderChannel || '').toLowerCase() === 'shopee';
 
-const getEffectiveOrderPrice = (o) =>
-  isShopeeOrder(o) && o?.shopeeNetReceived !== undefined && o?.shopeeNetReceived !== ''
-    ? parseNumber(o.shopeeNetReceived)
-    : parseNumber(o?.price);
+const getOrderPendingCod = (o) => {
+  if (!o || isShopeeOrder(o)) return 0;
+  const rawPrice = parseNumber(o?.price ?? o?.totalPrice ?? 0);
+  const splitCod = parseNumber(o?.splitPayment?.cod ?? o?.pendingAmount ?? o?.unpaidAmount ?? 0);
+  if (splitCod > 0) return splitCod;
+  const methodStr = String(o?.paymentMethod || o?.method || o?.paymentType || '').trim();
+  if (methodStr.includes(':')) {
+    let parsedCod = 0;
+    methodStr.split(',').forEach((part) => {
+      const t = part.trim();
+      if (t.includes('COD') || t.includes('ค้าง')) {
+        parsedCod += parseNumber(t.replace(/[^0-9.]/g, ''));
+      }
+    });
+    if (parsedCod > 0) return parsedCod;
+  } else {
+    const lower = methodStr.toLowerCase();
+    if (lower.includes('cod') || lower.includes('ค้าง') || lower.includes('ปลายทาง') || o.isCod || o.paymentGateway === 'cod') {
+      return rawPrice;
+    }
+  }
+  return 0;
+};
+
+const getEffectiveOrderPrice = (o) => {
+  if (isShopeeOrder(o) && o?.shopeeNetReceived !== undefined && o?.shopeeNetReceived !== '') {
+    return parseNumber(o.shopeeNetReceived);
+  }
+  const rawPrice = parseNumber(o?.price ?? o?.totalPrice ?? 0);
+  const creditPaid = parseNumber(o?.splitPayment?.credit || o?.creditPaidAmount || 0);
+  const pendingCod = getOrderPendingCod(o);
+  if (creditPaid + pendingCod >= rawPrice && rawPrice > 0) return 0;
+  return Math.max(0, rawPrice - creditPaid - pendingCod);
+};
 
 export const isExpensePaid = (e) => {
   if (!e) return false;

@@ -407,6 +407,10 @@ export default function DailyOrdersModal({
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/30">
                           ยกเลิกแล้ว
                         </span>
+                      ) : breakdown.cod > 0 ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
+                          ค้างชำระ ฿{breakdown.cod.toLocaleString()} (ไม่รวมยอดขาย)
+                        </span>
                       ) : (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
                           <CheckCircle size={10} /> ชำระแล้ว

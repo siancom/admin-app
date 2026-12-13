@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { 
     CalendarPlus, User, Users, Phone, Sparkles, MapPin, Loader2, Droplets, Zap, 
     Crosshair, MessageCircle, Package, CalendarDays, Search, Clock, 
-    UserPlus, CheckCircle2, AlertCircle, X, Crown, UserCheck, Check, Bed 
+    UserPlus, CheckCircle2, AlertCircle, X, Crown, UserCheck, Check, Bed, MessageSquare 
 } from 'lucide-react';
 import { getFuzzyKey } from '../utils/fuzzy';
 import { getLocalYYYYMMDD, normalizeBranchName } from '../utils/parse';
@@ -39,7 +39,8 @@ export default function AdminBookingForm({
     courses = [],
     preselectedCustomer = null,
     onOpenRegisterCustomer,
-    bookingConfig = DEFAULT_BOOKING_CONFIG 
+    bookingConfig = DEFAULT_BOOKING_CONFIG,
+    smsConfig = null
 }) {
     const activeBranches = useMemo(() => {
         const list = (branches || [])
@@ -263,6 +264,23 @@ export default function AdminBookingForm({
 
     // Active verified customer
     const currentCustomer = selectedCustomer || searchPhoneMatch || formPhoneMatch;
+    const currentCustomerHasLine = Boolean(
+        currentCustomer?.lineUid && !String(currentCustomer.lineUid).includes('mock')
+    );
+
+    const [smsTouched, setSmsTouched] = useState(false);
+    const [sendSmsAfterSave, setSendSmsAfterSave] = useState(true);
+
+    useEffect(() => {
+        if (smsTouched) return;
+        if (smsConfig?.enabled === false) {
+            setSendSmsAfterSave(false);
+        } else if (smsConfig?.onlyNonLineCustomers) {
+            setSendSmsAfterSave(!currentCustomerHasLine);
+        } else {
+            setSendSmsAfterSave(true);
+        }
+    }, [smsConfig?.enabled, smsConfig?.onlyNonLineCustomers, currentCustomerHasLine, smsTouched]);
 
     // Remaining active courses for current customer
     const activeRemainingCourses = useMemo(() => {
@@ -392,7 +410,8 @@ export default function AdminBookingForm({
             customerPhone: effectivePhone || (form.isWalkIn ? '' : form.phone),
             dateTime: dateTimeStr, 
             duration: totalDuration,
-            guestsCount: Math.min(3, Math.max(1, Number(form.guestsCount || 1))) 
+            guestsCount: Math.min(3, Math.max(1, Number(form.guestsCount || 1))),
+            sendSmsAfterSave: !form.isWalkIn && Boolean(sendSmsAfterSave)
         });
         setIsSubmitting(false);
     };
@@ -940,6 +959,64 @@ export default function AdminBookingForm({
                                 </button>
                             );
                         })}
+                    </div>
+                </div>
+            )}
+
+            {/* SMS E-Ticket Toggle (ซ่อนเมื่อเป็น Walk-in) */}
+            {!form.isWalkIn && (
+                <div
+                    onClick={() => {
+                        setSmsTouched(true);
+                        setSendSmsAfterSave(prev => !prev);
+                    }}
+                    className={`p-3.5 rounded-2xl border-2 transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                        sendSmsAfterSave
+                            ? 'bg-teal-50/90 border-teal-300 shadow-2xs'
+                            : 'bg-gray-50/80 border-gray-200'
+                    }`}
+                >
+                    <div className="flex items-start gap-2.5">
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                            sendSmsAfterSave ? 'bg-teal-500 text-white' : 'bg-gray-200 text-gray-500'
+                        }`}>
+                            <MessageSquare size={17} />
+                        </div>
+                        <div>
+                            <div className="text-xs font-black text-gray-800 flex flex-wrap items-center gap-1.5">
+                                <span>
+                                    {smsConfig?.provider === 'traccar'
+                                        ? 'ส่ง SMS ลิงก์ตั๋วจองอัตโนมัติ (ซิมมือถือร้าน)'
+                                        : 'ส่ง SMS ลิงก์ตั๋วจองอัตโนมัติ (SMS-KUB)'}
+                                </span>
+                                {smsConfig?.provider !== 'traccar' && smsConfig?.lastBalance !== null && smsConfig?.lastBalance !== undefined && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 border border-teal-200">
+                                        คงเหลือ {smsConfig.lastBalance} เครดิต
+                                    </span>
+                                )}
+                                {currentCustomerHasLine ? (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                        มี LINE แล้ว
+                                    </span>
+                                ) : (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                                        ยังไม่ผูก LINE
+                                    </span>
+                                )}
+                            </div>
+                            <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                                {sendSmsAfterSave
+                                    ? (smsConfig?.provider === 'traccar'
+                                        ? 'กดบันทึกแล้วระบบสั่งซิมมือถือร้าน (Traccar) ยิง SMS ลิงก์ตั๋วจองให้ลูกค้าทันทีโดยอัตโนมัติ'
+                                        : `กดบันทึกแล้วระบบยิง SMS ลิงก์ตั๋วจองไปเบอร์ลูกค้าทันทีโดยอัตโนมัติ (ผู้ส่ง: ${smsConfig?.sender || 'SMS-DEMO'})`)
+                                    : 'ปิดการส่ง SMS สำหรับคิวนี้ (กดสวิตช์เพื่อเปิดส่งอัตโนมัติ)'}
+                            </p>
+                        </div>
+                    </div>
+                    <div className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                        sendSmsAfterSave ? 'bg-teal-500 justify-end' : 'bg-gray-300 justify-start'
+                    }`}>
+                        <div className="w-5 h-5 rounded-full bg-white shadow-xs" />
                     </div>
                 </div>
             )}

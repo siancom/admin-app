@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { 
   X, QrCode, Phone, MapPin, Calendar, Clock, Scissors, ShoppingCart, 
-  MessageSquare, Camera, CheckCircle2, AlertCircle, ChevronRight, User, Layers
+  MessageSquare, Camera, CheckCircle2, AlertCircle, ChevronRight, User, Layers, Copy, Check, Loader2, Send
 } from 'lucide-react';
 import { getSafeDateTime, getBookingStatus } from '../utils/dateUtils';
+import { getBookingTicketUrl, sendBookingSmsViaApi } from '../utils/smsTicketUtils';
 
 export default function BookingTicketModal({
   booking,
@@ -14,7 +15,13 @@ export default function BookingTicketModal({
   onUpdateStatus,
   onReschedule
 }) {
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [isSendingSms, setIsSendingSms] = useState(false);
+  const [smsStatusMsg, setSmsStatusMsg] = useState('');
+
   if (!booking) return null;
+
+  const ticketUrl = getBookingTicketUrl(booking);
 
   const st = getBookingStatus(booking);
   const dtSafe = getSafeDateTime(booking);
@@ -183,6 +190,48 @@ export default function BookingTicketModal({
               <ShoppingCart size={15} className="text-emerald-600" />
               <span>เปิด POS ซื้อครีม / ผลิตภัณฑ์ให้ลูกค้ารายนี้</span>
             </button>
+
+            {/* Send Automated SMS Ticket Link & Copy Link */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isSendingSms}
+                onClick={async () => {
+                  setIsSendingSms(true);
+                  setSmsStatusMsg('');
+                  const res = await sendBookingSmsViaApi(booking, { forceTest: true });
+                  setIsSendingSms(false);
+                  if (res?.ok) {
+                    setSmsStatusMsg(`✓ ส่ง SMS สำเร็จ (เหลือ ${res.balance ?? '-'} เครดิต)`);
+                  } else {
+                    setSmsStatusMsg(`⚠️ ${res?.error || 'ส่ง SMS ไม่สำเร็จ'}`);
+                  }
+                }}
+                className="py-2.5 px-3 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all active:scale-95 cursor-pointer"
+              >
+                {isSendingSms ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                <span>{isSendingSms ? 'กำลังส่ง...' : 'ส่ง SMS ตั๋วจองทันที'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(ticketUrl);
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 2000);
+                  } catch {}
+                }}
+                className="py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer"
+              >
+                {copiedLink ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
+                <span>{copiedLink ? 'คัดลอกลิงก์แล้ว' : 'คัดลอกลิงก์ตั๋ว'}</span>
+              </button>
+            </div>
+            {smsStatusMsg && (
+              <div className="text-[11px] font-bold text-center text-teal-700 bg-teal-50 border border-teal-200 rounded-xl py-1.5 px-3">
+                {smsStatusMsg}
+              </div>
+            )}
 
             {/* Reschedule */}
             {st !== 'เสร็จสิ้น' && st !== 'ยกเลิก' && (

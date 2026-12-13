@@ -13,6 +13,7 @@ import {
 import { ADMIN_FEATURE_GROUPS } from '../App';
 import { DEFAULT_BOOKING_CONFIG, calculateBookingDuration } from '../utils/bookingConfig';
 import TieredCommissionSettingsCard from './TieredCommissionSettingsCard';
+import SmsKubSettingsCard from './SmsKubSettingsCard';
 
 // ─────────────────────────────────────────────
 // SettingsPage — หน้าตั้งค่าระบบ (แยกจาก App.jsx)
@@ -1145,6 +1146,9 @@ export default function SettingsPage({
           )}
         </div>
       </div>
+
+      {/* 🌟 ตั้งค่าระบบส่ง SMS ตั๋วจองอัตโนมัติ (SMS-KUB) 🌟 */}
+      <SmsKubSettingsCard showToast={showToast} />
 
       {/* 🌟 LINE Broadcast / โปรโมชั่น 🌟 */}
 

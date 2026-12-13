@@ -9,7 +9,7 @@ import {
   Camera, Image as ImageIcon, ShieldCheck, ShieldAlert, RefreshCcw, PenTool, Edit3,
   Bell, List, LayoutGrid, ScanLine, CalendarDays, ChevronLeft, ChevronUp, ChevronDown, BarChart3, Store, UserCheck, Wallet, Loader2, Scissors, Ticket, Gift, CreditCard, RefreshCw, Bot, Key, EyeOff,
   Send, MessageSquare, ToggleLeft, ToggleRight, TestTube, ExternalLink, Zap, Target, Droplet, Syringe, Pill, Truck, Star,
-  Filter, RotateCcw, Lock, Unlock, CalendarClock, Save, FileCheck
+  Filter, RotateCcw, Lock, Unlock, CalendarClock, Save, FileCheck, Copy, BookOpen
 } from 'lucide-react';
 
 // --- SERVICE TYPE HELPER ---
@@ -133,6 +133,8 @@ import { getVipDiscountRate, computeFinalPrice } from './utils/priceUtils';
 import ErrorBoundary from './components/ErrorBoundary';
 import TreatmentJobSlipModal from './components/TreatmentJobSlipModal';
 import BookingCountdown from './components/BookingCountdown';
+import BookingSmsShareModal from './components/BookingSmsShareModal';
+import { getBookingTicketUrl, sendBookingSmsViaApi } from './utils/smsTicketUtils';
 import { sendOrderLineNotification, sendBookingLineNotification, sendPOSCheckoutNotification, sendCourseDeductionNotification, sendRewardLineNotification } from './utils/lineUtils';
 import CustomerBedSession from './components/CustomerBedSession';
 import DailyBookingModal from './components/DailyBookingModal';
@@ -168,6 +170,8 @@ const StoreInstallmentManager = lazy(() => import('./components/StoreInstallment
 const EmployeePortal = lazy(() => import('./components/EmployeePortal'));
 const RoomManagementBoard = lazy(() => import('./components/RoomManagementBoard'));
 const MoleRemovalSystem = lazy(() => import('./components/MoleRemovalSystem'));
+const SkinReviewManager = lazy(() => import('./components/SkinReviewManager'));
+const KnowledgeArticleManager = lazy(() => import('./components/KnowledgeArticleManager'));
 const CalendarBookingDashboard = lazy(() => import('./components/CalendarBookingDashboard'));
 const SettingsPage = lazy(() => import('./components/SettingsPage'));
 import DailySalesBannerChart from './components/DailySalesBannerChart';
@@ -655,6 +659,16 @@ export default function App() {
   const [zoomedCustomerPhoto, setZoomedCustomerPhoto] = useState(null);
 
   const [bookingTicket, setBookingTicket] = useState(null);
+  const [smsShareBookingModal, setSmsShareBookingModal] = useState(null);
+  const [isSendingTicketSms, setIsSendingTicketSms] = useState(false);
+  const [smsConfig, setSmsConfig] = useState({
+    provider: 'sms-kub',
+    enabled: true,
+    onlyNonLineCustomers: false,
+    includeLink: true,
+    sender: 'SMS-DEMO',
+    lastBalance: null
+  });
   const [rescheduleBookingModal, setRescheduleBookingModal] = useState({
     isOpen: false,
     booking: null,
@@ -1523,6 +1537,21 @@ export default function App() {
       markCollectionLoaded('settings', 'ตั้งค่าระบบ');
     }, makeErrHandler('settings', 'ตั้งค่าระบบ'));
 
+    const unsubSmsSettings = onSnapshot(doc(db, 'app_settings', 'sms'), (docSnap) => {
+      if (docSnap.exists()) {
+        const d = docSnap.data() || {};
+        setSmsConfig(prev => ({
+          ...prev,
+          provider: d.provider || prev.provider || 'sms-kub',
+          enabled: d.enabled !== false,
+          onlyNonLineCustomers: Boolean(d.onlyNonLineCustomers),
+          includeLink: d.includeLink !== false,
+          sender: d.sender || prev.sender || 'SMS-DEMO',
+          lastBalance: d.lastBalance ?? prev.lastBalance
+        }));
+      }
+    }, (err) => console.warn('SMS settings listener warning:', err));
+
     const unsubEmployees = onSnapshot(getCol('employees'), (s) => { 
       setEmployees(s.docs.map(d => ({ id: d.id, ...d.data() }))); 
       markCollectionLoaded('employees', 'รายชื่อพนักงาน');
@@ -1576,6 +1605,7 @@ export default function App() {
       clearTimeout(safetyTimerTier1);
       unsubBranches(); 
       unsubSettings(); 
+      unsubSmsSettings();
       unsubEmployees(); 
       unsubAttendance(); 
       unsubBookings();
@@ -6909,9 +6939,23 @@ const flexMessage = {
           if (lineUid) newBookingData.lineUid = lineUid;
 
           const docRef = await addDoc(getCol('bookings'), newBookingData); 
-          if (lineUid && lineNotifConfig.bookingNotif !== false) {
-              sendBookingLineNotification({ id: docRef.id, ...newBookingData }, 'ยืนยันแล้ว', lineUid)
+          const createdCourseBooking = { id: docRef.id, ...newBookingData };
+          const isLineSent = Boolean(lineUid && lineNotifConfig.bookingNotif !== false);
+          if (isLineSent) {
+              sendBookingLineNotification(createdCourseBooking, 'ยืนยันแล้ว', lineUid)
                   .catch(e => console.warn('LINE notification error:', e));
+          }
+          if (cPhone && smsConfig?.enabled !== false && (!smsConfig?.onlyNonLineCustomers || !isLineSent)) {
+              sendBookingSmsViaApi(createdCourseBooking, {
+                  includeLink: smsConfig?.includeLink !== false,
+                  sender: smsConfig?.sender
+              }).then(smsRes => {
+                  if (smsRes?.ok) {
+                      showToast(`ส่ง SMS ตั๋วจองไปที่ ${cPhone} สำเร็จ! (เหลือ ${smsRes.balance ?? '-'} เครดิต)`);
+                  } else if (smsRes?.error) {
+                      setSmsShareBookingModal({ booking: createdCourseBooking, lineSent: isLineSent, smsError: smsRes.error });
+                  }
+              });
           }
 
           setBookingCourse(null); 
@@ -7812,6 +7856,8 @@ const flexMessage = {
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="courses" icon={FileText} label="ใบคอร์สลูกค้า" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="customers" icon={Users} label="ฐานลูกค้า" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="mole_removal" icon={Sparkles} label="ระบบจี้ไฝ" />
+          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="skin_reviews" icon={Camera} label="รีวิวผิวหน้า" />
+          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="articles" icon={BookOpen} label="บทความความรู้" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="histories" icon={HistoryIcon} label="ประวัติบริการ" />
           {globalRole === 'owner' && (
              <>
@@ -7828,7 +7874,7 @@ const flexMessage = {
         <header className="hidden lg:flex h-20 bg-white/80 backdrop-blur-md border-b border-gray-200 items-center justify-between px-8 z-30 sticky top-0 shrink-0 shadow-sm print:hidden">
           <div className="flex items-center">
             <h1 className="text-lg lg:text-2xl font-black text-gray-800 tracking-tight flex items-center">
-              {activeTab === 'dashboard' && 'แดชบอร์ดสรุปผล'}{activeTab === 'promotions' && 'จัดการโปรโมชั่น'}{activeTab === 'pos' && 'ระบบ POS (จุดขาย)'}{activeTab === 'bookings' && 'ตารางนัดหมาย (คิว)'}{activeTab === 'orders' && 'คำสั่งซื้อ / อนุมัติคอร์ส'}{activeTab === 'masterCourses' && 'รายการคอร์สโปรโมชั่น'}{activeTab === 'products' && 'คลังสินค้า'}{activeTab === 'courses' && 'จัดการใบคอร์สลูกค้า'}{activeTab === 'customers' && 'ระบบฐานลูกค้า'}{activeTab === 'mole_removal' && 'ระบบจี้ไฝ'}{activeTab === 'histories' && 'ประวัติการใช้บริการ'}{activeTab === 'employees' && 'ระบบพนักงาน'}{activeTab === 'financials' && 'บัญชีการเงิน'}{activeTab === 'settings' && 'การตั้งค่าระบบ'}{activeTab === 'gamification' && 'กิจกรรมแจกรางวัล'}{activeTab === 'calendar_dashboard' && 'ปฏิทินวันหยุดและคิวจอง'}
+              {activeTab === 'dashboard' && 'แดชบอร์ดสรุปผล'}{activeTab === 'promotions' && 'จัดการโปรโมชั่น'}{activeTab === 'pos' && 'ระบบ POS (จุดขาย)'}{activeTab === 'bookings' && 'ตารางนัดหมาย (คิว)'}{activeTab === 'orders' && 'คำสั่งซื้อ / อนุมัติคอร์ส'}{activeTab === 'masterCourses' && 'รายการคอร์สโปรโมชั่น'}{activeTab === 'products' && 'คลังสินค้า'}{activeTab === 'courses' && 'จัดการใบคอร์สลูกค้า'}{activeTab === 'customers' && 'ระบบฐานลูกค้า'}{activeTab === 'mole_removal' && 'ระบบจี้ไฝ'}{activeTab === 'skin_reviews' && 'คลังรีวิวผิวหน้า Before & After'}{activeTab === 'articles' && 'คลังบทความความรู้ดูแลผิว'}{activeTab === 'histories' && 'ประวัติการใช้บริการ'}{activeTab === 'employees' && 'ระบบพนักงาน'}{activeTab === 'financials' && 'บัญชีการเงิน'}{activeTab === 'settings' && 'การตั้งค่าระบบ'}{activeTab === 'gamification' && 'กิจกรรมแจกรางวัล'}{activeTab === 'calendar_dashboard' && 'ปฏิทินวันหยุดและคิวจอง'}
             </h1>
           </div>
           <div className="flex items-center space-x-2 sm:space-x-4 relative">
@@ -10435,6 +10481,27 @@ const flexMessage = {
                       setActiveTab('pos');
                   }}
                   onAddCustomer={() => setIsAddCustomerOpen(true)}
+              />
+          )}
+
+          {activeTab === 'skin_reviews' && (
+              <SkinReviewManager
+                  histories={histories}
+                  customers={customers}
+                  masterCourses={masterCourses}
+                  products={products}
+                  branches={branches}
+                  globalBranch={globalBranch}
+                  activeStaff={activeStaff}
+                  showToast={showToast}
+              />
+          )}
+
+          {activeTab === 'articles' && (
+              <KnowledgeArticleManager
+                  customers={customers}
+                  activeStaff={activeStaff}
+                  showToast={showToast}
               />
           )}
 
@@ -13587,6 +13654,7 @@ const flexMessage = {
              initialBed={generalBookingForm?.bedNumber || ''}
              isSlotTaken={isSlotTaken}
              bookingConfig={bookingConfig}
+             smsConfig={smsConfig}
              preselectedCustomer={bookingPreselectedCustomer}
              onOpenRegisterCustomer={handleOpenRegisterFromBooking}
              onClose={() => setIsGeneralBookingOpen(false)}
@@ -13625,17 +13693,49 @@ const flexMessage = {
                      const lineUid = getBookingLineUid(newBookingData);
                      if (lineUid) newBookingData.lineUid = lineUid;
 
-                     const docRef = await addDoc(getCol('bookings'), newBookingData); 
-                     if (lineUid && lineNotifConfig.bookingNotif !== false) {
-                         sendBookingLineNotification({ id: docRef.id, ...newBookingData }, initialStatus, lineUid)
+                     const docRef = doc(getCol('bookings'));
+                     const createdBooking = { id: docRef.id, ...newBookingData };
+                     await setDoc(docRef, newBookingData);
+                     const isLineSent = Boolean(lineUid && lineNotifConfig.bookingNotif !== false);
+                     if (isLineSent) {
+                         sendBookingLineNotification(createdBooking, initialStatus, lineUid)
                              .catch(e => console.warn('LINE notification error:', e));
                      }
                      setIsGeneralBookingOpen(false); 
-                     showToast(
-                       hasBedSelected
-                         ? `เพิ่มคิว Walk-in เข้าเตียง ${formData.bedNumber} และอัปเดตคิวว่างเวลา ${newBookingData.time} น. สำเร็จ`
-                         : 'เพิ่มคิวนัดหมายใหม่สำเร็จ'
-                     ); 
+                     const shouldSendAutoSms =
+                       !newBookingData.isWalkIn &&
+                       Boolean(newBookingData.customerPhone) &&
+                       formData.sendSmsAfterSave !== false &&
+                       smsConfig?.enabled !== false;
+
+                     if (shouldSendAutoSms) {
+                       showToast('บันทึกคิวสำเร็จ • กำลังส่ง SMS ลิงก์ตั๋วจองให้ลูกค้า...');
+                       sendBookingSmsViaApi(createdBooking, {
+                         includeLink: smsConfig?.includeLink !== false,
+                         sender: smsConfig?.sender
+                       }).then((smsRes) => {
+                         if (smsRes?.ok) {
+                           showToast(
+                             smsRes.provider === 'traccar'
+                               ? `ส่ง SMS ลิงก์ตั๋วจองผ่านซิมร้านไปที่ ${newBookingData.customerPhone} สำเร็จ!`
+                               : `ส่ง SMS ตั๋วจองไปที่ ${newBookingData.customerPhone} สำเร็จ! (เหลือ ${smsRes.balance ?? '-'} เครดิต)`
+                           );
+                         } else {
+                           showToast(`ส่ง SMS อัตโนมัติไม่สำเร็จ: ${smsRes?.error || 'ตรวจสอบการตั้งค่า'}`);
+                           setSmsShareBookingModal({
+                             booking: createdBooking,
+                             lineSent: isLineSent,
+                             smsError: smsRes?.error || 'ไม่สามารถส่ง SMS อัตโนมัติได้'
+                           });
+                         }
+                       });
+                     } else {
+                       showToast(
+                         hasBedSelected
+                           ? `เพิ่มคิว Walk-in เข้าเตียง ${formData.bedNumber} และอัปเดตคิวว่างเวลา ${newBookingData.time} น. สำเร็จ`
+                           : 'เพิ่มคิวนัดหมายใหม่สำเร็จ'
+                       );
+                     } 
                  } catch (err) { 
                      showToast('ข้อผิดพลาด: ' + err.message); 
                  }
@@ -14535,6 +14635,54 @@ const flexMessage = {
                       <span>ซื้อครีมที่ POS</span>
                     </button>
                   </div>
+
+                  {/* 📱 ส่งลิงก์ตั๋วจองทาง SMS อัตโนมัติ (SMS-KUB) / คัดลอกลิงก์ */}
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isSendingTicketSms}
+                      onClick={async () => {
+                        setIsSendingTicketSms(true);
+                        const res = await sendBookingSmsViaApi(bookingTicket, {
+                          includeLink: smsConfig?.includeLink !== false,
+                          sender: smsConfig?.sender,
+                          forceTest: true
+                        });
+                        setIsSendingTicketSms(false);
+                        if (res?.ok) {
+                          setBookingTicket(prev => prev ? ({ ...prev, smsSent: true }) : null);
+                          showToast(`ส่ง SMS ตั๋วจองไปที่ ${bookingTicket.customerPhone || ''} สำเร็จ! (เหลือ ${res.balance ?? '-'} เครดิต)`);
+                        } else {
+                          showToast(`ส่ง SMS ไม่สำเร็จ: ${res?.error || 'เกิดข้อผิดพลาด'}`);
+                        }
+                      }}
+                      className="py-2.5 px-3 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                    >
+                      {isSendingTicketSms ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+                      <span>{isSendingTicketSms ? 'กำลังส่ง SMS...' : (bookingTicket.smsSent ? 'ส่ง SMS ซ้ำ (ส่งแล้ว)' : 'ส่ง SMS ตั๋วจองทันที')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const url = getBookingTicketUrl(bookingTicket);
+                        try {
+                          await navigator.clipboard.writeText(url);
+                        } catch {
+                          const ta = document.createElement('textarea');
+                          ta.value = url;
+                          document.body.appendChild(ta);
+                          ta.select();
+                          document.execCommand('copy');
+                          document.body.removeChild(ta);
+                        }
+                        showToast('คัดลอกลิงก์ตั๋วจอง E-Ticket แล้ว');
+                      }}
+                      className="py-2.5 px-3 bg-white hover:bg-teal-50 text-teal-800 border border-teal-300 rounded-xl text-xs font-bold shadow-2xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <Copy size={14} className="text-teal-600" />
+                      <span>คัดลอกลิงก์ตั๋วจอง</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Status Selection Buttons */}
@@ -15379,6 +15527,8 @@ const flexMessage = {
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="products" icon={Package} label="คลังสินค้า" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="courses" icon={FileText} label="ใบคอร์ส" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="customers" icon={Users} label="ฐานลูกค้า" />
+                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="skin_reviews" icon={Camera} label="รีวิวผิวหน้า" />
+                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="articles" icon={BookOpen} label="บทความความรู้" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="histories" icon={HistoryIcon} label="ประวัติบริการ" />
                   {globalRole === 'owner' && (
                      <>
@@ -15732,6 +15882,15 @@ const flexMessage = {
             </div>
           </div>
         </div>
+      )}
+
+      {smsShareBookingModal && (
+        <BookingSmsShareModal
+          booking={smsShareBookingModal.booking}
+          lineSent={smsShareBookingModal.lineSent}
+          smsError={smsShareBookingModal.smsError}
+          onClose={() => setSmsShareBookingModal(null)}
+        />
       )}
 
       {adminEnlargedPhoto && (
