@@ -2659,3 +2659,264 @@ exports.shareProduct = functions.region('asia-southeast1').https.onRequest(async
     return res.redirect('https://liff.line.me/1657901378-jqDBnplK?page=shop');
   }
 });
+
+// 🌐 Master Catalog REST API — ส่งออกรายการสินค้าจากฐานข้อมูล iris-care ให้ Iris Network Platform (หลังบ้านสาขาอื่น) ดึงไปขายและจัดการสต๊อกได้
+exports.catalogApi = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
+    return res.status(204).send('');
+  }
+  if (req.method !== 'GET') {
+    return res.status(405).json({ status: 'error', message: 'Method Not Allowed (use GET)' });
+  }
+
+  try {
+    const db = getFirestore('iris-care');
+    const snap = await db.collection('products').get();
+
+    const searchQ = String(req.query.search || '').trim().toLowerCase();
+    const brandFilter = String(req.query.brand || '').trim().toUpperCase();
+    const includeInactive = req.query.includeInactive === '1' || req.query.includeInactive === 'true';
+
+    const FALLBACK_IMG = 'https://iris-clinic-app.web.app/help/shopping-guide-steps.jpg';
+
+    const items = [];
+    snap.forEach((doc) => {
+      const d = doc.data() || {};
+      const name = String(d['ชื่อสินค้า'] || d.name || d.col_2 || d.col_4 || '').trim();
+      if (!name) return;
+
+      const rawPrice = d['ราคาขายเต็ม'] || d['ราคาปกติ'] || d['ราคา'] || d.col_6 || d.price || 0;
+      const retailPrice = Number(String(rawPrice).replace(/[^0-9.]/g, '')) || 0;
+      if (retailPrice <= 0 && !includeInactive) return;
+
+      const statusStr = String(d['สถานะ'] || d.status || '').trim().toLowerCase();
+      const hiddenFlag = d.isHidden === true || d.hidden === true || d.isActive === false || statusStr === 'ปิดการขาย' || statusStr === 'inactive' || statusStr === 'deleted';
+      if (hiddenFlag && !includeInactive) return;
+
+      const sku = String(d['รหัส'] || d.col_1 || d.code || d.sku || doc.id).trim();
+      const codeUpper = sku.toUpperCase();
+      const nameUpper = name.toUpperCase().replace(/\s+/g, '');
+      const nameLower = name.toLowerCase();
+      const category = String(d['หมวดสินค้า'] || d['หมวดหมู่'] || d['ประเภท'] || d.col_4 || d.category || d.type || '').trim();
+      const catUpper = category.toUpperCase().replace(/\s+/g, '');
+      const catLower = category.toLowerCase();
+      const unit = String(d['หน่วยนับ'] || d.col_7 || d.col_5 || d.unit || 'ชิ้น').trim();
+      const unitLower = unit.toLowerCase();
+
+      // 🚫 กรองคอร์ส ทรีทเม้นท์ ลงเครื่อง และบริการหน้าร้านออก (เอาเฉพาะผลิตภัณฑ์ที่จัดส่งออนไลน์ได้)
+      const isCourseOrTreatment =
+        d.type === 'service' ||
+        d.type === 'course' ||
+        d.isCourse === true ||
+        d.isService === true ||
+        codeUpper.startsWith('COURSE') ||
+        codeUpper.startsWith('SRV') ||
+        unitLower === 'ครั้ง' ||
+        unitLower.includes('คอร์ส') ||
+        unitLower.includes('คอส') ||
+        /\d+\s*ครั้ง/i.test(name) ||
+        /(คอร์ส|คอส|ทรีทเม้น|ทรีทเมน|ทรีตเม้น|ทรีตเมน|treatment|course|service|บริการ|หัตถการ|ลงเครื่อง|รายครั้ง|ซื้อเพิ่มโปร|สกินสครับเบอร์|โอโซน|เมโส|ผลักวิตามิน|ฉายแสง|ดูดสิว|กดสิว|ขัดหน้า|นวดหน้า)/i.test(
+          `${category} ${name}`
+        );
+      if (isCourseOrTreatment) return;
+
+      // ระบุแบรนด์มาตรฐานเครือข่าย
+      let brand = 'IRIS';
+      if (catUpper.includes('PUREFRESH') || nameUpper.includes('PUREFRESH') || name.includes('เพียว') || codeUpper.startsWith('P')) {
+        brand = 'PUREFRESH';
+      } else if (catUpper.includes('JENESS') || nameUpper.includes('JENESS') || name.includes('เจเนส')) {
+        brand = 'JENESS';
+      } else if (catUpper.includes('IRIS') || name.includes('ไอริส') || /^(RTC|RTT|RTE|RTS|RTB|IQ|IR)/.test(codeUpper)) {
+        brand = 'IRIS';
+      } else if (category) {
+        brand = category.slice(0, 24);
+      }
+
+      const noDiscount =
+        d.noDiscount === true ||
+        unitLower.includes('ซอง') ||
+        codeUpper === 'RTC013' ||
+        nameUpper.includes('สบู่มินิ') ||
+        nameUpper.includes('MINIHERBALSOAP') ||
+        nameUpper.includes('MINISOAP');
+
+      let imageUrl = FALLBACK_IMG;
+      const imgRaw = d['รูปภาพ'] || d['รูป'] || d.image || d.img || d.col_13 || '';
+      if (typeof imgRaw === 'string' && imgRaw.includes('http')) {
+        const firstUrl = imgRaw.split(/[\n, ]+/).map((s) => s.trim()).find((s) => s.startsWith('http'));
+        if (firstUrl) imageUrl = firstUrl;
+      } else if (Array.isArray(d.images) && d.images.length > 0) {
+        const first = typeof d.images[0] === 'object' ? d.images[0]?.src : d.images[0];
+        if (typeof first === 'string' && first.startsWith('http')) imageUrl = first;
+      }
+
+      const rawDesc = String(d['รายละเอียดสินค้า'] || d['รายละเอียด'] || d.description || d.desc || '')
+        .replace(/<[^>]+>/g, '')
+        .trim();
+
+      const rawStock = d['คงเหลือ'] ?? d['สต๊อก'] ?? d['จำนวนคงเหลือ'] ?? d.stock ?? d.stockQty ?? d.col_8 ?? 0;
+      const sourceStockQty = Math.max(0, Number(String(rawStock).replace(/[^0-9.-]/g, '')) || 0);
+
+      const item = {
+        id: doc.id,
+        sku,
+        name,
+        brand,
+        category: category || brand,
+        unit,
+        retailPrice,
+        noDiscount,
+        imageUrl,
+        description: rawDesc.slice(0, 300),
+        sourceStockQty,
+        isActive: !hiddenFlag,
+      };
+
+      if (brandFilter && item.brand.toUpperCase() !== brandFilter) return;
+      if (searchQ && !`${item.name} ${item.sku} ${item.brand} ${item.category}`.toLowerCase().includes(searchQ)) {
+        return;
+      }
+
+      items.push(item);
+    });
+
+    items.sort((a, b) => a.sku.localeCompare(b.sku, 'th'));
+
+    res.set('Cache-Control', 'public, max-age=60, s-maxage=120');
+    return res.status(200).json({
+      status: 'ok',
+      source: 'iris-clinic-app/iris-care/products',
+      syncedAt: new Date().toISOString(),
+      count: items.length,
+      products: items,
+    });
+  } catch (err) {
+    console.error('catalogApi error:', err);
+    return res.status(500).json({ status: 'error', message: err.message || 'Internal Server Error' });
+  }
+});
+
+// 👥 Central Customers & VIP Membership REST API — ส่งออกรายชื่อลูกค้าจาก iris-care ให้ระบบเครือข่ายดึงเข้าส่วนกลางและสาขา
+exports.customersApi = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
+    return res.status(204).send('');
+  }
+  if (req.method !== 'GET') {
+    return res.status(405).json({ status: 'error', message: 'Method Not Allowed (use GET)' });
+  }
+
+  try {
+    const db = getFirestore('iris-care');
+    const snap = await db.collection('customers').get();
+
+    const searchQ = String(req.query.search || '').trim().toLowerCase();
+    const vipOnly = req.query.vipOnly === '1' || req.query.vipOnly === 'true';
+    const defaultBranch = String(req.query.defaultBranch || 'ไอริส คลินิก เกาะสมุย').trim();
+    const limitNum = Math.min(2000, Math.max(1, Number(req.query.limit || 500) || 500));
+
+    const byPhone = new Map();
+
+    snap.forEach((doc) => {
+      const d = doc.data() || {};
+      const rawPhone = String(d['เบอร์โทร'] || d['เบอร์โทรศัพท์'] || d.phone || d.cleanPhone || d.col_3 || '').replace(/\D/g, '');
+      const name = String(d['ชื่อ-นามสกุล'] || d['ชื่อ'] || d.name || d.displayName || d.col_1 || d.col_2 || '').trim();
+      if (!rawPhone && !name) return;
+
+      const key = rawPhone.length >= 9 ? rawPhone : `id_${doc.id}`;
+      const nickname = String(d.nickname || d['ชื่อเล่น'] || '').trim();
+      const rawCardNo = String(
+        d.membershipCardNo || d.memberCardNo || d['หมายเลขใบสะสม'] || d['เลขที่ใบสะสม'] || d['บัตรสมาชิก'] || d['เลขบัตรสมาชิก'] || d.col_11 || ''
+      ).trim();
+      const memberCardNo = rawCardNo && rawCardNo !== '-' && rawCardNo !== '0' ? rawCardNo : '';
+
+      const memberStatus = String(d['สถานะสมาชิก'] || d.col_7 || '').trim() || 'ทั่วไป';
+      const totalAccumulated = Math.max(
+        0,
+        Number(String(d.productAccumulatedAmount ?? d.totalAccumulated ?? d['ยอดสะสม'] ?? 0).replace(/[^0-9.]/g, '')) || 0
+      );
+      const points = Math.max(
+        0,
+        Number(String(d.points ?? d['แต้มสะสม'] ?? 0).replace(/[^0-9.]/g, '')) || 0
+      );
+
+      const isVip = Boolean(
+        d.isVipUpgrade ||
+          d.hasMemberCard ||
+          memberStatus.includes('VIP') ||
+          memberStatus.includes('มีสิทธิ์ส่วนลด') ||
+          memberStatus.includes('พนักงาน') ||
+          totalAccumulated >= 5000
+      );
+
+      const tier = isVip ? 'vip' : totalAccumulated >= 1000 || memberStatus.includes('สะสมยอด') ? 'accum' : 'general';
+
+      const rawBranch = String(
+        d.registeredBranchName || d['สาขาที่สมัคร'] || d['สาขา'] || d.branch || d.col_8 || ''
+      ).trim();
+      const registeredBranchName = rawBranch && rawBranch !== '-' ? rawBranch : defaultBranch;
+
+      const address = String(d.address || d['ที่อยู่'] || d.shippingAddress || '').trim();
+      const province = String(d.province || d['จังหวัด'] || '').trim();
+      const zipcode = String(d.zipcode || d['รหัสไปรษณีย์'] || '').trim();
+
+      const item = {
+        id: doc.id,
+        phone: rawPhone,
+        name: name || rawPhone,
+        nickname,
+        memberCardNo,
+        memberStatus: isVip ? 'สมาชิกระดับ VIP' : memberStatus,
+        isVip,
+        tier,
+        totalAccumulated,
+        points,
+        registeredBranchName,
+        savedAddress: address
+          ? { name: name || rawPhone, phone: rawPhone, address, province, zipcode }
+          : null,
+      };
+
+      // หากเบอร์โทรซ้ำ ให้เก็บข้อมูลที่สมบูรณ์กว่า (VIP หรือยอดสะสมสูงกว่า)
+      const prev = byPhone.get(key);
+      if (!prev || (item.isVip && !prev.isVip) || item.totalAccumulated > prev.totalAccumulated) {
+        byPhone.set(key, item);
+      }
+    });
+
+    let list = Array.from(byPhone.values());
+    if (vipOnly) list = list.filter((c) => c.isVip);
+    if (searchQ) {
+      list = list.filter((c) =>
+        `${c.name} ${c.phone} ${c.memberCardNo} ${c.registeredBranchName}`.toLowerCase().includes(searchQ)
+      );
+    }
+
+    // เรียง VIP และยอดสะสมสูงขึ้นก่อน
+    list.sort((a, b) => {
+      if (a.isVip !== b.isVip) return a.isVip ? -1 : 1;
+      return b.totalAccumulated - a.totalAccumulated;
+    });
+
+    const totalCount = list.length;
+    const sliced = list.slice(0, limitNum);
+
+    res.set('Cache-Control', 'public, max-age=60, s-maxage=120');
+    return res.status(200).json({
+      status: 'ok',
+      source: 'iris-clinic-app/iris-care/customers',
+      syncedAt: new Date().toISOString(),
+      totalCount,
+      count: sliced.length,
+      customers: sliced,
+    });
+  } catch (err) {
+    console.error('customersApi error:', err);
+    return res.status(500).json({ status: 'error', message: err.message || 'Internal Server Error' });
+  }
+});

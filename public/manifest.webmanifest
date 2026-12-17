@@ -1,0 +1,26 @@
+{
+  "name": "Iris Clinic Admin & POS",
+  "short_name": "Iris Admin",
+  "description": "ระบบจัดการคลินิก POS คิว และสต๊อกสินค้า Iris Clinic",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#0d9488",
+  "icons": [
+    {
+      "src": "/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
+

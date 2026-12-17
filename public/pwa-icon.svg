@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgAdmin" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#115e59"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <linearGradient id="goldGlow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="50%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgAdmin)"/>
+  <circle cx="410" cy="100" r="140" fill="#ffffff" opacity="0.06"/>
+  <circle cx="100" cy="420" r="120" fill="#2dd4bf" opacity="0.10"/>
+  <!-- 4-point sparkle -->
+  <path d="M256 96 C264 176 296 208 376 216 C296 224 264 256 256 336 C248 256 216 224 136 216 C216 208 248 176 256 96 Z" fill="url(#goldGlow)"/>
+  <circle cx="348" cy="138" r="14" fill="#ffffff" opacity="0.9"/>
+  <circle cx="176" cy="294" r="10" fill="#5eead4" opacity="0.9"/>
+  <!-- Brand text -->
+  <text x="256" y="408" text-anchor="middle" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="60" font-weight="900" letter-spacing="6">IRIS</text>
+  <text x="256" y="454" text-anchor="middle" fill="#99f6e4" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="28" font-weight="800" letter-spacing="8">ADMIN POS</text>
+</svg>
+
