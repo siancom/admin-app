@@ -2945,13 +2945,16 @@ async function dispatchIrisNotification({
   lineUserId = '',
   deepLink = {},
   imageUrl = '',
+  saveToBell = true,
+  collapseId = '',
+  silent = false,
 }) {
   if (!title || !body) return { notifId: null, pushSent: 0, pushTotal: 0 };
 
   const cleanPhone = normalizeThaiPhoneNotif(customerPhone);
   const nowIso = new Date().toISOString();
 
-  // 1. บันทึกเข้าศูนย์แจ้งเตือนในแอพ (customer_notifications)
+  // 1. บันทึกเข้าศูนย์แจ้งเตือนในแอพ (customer_notifications) เฉพาะรายการที่ควรอยู่ในกระดิ่ง (ไม่เอาแชทไปปน)
   const notifPayload = {
     category,
     title: String(title).slice(0, 140),
@@ -2967,7 +2970,11 @@ async function dispatchIrisNotification({
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     createdAtIso: nowIso,
   };
-  const notifRef = await db.collection('customer_notifications').add(notifPayload);
+  let notifId = `push-${Date.now()}`;
+  if (saveToBell) {
+    const notifRef = await db.collection('customer_notifications').add(notifPayload);
+    notifId = notifRef.id;
+  }
 
   // 2. ค้นหา FCM Push Tokens ที่ตรงกับกลุ่มเป้าหมาย
   let tokenDocs = [];
@@ -2993,9 +3000,20 @@ async function dispatchIrisNotification({
     console.error('dispatchIrisNotification token query error:', err);
   }
 
-  const tokens = tokenDocs.map((d) => d.data()?.token).filter(Boolean);
+  // ลบ Token ซ้ำ 100% ป้องกันยิงเบิ้ลเข้าเครื่องเดิม
+  const uniqueTokenEntries = [];
+  const seenTokenStrs = new Set();
+  for (const d of tokenDocs) {
+    const t = d.data()?.token;
+    if (t && !seenTokenStrs.has(t)) {
+      seenTokenStrs.add(t);
+      uniqueTokenEntries.push({ doc: d, token: t });
+    }
+  }
+  const tokens = uniqueTokenEntries.map((e) => e.token);
+  const dedupedDocs = uniqueTokenEntries.map((e) => e.doc);
   if (tokens.length === 0) {
-    return { notifId: notifRef.id, pushSent: 0, pushTotal: 0 };
+    return { notifId, pushSent: 0, pushTotal: 0 };
   }
 
   // สร้างลิงก์ปลายทางเมื่อแตะการแจ้งเตือนหน้าจอล็อก
@@ -3009,7 +3027,7 @@ async function dispatchIrisNotification({
 
   for (let i = 0; i < tokens.length; i += 500) {
     const chunkTokens = tokens.slice(i, i + 500);
-    const chunkDocs = tokenDocs.slice(i, i + 500);
+    const chunkDocs = dedupedDocs.slice(i, i + 500);
     try {
       const resp = await admin.messaging().sendEachForMulticast({
         tokens: chunkTokens,
@@ -3021,6 +3039,7 @@ async function dispatchIrisNotification({
         apns: {
           headers: {
             'apns-priority': '10',
+            ...(collapseId ? { 'apns-collapse-id': String(collapseId).slice(0, 64) } : {}),
           },
           payload: {
             aps: {
@@ -3028,7 +3047,7 @@ async function dispatchIrisNotification({
                 title: notifPayload.title,
                 body: notifPayload.body,
               },
-              sound: 'iris_notif.caf',
+              ...(silent ? {} : { sound: 'iris_notif.caf' }),
               badge: 1,
               'mutable-content': 1,
             },
@@ -3036,9 +3055,11 @@ async function dispatchIrisNotification({
         },
         android: {
           priority: 'high',
+          ...(collapseId ? { collapseKey: String(collapseId).slice(0, 64) } : {}),
           notification: {
-            sound: 'iris_notif',
+            ...(silent ? {} : { sound: 'iris_notif' }),
             channelId: 'iris_notifications',
+            ...(collapseId ? { tag: String(collapseId).slice(0, 64) } : {}),
           },
         },
         webpush: {
@@ -3047,13 +3068,14 @@ async function dispatchIrisNotification({
             body: notifPayload.body,
             icon: 'https://iris-clinic-app.web.app/pwa-192.png',
             badge: 'https://iris-clinic-app.web.app/pwa-192.png',
-            tag: `iris-${category}-${notifRef.id}`,
-            renotify: true,
+            tag: collapseId || `iris-${category}-${notifId}`,
+            renotify: !silent,
+            silent: Boolean(silent),
           },
           fcmOptions: { link: clickUrl },
         },
         data: {
-          notifId: notifRef.id,
+          notifId,
           category: String(category),
           tab: String(deepLink?.tab || 'shop'),
           orderId: String(deepLink?.orderId || ''),
@@ -3090,7 +3112,7 @@ async function dispatchIrisNotification({
     );
   }
 
-  return { notifId: notifRef.id, pushSent, pushTotal: tokens.length };
+  return { notifId, pushSent, pushTotal: tokens.length };
 }
 
 // 📦 1. แจ้งเตือนอัตโนมัติเมื่อมีการสั่งซื้อหรือสถานะออเดอร์เปลี่ยน
@@ -3423,3 +3445,52 @@ exports.appOtpApi = functions.region('asia-southeast1').https.onRequest(async (r
     return res.status(500).json({ ok: false, error: err.message || 'Internal Server Error' });
   }
 });
+
+// 💬 5. แจ้งเตือนแชทแบบมาตรฐาน Shopee: ไม่ปนในกระดิ่ง 🔔 + รวมการ์ดเดียวบนหน้าจอล็อก + หน่วงเสียง 45 วินาทีไม่ให้ร้องรัว
+exports.onChatMessageCreated = onDocumentCreated(
+  { document: 'chat_rooms/{roomId}/messages/{msgId}', database: 'iris-care', region: 'asia-southeast1' },
+  async (event) => {
+    const msg = event.data?.data();
+    if (!msg || msg.sender !== 'admin') return;
+
+    const roomId = event.params.roomId;
+    const db = getFirestore('iris-care');
+    const roomRef = db.collection('chat_rooms').doc(roomId);
+    const roomSnap = await roomRef.get();
+    if (!roomSnap.exists) return;
+    const room = roomSnap.data() || {};
+
+    const nowMs = Date.now();
+    const lastPushMs = Number(room.lastPushSentAtMs || 0);
+    const withinCooldown = nowMs - lastPushMs < 45000; // 45 วินาที: พิมพ์รัวๆ จะอัปเดตข้อความทับการ์ดเดิมแบบเงียบๆ ไม่ร้องซ้ำ
+
+    if (!withinCooldown) {
+      await roomRef.set({ lastPushSentAtMs: nowMs }, { merge: true }).catch(() => {});
+    }
+
+    const previewText =
+      msg.type === 'image'
+        ? '📷 ส่งรูปภาพให้คุณ'
+        : msg.type === 'product'
+        ? `🛍️ แนะนำสินค้า: ${msg.card?.name || ''}`
+        : msg.type === 'coupon'
+        ? `🎟️ ส่งคูปองส่วนลด: ${msg.card?.couponCode || ''}`
+        : String(msg.text || 'คุณมีข้อความใหม่จากเจ้าหน้าที่ IRIS');
+
+    await dispatchIrisNotification({
+      db,
+      category: 'chat',
+      title: `💬 ${msg.senderName || 'เจ้าหน้าที่ IRIS'}`,
+      body: previewText,
+      icon: '💬',
+      targetScope: 'user',
+      customerId: room.customerId || '',
+      customerPhone: room.customerPhone || '',
+      lineUserId: room.lineUserId || '',
+      deepLink: { tab: 'chat', roomId },
+      saveToBell: false, // แยกออกจากกระดิ่งแจ้งเตือน 🔔 (โชว์เฉพาะจุดแดงที่ปุ่มแชท 💬)
+      collapseId: `chat-${roomId}`, // รวมการ์ดเดียวบนหน้าจอล็อก ไม่กองเป็นหลายแถว
+      silent: withinCooldown,
+    });
+  }
+);

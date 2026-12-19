@@ -167,6 +167,7 @@ const PromotionManager = lazy(() => import('./components/PromotionManager'));
 const CouponManager = lazy(() => import('./components/CouponManager'));
 const MarketingPromoManager = lazy(() => import('./components/MarketingPromoManager'));
 const AppNotificationManager = lazy(() => import('./components/AppNotificationManager'));
+const AdminChatCenter = lazy(() => import('./components/AdminChatCenter'));
 const GamificationManager = lazy(() => import('./components/GamificationManager'));
 const StoreInstallmentManager = lazy(() => import('./components/StoreInstallmentManager'));
 const EmployeePortal = lazy(() => import('./components/EmployeePortal'));
@@ -1184,11 +1185,25 @@ export default function App() {
     return () => { cancelled = true; clearTimeout(firstRun); clearInterval(interval); };
   }, []);
 
+  const [chatUnreadTotal, setChatUnreadTotal] = useState(0);
+
   // Subscribe to coupons for broadcast selector
   useEffect(() => {
     const unsub = onSnapshot(getCol('coupons'), (snap) => {
       setCouponsForBroadcast(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
+    return () => unsub();
+  }, []);
+
+  // Subscribe live unread count for Customer Chat
+  useEffect(() => {
+    const unsub = onSnapshot(getCol('chat_rooms'), (snap) => {
+      let total = 0;
+      snap.docs.forEach((d) => {
+        total += Number(d.data()?.unreadByAdmin || 0);
+      });
+      setChatUnreadTotal(total);
+    }, () => {});
     return () => unsub();
   }, []);
 
@@ -7850,6 +7865,7 @@ const flexMessage = {
           <SidebarItem activeTab={activeTab} setActiveTab={(t) => { setActiveTab(t); if(t === "bookings") setFilterBookingStatus("today_upcoming"); }} setSidebarOpen={setSidebarOpen} id="bookings" icon={Calendar} label="ตารางนัดหมาย" badge={bookingStats.badgeCount} />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="calendar_dashboard" icon={CalendarDays} label="ปฏิทินวันหยุดและคิวจอง" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="orders" icon={ShoppingCart} label="คำสั่งซื้อ" badge={orderStats.pending} />
+          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="customer_chat" icon={MessageSquare} label="แชทลูกค้า" badge={chatUnreadTotal} />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="store_bnpl" icon={CreditCard} label="แบ่งจ่ายร้าน (BNPL)" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="masterCourses" icon={Layers} label="คอร์สโปรโมชั่น" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="promotions" icon={Tag} label="จัดการโปรโมชั่น (POS)" />
@@ -8028,6 +8044,21 @@ const flexMessage = {
         {activeTab === 'app_notifications' && (
           <AppNotificationManager
             db={db}
+            showToast={showToast}
+          />
+        )}
+
+        {/* --- CUSTOMER LIVE CHAT CENTER TAB --- */}
+        {activeTab === 'customer_chat' && (
+          <AdminChatCenter
+            db={db}
+            storage={storage}
+            customers={customers}
+            products={products}
+            orders={orders}
+            courses={courses}
+            coupons={couponsForBroadcast}
+            activeStaff={activeStaff}
             showToast={showToast}
           />
         )}
@@ -15570,6 +15601,7 @@ const flexMessage = {
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="promotions" icon={Tag} label="โปรโมชัน(POS)" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="marketing_promos" icon={Sparkles} label="แบนเนอร์" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="app_notifications" icon={Bell} label="แจ้งเตือนแอพ" />
+                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="customer_chat" icon={MessageSquare} label="แชทลูกค้า" badge={chatUnreadTotal} />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="coupons" icon={Ticket} label="คูปอง" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="gamification" icon={Gift} label="ลุ้นโชค" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="products" icon={Package} label="คลังสินค้า" />
