@@ -1,4 +1,5 @@
 const functions = require("firebase-functions/v1");
+const { onDocumentWritten, onDocumentCreated } = require("firebase-functions/v2/firestore");
 const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 admin.initializeApp();
@@ -2918,5 +2919,507 @@ exports.customersApi = functions.region('asia-southeast1').https.onRequest(async
   } catch (err) {
     console.error('customersApi error:', err);
     return res.status(500).json({ status: 'error', message: err.message || 'Internal Server Error' });
+  }
+});
+
+// ============================================================================
+// 🔔 SHOPEE-STYLE IN-APP NOTIFICATIONS & FCM WEB PUSH SYSTEM
+// ============================================================================
+
+const normalizeThaiPhoneNotif = (raw) => {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('66') && digits.length >= 11) return '0' + digits.slice(2);
+  return digits;
+};
+
+async function dispatchIrisNotification({
+  db,
+  category = 'promo',
+  title = '',
+  body = '',
+  icon = '🔔',
+  targetScope = 'user', // 'user' | 'all' | 'vip'
+  customerId = '',
+  customerPhone = '',
+  lineUserId = '',
+  deepLink = {},
+  imageUrl = '',
+}) {
+  if (!title || !body) return { notifId: null, pushSent: 0, pushTotal: 0 };
+
+  const cleanPhone = normalizeThaiPhoneNotif(customerPhone);
+  const nowIso = new Date().toISOString();
+
+  // 1. บันทึกเข้าศูนย์แจ้งเตือนในแอพ (customer_notifications)
+  const notifPayload = {
+    category,
+    title: String(title).slice(0, 140),
+    body: String(body).slice(0, 400),
+    icon,
+    targetScope,
+    customerId: String(customerId || ''),
+    customerPhone: cleanPhone,
+    lineUserId: String(lineUserId || ''),
+    deepLink: deepLink || {},
+    imageUrl: String(imageUrl || ''),
+    read: false,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    createdAtIso: nowIso,
+  };
+  const notifRef = await db.collection('customer_notifications').add(notifPayload);
+
+  // 2. ค้นหา FCM Push Tokens ที่ตรงกับกลุ่มเป้าหมาย
+  let tokenDocs = [];
+  try {
+    const tokensCol = db.collection('customer_push_tokens');
+    if (targetScope === 'all') {
+      const snap = await tokensCol.where('active', '==', true).get();
+      tokenDocs = snap.docs;
+    } else if (targetScope === 'vip') {
+      const snap = await tokensCol.where('active', '==', true).where('isVip', '==', true).get();
+      tokenDocs = snap.docs;
+    } else {
+      const byToken = new Map();
+      const queries = [];
+      if (customerId) queries.push(tokensCol.where('customerId', '==', String(customerId)).where('active', '==', true).get());
+      if (cleanPhone) queries.push(tokensCol.where('phone', '==', cleanPhone).where('active', '==', true).get());
+      if (lineUserId) queries.push(tokensCol.where('lineUserId', '==', String(lineUserId)).where('active', '==', true).get());
+      const snaps = await Promise.all(queries);
+      snaps.forEach((s) => s.docs.forEach((d) => byToken.set(d.id, d)));
+      tokenDocs = Array.from(byToken.values());
+    }
+  } catch (err) {
+    console.error('dispatchIrisNotification token query error:', err);
+  }
+
+  const tokens = tokenDocs.map((d) => d.data()?.token).filter(Boolean);
+  if (tokens.length === 0) {
+    return { notifId: notifRef.id, pushSent: 0, pushTotal: 0 };
+  }
+
+  // สร้างลิงก์ปลายทางเมื่อแตะการแจ้งเตือนหน้าจอล็อก
+  const linkParams = new URLSearchParams();
+  if (deepLink?.tab) linkParams.set('page', deepLink.tab);
+  if (deepLink?.productId) linkParams.set('productId', deepLink.productId);
+  const clickUrl = `https://iris-clinic-app.web.app/${linkParams.toString() ? '?' + linkParams.toString() : ''}`;
+
+  let pushSent = 0;
+  const staleDocIds = [];
+
+  for (let i = 0; i < tokens.length; i += 500) {
+    const chunkTokens = tokens.slice(i, i + 500);
+    const chunkDocs = tokenDocs.slice(i, i + 500);
+    try {
+      const resp = await admin.messaging().sendEachForMulticast({
+        tokens: chunkTokens,
+        notification: {
+          title: notifPayload.title,
+          body: notifPayload.body,
+          ...(imageUrl ? { imageUrl } : {}),
+        },
+        apns: {
+          headers: {
+            'apns-priority': '10',
+          },
+          payload: {
+            aps: {
+              alert: {
+                title: notifPayload.title,
+                body: notifPayload.body,
+              },
+              sound: 'iris_notif.caf',
+              badge: 1,
+              'mutable-content': 1,
+            },
+          },
+        },
+        android: {
+          priority: 'high',
+          notification: {
+            sound: 'iris_notif',
+            channelId: 'iris_notifications',
+          },
+        },
+        webpush: {
+          notification: {
+            title: notifPayload.title,
+            body: notifPayload.body,
+            icon: 'https://iris-clinic-app.web.app/pwa-192.png',
+            badge: 'https://iris-clinic-app.web.app/pwa-192.png',
+            tag: `iris-${category}-${notifRef.id}`,
+            renotify: true,
+          },
+          fcmOptions: { link: clickUrl },
+        },
+        data: {
+          notifId: notifRef.id,
+          category: String(category),
+          tab: String(deepLink?.tab || 'shop'),
+          orderId: String(deepLink?.orderId || ''),
+          bookingId: String(deepLink?.bookingId || ''),
+          productId: String(deepLink?.productId || ''),
+          couponCode: String(deepLink?.couponCode || ''),
+          clickUrl,
+        },
+      });
+      pushSent += resp.successCount;
+      resp.responses.forEach((r, idx) => {
+        if (!r.success) {
+          const code = r.error?.code || '';
+          if (
+            code === 'messaging/registration-token-not-registered' ||
+            code === 'messaging/invalid-registration-token'
+          ) {
+            const staleDoc = chunkDocs[idx];
+            if (staleDoc) staleDocIds.push(staleDoc.id);
+          }
+        }
+      });
+    } catch (err) {
+      console.error('FCM multicast send error:', err);
+    }
+  }
+
+  // ล้าง token ที่หมดอายุอัตโนมัติ
+  if (staleDocIds.length > 0) {
+    await Promise.all(
+      staleDocIds.map((id) =>
+        db.collection('customer_push_tokens').doc(id).set({ active: false, deactivatedAt: nowIso }, { merge: true }).catch(() => {})
+      )
+    );
+  }
+
+  return { notifId: notifRef.id, pushSent, pushTotal: tokens.length };
+}
+
+// 📦 1. แจ้งเตือนอัตโนมัติเมื่อมีการสั่งซื้อหรือสถานะออเดอร์เปลี่ยน
+exports.onOrderNotification = onDocumentWritten(
+  { document: 'orders/{orderId}', database: 'iris-care', region: 'asia-southeast1' },
+  async (event) => {
+    const before = event.data?.before?.exists ? event.data.before.data() : null;
+    const after = event.data?.after?.exists ? event.data.after.data() : null;
+    if (!after) return;
+
+    const orderId = event.params.orderId;
+    const orderNo = after.orderNo || `#${orderId.slice(-6).toUpperCase()}`;
+    const customerId = after.customerId || '';
+    const customerPhone = after.customerPhone || after.phone || after.shippingPhone || '';
+    const lineUserId = after.lineUserId || '';
+    if (!customerId && !customerPhone && !lineUserId) return;
+
+    const prevStatus = String(before?.status || '');
+    const nextStatus = String(after.status || '');
+    const prevTracking = String(before?.trackingNo || before?.trackingNumber || '');
+    const nextTracking = String(after.trackingNo || after.trackingNumber || '');
+    const prevFulfillment = String(before?.fulfillment || '');
+    const nextFulfillment = String(after.fulfillment || '');
+
+    let title = '';
+    let body = '';
+    let icon = '📦';
+
+    if (!before) {
+      title = `📦 ได้รับคำสั่งซื้อ ${orderNo} แล้ว`;
+      body = `ขอบคุณที่สั่งซื้อกับ IRIS Queen Nature ค่ะ ทีมงานกำลังตรวจสอบคำสั่งซื้อและเตรียมจัดส่งให้คุณ`;
+    } else if (nextTracking && nextTracking !== prevTracking) {
+      icon = '🚚';
+      title = `🚚 พัสดุ ${orderNo} จัดส่งแล้ว!`;
+      body = `เลขพัสดุ: ${nextTracking} แตะเพื่อติดตามสถานะการจัดส่งได้ตลอดเวลาค่ะ`;
+    } else if (nextStatus !== prevStatus || nextFulfillment !== prevFulfillment) {
+      if (nextStatus.includes('จัดส่งสำเร็จ') || nextStatus === 'เสร็จสิ้น') {
+        icon = '✅';
+        title = `✅ คำสั่งซื้อ ${orderNo} จัดส่งสำเร็จ!`;
+        body = `สินค้าถึงมือคุณเรียบร้อยแล้ว ขอบคุณที่ไว้วางใจ IRIS Queen Nature ไอริสเกาะสมุยค่ะ 💖`;
+      } else if (nextStatus.includes('กำลังจัดส่ง') || nextFulfillment === 'shipped') {
+        icon = '🚚';
+        title = `🚚 คำสั่งซื้อ ${orderNo} กำลังจัดส่ง`;
+        body = nextTracking
+          ? `พัสดุออกเดินทางแล้ว เลขพัสดุ: ${nextTracking} ค่ะ`
+          : `พัสดุของคุณออกจากคลินิกแล้ว เตรียมรอรับสินค้าได้เลยค่ะ`;
+      } else if (nextStatus.includes('ชำระเงินแล้ว') || nextStatus.includes('ยืนยัน')) {
+        icon = '💳';
+        title = `💳 ยืนยันคำสั่งซื้อ ${orderNo} เรียบร้อย`;
+        body = `ยืนยันการชำระเงินแล้ว ทีมงานกำลังแพ็คสินค้าคุณภาพส่งตรงให้คุณค่ะ`;
+      } else if (nextStatus.includes('ยกเลิก')) {
+        icon = '❌';
+        title = `คำสั่งซื้อ ${orderNo} ถูกยกเลิก`;
+        body = `คำสั่งซื้อของคุณถูกยกเลิกเรียบร้อยแล้ว หากต้องการความช่วยเหลือทักเจ้าหน้าที่ได้ตลอดค่ะ`;
+      }
+    }
+
+    if (!title) return;
+    const db = getFirestore('iris-care');
+    await dispatchIrisNotification({
+      db,
+      category: 'order',
+      title,
+      body,
+      icon,
+      targetScope: 'user',
+      customerId,
+      customerPhone,
+      lineUserId,
+      deepLink: { tab: 'orders', orderId },
+    });
+  }
+);
+
+// 📅 2. แจ้งเตือนอัตโนมัติเมื่อมีการจองคิวหรือสถานะนัดหมายเปลี่ยน
+exports.onBookingNotification = onDocumentWritten(
+  { document: 'bookings/{bookingId}', database: 'iris-care', region: 'asia-southeast1' },
+  async (event) => {
+    const before = event.data?.before?.exists ? event.data.before.data() : null;
+    const after = event.data?.after?.exists ? event.data.after.data() : null;
+    if (!after) return;
+
+    const bookingId = event.params.bookingId;
+    const customerId = after.customerId || '';
+    const customerPhone = after.customerPhone || after.phone || '';
+    const lineUserId = after.lineUserId || '';
+    if (!customerId && !customerPhone && !lineUserId) return;
+
+    const courseName = after.courseName || after.serviceName || 'บริการดูแลผิว';
+    const dateStr = after.date || '';
+    const timeStr = after.time || '';
+    const branch = after.branch || 'เกาะสมุย';
+
+    const prevStatus = String(before?.status || '');
+    const nextStatus = String(after.status || '');
+
+    let title = '';
+    let body = '';
+    let icon = '📅';
+
+    if (!before) {
+      title = `📅 บันทึกการจองคิวเรียบร้อย`;
+      body = `${courseName} วันที่ ${dateStr} เวลา ${timeStr} น. (สาขา${branch}) แตะดูตั๋วนัดได้เลยค่ะ`;
+    } else if (nextStatus !== prevStatus) {
+      if (nextStatus.includes('ยืนยัน')) {
+        icon = '✅';
+        title = `✅ ยืนยันคิวนัดหมายแล้ว!`;
+        body = `นัดหมาย ${courseName} วันที่ ${dateStr} เวลา ${timeStr} น. (สาขา${branch}) ยืนยันเรียบร้อยค่ะ`;
+      } else if (nextStatus.includes('กำลังใช้บริการ')) {
+        icon = '✨';
+        title = `✨ ยินดีต้อนรับเข้าสู่บริการ`;
+        body = `ขอให้ผ่อนคลายและมีความสุขกับการดูแลผิว (${courseName}) ที่ IRIS นะคะ 💖`;
+      } else if (nextStatus.includes('เสร็จสิ้น')) {
+        icon = '💖';
+        title = `💖 ขอบคุณที่ใช้บริการ IRIS ค่ะ`;
+        body = `บันทึกประวัติการทำ ${courseName} เรียบร้อยแล้ว แตะดูคอร์สคงเหลือและรีวิวได้เลยค่ะ`;
+      } else if (nextStatus.includes('ยกเลิก')) {
+        icon = '📅';
+        title = `แจ้งยกเลิกนัดหมาย ${dateStr}`;
+        body = `นัดหมาย ${courseName} เวลา ${timeStr} น. ถูกยกเลิกแล้ว สามารถเลือกจองคิวใหม่ได้ตลอดเวลาค่ะ`;
+      }
+    }
+
+    if (!title) return;
+    const db = getFirestore('iris-care');
+    await dispatchIrisNotification({
+      db,
+      category: 'booking',
+      title,
+      body,
+      icon,
+      targetScope: 'user',
+      customerId,
+      customerPhone,
+      lineUserId,
+      deepLink: { tab: 'booking', bookingId },
+    });
+  }
+);
+
+// 📣 3. ส่งแจ้งเตือนบรอดแคสต์จากหลังบ้านแอดมิน (โปรโมชั่น / คูปอง / ประกาศ)
+exports.onBroadcastNotificationCreated = onDocumentCreated(
+  { document: 'notification_broadcasts/{broadcastId}', database: 'iris-care', region: 'asia-southeast1' },
+  async (event) => {
+    const data = event.data?.data();
+    if (!data) return;
+
+    const db = getFirestore('iris-care');
+    const broadcastRef = db.collection('notification_broadcasts').doc(event.params.broadcastId);
+
+    try {
+      const targetScope = ['all', 'vip', 'user'].includes(data.targetScope) ? data.targetScope : 'all';
+      const result = await dispatchIrisNotification({
+        db,
+        category: data.category || 'promo',
+        title: data.title || '✨ ข่าวสารจาก IRIS Queen Nature',
+        body: data.body || '',
+        icon: data.icon || '🎁',
+        targetScope,
+        customerPhone: data.targetPhone || '',
+        deepLink: {
+          tab: data.targetTab || 'shop',
+          couponCode: data.couponCode || '',
+          productId: data.productId || '',
+        },
+        imageUrl: data.imageUrl || '',
+      });
+
+      await broadcastRef.set(
+        {
+          status: 'sent',
+          notifId: result.notifId || '',
+          pushSentCount: result.pushSent,
+          pushTotalTokens: result.pushTotal,
+          sentAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.error('onBroadcastNotificationCreated error:', err);
+      await broadcastRef.set(
+        {
+          status: 'error',
+          errorMessage: err.message || String(err),
+        },
+        { merge: true }
+      );
+    }
+  }
+);
+
+// 🔐 4. Native iOS / Web Fallback SMS OTP API (ไม่พึ่ง Google reCAPTCHA ที่ถูกบล็อกบน capacitor://localhost)
+exports.appOtpApi = functions.region('asia-southeast1').https.onRequest(async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type');
+    return res.status(204).send('');
+  }
+  if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+  try {
+    const db = getFirestore('iris-care');
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = String(req.path || body.action || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+    const rawPhone = String(body.phone || '').replace(/\D/g, '');
+    const phone = rawPhone.startsWith('66') && rawPhone.length >= 11 ? '0' + rawPhone.slice(2) : rawPhone;
+
+    if (phone.length < 9) {
+      return res.status(400).json({ ok: false, error: 'รูปแบบเบอร์โทรศัพท์ไม่ถูกต้อง' });
+    }
+
+    // บัญชี Demo สำหรับ Apple App Review (0810000000 -> OTP 123456)
+    const isAppleDemoPhone = phone === '0810000000';
+
+    if (action === 'send') {
+      if (isAppleDemoPhone) {
+        return res.status(200).json({ ok: true, demo: true, message: 'Demo OTP ready' });
+      }
+      const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+      const expiresAt = Date.now() + 5 * 60 * 1000;
+      await db.collection('app_otp_sessions').doc(phone).set({
+        phone,
+        code: otpCode,
+        attempts: 0,
+        expiresAt,
+        createdAt: new Date().toISOString(),
+      });
+
+      const smsRes = await fetch('https://asia-southeast1-iris-clinic-app.cloudfunctions.net/smsKubProxy/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: phone,
+          message: `รหัส OTP เข้าสู่ระบบ IRIS Queen Nature คือ ${otpCode} (หมดอายุใน 5 นาที)`,
+          forceTest: true,
+        }),
+      });
+      const smsData = await smsRes.json().catch(() => ({}));
+      if (smsRes.ok && smsData.ok !== false) {
+        return res.status(200).json({ ok: true, channel: 'sms', expiresInSec: 300 });
+      }
+
+      // Fallback อัตโนมัติ: ถ้ายังไม่ได้ตั้งค่า SMS Gateway ให้ส่งรหัส OTP 6 หลักเข้าแชท LINE OA ของลูกค้าแทน (ฟรี 100%)
+      let targetLineUid = String(body.lineUserId || '').trim();
+      if (!targetLineUid) {
+        try {
+          const custSnap = await db.collection('customers').get();
+          const last9 = phone.slice(-9);
+          for (const d of custSnap.docs) {
+            const c = d.data() || {};
+            const p = String(c['เบอร์โทร'] || c['เบอร์โทรศัพท์'] || c.phone || '').replace(/\D/g, '');
+            if (p && (p === phone || p.endsWith(last9))) {
+              const uid = String(c.lineUserId || c.lineUid || '').trim();
+              if (uid && !uid.includes('mock')) {
+                targetLineUid = uid;
+                break;
+              }
+            }
+          }
+        } catch (lookupErr) {
+          console.warn('OTP LINE lookup error:', lookupErr?.message);
+        }
+      }
+
+      if (targetLineUid) {
+        const lineToken = 'ZETupyqjlJyWxas+yaTBSDuGIkZKAwd8B6bWsZhmqfC+A00I/9LfZm8fSu31l8buhDOZbJhCivLyWiTVsxCZvOmAB0wmAYf4Q+t2jad/G1ZIzmnfo66k79bG6W9QQJIZcJxWuPEj9K5QAQKlVlXSbgdB04t89/1O/w1cDnyilFU=';
+        const lineRes = await fetch('https://api.line.me/v2/bot/message/push', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${lineToken}`,
+          },
+          body: JSON.stringify({
+            to: targetLineUid,
+            messages: [
+              {
+                type: 'text',
+                text: `🔐 รหัส OTP เข้าสู่ระบบแอพ IRIS Queen Nature ของคุณคือ\n\n👉 ${otpCode}\n\n(รหัสมีอายุ 5 นาที ห้ามแจ้งรหัสนี้ให้ผู้อื่นทราบค่ะ)`,
+              },
+            ],
+          }),
+        });
+        if (lineRes.ok) {
+          return res.status(200).json({ ok: true, channel: 'line', expiresInSec: 300 });
+        }
+      }
+
+      return res.status(502).json({
+        ok: false,
+        error: smsData.error || 'ไม่สามารถส่งรหัส OTP ได้ กรุณาตั้งค่า SMS Gateway ในหลังบ้านแอดมินค่ะ',
+      });
+    }
+
+    if (action === 'verify') {
+      const inputCode = String(body.code || '').replace(/\D/g, '');
+      if (inputCode.length !== 6) {
+        return res.status(400).json({ ok: false, error: 'กรุณากรอกรหัส OTP 6 หลัก' });
+      }
+      if (isAppleDemoPhone && inputCode === '123456') {
+        return res.status(200).json({ ok: true, verified: true });
+      }
+
+      const ref = db.collection('app_otp_sessions').doc(phone);
+      const snap = await ref.get();
+      if (!snap.exists) {
+        return res.status(400).json({ ok: false, code: 'auth/code-expired', error: 'รหัส OTP หมดอายุหรือไม่พบคำขอ กรุณาขอรหัสใหม่ค่ะ' });
+      }
+      const data = snap.data() || {};
+      if (Date.now() > Number(data.expiresAt || 0)) {
+        await ref.delete().catch(() => {});
+        return res.status(400).json({ ok: false, code: 'auth/code-expired', error: 'รหัส OTP หมดอายุแล้ว กรุณากดขอรหัสใหม่ค่ะ' });
+      }
+      if (Number(data.attempts || 0) >= 5) {
+        await ref.delete().catch(() => {});
+        return res.status(400).json({ ok: false, code: 'auth/too-many-requests', error: 'กรอกรหัสผิดเกินกำหนด กรุณาขอรหัส OTP ใหม่ค่ะ' });
+      }
+      if (String(data.code) !== inputCode) {
+        await ref.set({ attempts: Number(data.attempts || 0) + 1 }, { merge: true }).catch(() => {});
+        return res.status(400).json({ ok: false, code: 'auth/invalid-verification-code', error: 'รหัส OTP 6 หลักไม่ถูกต้อง กรุณาตรวจสอบ SMS ล่าสุดแล้วกรอกใหม่ค่ะ' });
+      }
+
+      await ref.delete().catch(() => {});
+      return res.status(200).json({ ok: true, verified: true });
+    }
+
+    return res.status(404).json({ ok: false, error: 'Invalid action' });
+  } catch (err) {
+    console.error('appOtpApi error:', err);
+    return res.status(500).json({ ok: false, error: err.message || 'Internal Server Error' });
   }
 });

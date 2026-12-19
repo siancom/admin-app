@@ -166,6 +166,7 @@ const InventoryDashboard = lazy(() => import('./components/InventoryDashboard'))
 const PromotionManager = lazy(() => import('./components/PromotionManager'));
 const CouponManager = lazy(() => import('./components/CouponManager'));
 const MarketingPromoManager = lazy(() => import('./components/MarketingPromoManager'));
+const AppNotificationManager = lazy(() => import('./components/AppNotificationManager'));
 const GamificationManager = lazy(() => import('./components/GamificationManager'));
 const StoreInstallmentManager = lazy(() => import('./components/StoreInstallmentManager'));
 const EmployeePortal = lazy(() => import('./components/EmployeePortal'));
@@ -7853,6 +7854,7 @@ const flexMessage = {
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="masterCourses" icon={Layers} label="คอร์สโปรโมชั่น" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="promotions" icon={Tag} label="จัดการโปรโมชั่น (POS)" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="marketing_promos" icon={Sparkles} label="แบนเนอร์โปรโมชั่น" />
+          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="app_notifications" icon={Bell} label="แจ้งเตือนแอพ & Push" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="coupons" icon={Ticket} label="จัดการคูปอง" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="gamification" icon={Gift} label="กิจกรรมลุ้นโชค" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="products" icon={Package} label="คลังสินค้า" />
@@ -8019,6 +8021,14 @@ const flexMessage = {
         {activeTab === 'marketing_promos' && (
           <MarketingPromoManager 
              showToast={showToast} 
+          />
+        )}
+
+        {/* --- APP NOTIFICATIONS & PUSH BROADCAST TAB --- */}
+        {activeTab === 'app_notifications' && (
+          <AppNotificationManager
+            db={db}
+            showToast={showToast}
           />
         )}
 
@@ -15559,6 +15569,7 @@ const flexMessage = {
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="masterCourses" icon={Layers} label="คอร์สโปรโมชัน" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="promotions" icon={Tag} label="โปรโมชัน(POS)" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="marketing_promos" icon={Sparkles} label="แบนเนอร์" />
+                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="app_notifications" icon={Bell} label="แจ้งเตือนแอพ" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="coupons" icon={Ticket} label="คูปอง" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="gamification" icon={Gift} label="ลุ้นโชค" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="products" icon={Package} label="คลังสินค้า" />
