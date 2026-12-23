@@ -1,5 +1,6 @@
 const functions = require("firebase-functions/v1");
 const { onDocumentWritten, onDocumentCreated } = require("firebase-functions/v2/firestore");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const admin = require("firebase-admin");
 const { getFirestore } = require("firebase-admin/firestore");
 admin.initializeApp();
@@ -3494,3 +3495,318 @@ exports.onChatMessageCreated = onDocumentCreated(
     });
   }
 );
+
+// ============================================================================
+// 📊 6. SCHEDULED READ-ONLY GOOGLE SHEET AUTO-SYNC (Cloud Scheduler 2nd Gen)
+// ============================================================================
+const DEFAULT_GSHEET_ID = '1eBU1sObLCpvi9ldaBA3h6dVY93eGJQQxF-ZjIWRNpVo';
+const GSHEET_SYNC_TABS = [
+  { key: 'customers', collectionName: 'customers', gid: '0' },
+  { key: 'courses', collectionName: 'courses', gid: '650138217' },
+  { key: 'histories', collectionName: 'histories', gid: '1363874209' },
+];
+
+function parseCsvStrict(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    const next = clean[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') { cell += '"'; i += 1; }
+      else if (ch === '"') { inQuotes = false; }
+      else { cell += ch; }
+    } else if (ch === '"') { inQuotes = true; }
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\r' && next === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; i += 1; }
+    else if (ch === '\n' || ch === '\r') { row.push(cell); rows.push(row); row = []; cell = ''; }
+    else { cell += ch; }
+  }
+  if (cell.length > 0 || row.length > 0) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+const gNormStr = (v) => String(v ?? '').trim();
+const gNormPhone = (v) => {
+  const digits = String(v ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('66') && digits.length === 11) return `0${digits.slice(2)}`;
+  if (digits.length === 9 && !digits.startsWith('0')) return `0${digits}`;
+  return digits;
+};
+const gIsEmpty = (v) => v === undefined || v === null || String(v).trim() === '';
+
+async function fetchGsheetCsvServer(sheetId, gid) {
+  const urls = [
+    `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/gviz/tq?tqx=out:csv&gid=${encodeURIComponent(gid)}`,
+    `https://docs.google.com/spreadsheets/d/${encodeURIComponent(sheetId)}/export?format=csv&gid=${encodeURIComponent(gid)}`,
+  ];
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      const r = await fetch(url, { method: 'GET' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const text = await r.text();
+      if (text && !text.trim().toLowerCase().startsWith('<!doctype html')) return text;
+      throw new Error('Sheet is not shared as Viewer');
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error('Cannot read Google Sheet');
+}
+
+function getGsheetKeys(tabKey, obj) {
+  if (tabKey === 'customers') {
+    const phone = gNormPhone(obj['เบอร์โทร'] || obj.col_3 || obj.phone || obj.cleanPhone);
+    const name = gNormStr(obj['ชื่อ'] || obj.col_1 || obj.cleanName || obj.name).toLowerCase();
+    const keys = [];
+    if (phone && phone.length >= 8) keys.push(`p:${phone}`);
+    if (name) keys.push(`n:${name}`);
+    return keys;
+  }
+  if (tabKey === 'courses') {
+    const ref = gNormStr(obj['เลขที่ใบคอส'] || obj.col_2 || obj.courseRefKey).toUpperCase();
+    const phone = gNormPhone(obj['เบอร์โทร'] || obj.col_1 || obj.phone);
+    const buyDate = gNormStr(obj['วันที่ซื้อ'] || obj.col_3);
+    const cName = gNormStr(obj['ชื่อคอส'] || obj.col_9).toLowerCase();
+    const keys = [];
+    if (ref) keys.push(`ref:${ref}`);
+    if (phone && buyDate && cName) keys.push(`c:${phone}|${buyDate}|${cName}`);
+    return keys;
+  }
+  const refNo = gNormStr(obj['เลขที่อ้างอิง'] || obj.col_38).toUpperCase();
+  const orderNo = gNormStr(obj['หมายเลขคำสั่งซื้อ'] || obj.col_9).toUpperCase();
+  const dateStr = gNormStr(obj['วันที่'] || obj.col_1);
+  const cust = gNormStr(obj['ชื่อลูกค้า'] || obj.col_2).toLowerCase();
+  const type = gNormStr(obj['ประเภท'] || obj.col_4).toLowerCase();
+  const courseRef = gNormStr(obj['เลขที่ใบคอส'] || obj.col_6).toUpperCase();
+  const courseName = gNormStr(obj['ชื่อคอส'] || obj.col_16 || obj['คอสที่ซื้อ'] || obj.col_7).toLowerCase();
+  const prod = gNormStr(obj['สินค้า'] || obj.col_18).toLowerCase();
+  const paid = gNormStr(obj['จำนวนเงินที่ชำระ'] || obj.col_28 || obj['ยอดสินค้า'] || obj.col_19);
+  const branch = gNormStr(obj['สาขา'] || obj.col_39).toLowerCase();
+  const keys = [];
+  if (refNo) keys.push(`ref:${refNo}`);
+  if (orderNo && (prod || courseName)) keys.push(`ord:${orderNo}|${dateStr}|${prod || courseName}`);
+  if (dateStr && cust) keys.push(`cmp:${dateStr}|${cust}|${type}|${courseRef}|${courseName}|${prod}|${paid}|${branch}`);
+  return keys;
+}
+
+async function executeGoogleSheetSync(db, cfg = {}) {
+  const rawId = String(cfg.sheetId || DEFAULT_GSHEET_ID).trim();
+  const matchId = rawId.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  const sheetId = matchId ? matchId[1] : (rawId || DEFAULT_GSHEET_ID);
+  const enabledTabs = cfg.tabs || { customers: true, courses: true, histories: true };
+  const nowIso = new Date().toISOString();
+  const summary = {};
+  let totalCreated = 0;
+  let totalUpdated = 0;
+
+  for (const tab of GSHEET_SYNC_TABS) {
+    if (enabledTabs[tab.key] === false) {
+      summary[tab.key] = { created: 0, updated: 0, skipped: true };
+      continue;
+    }
+
+    const csvText = await fetchGsheetCsvServer(sheetId, tab.gid);
+    const rows = parseCsvStrict(csvText);
+    if (rows.length < 2) {
+      summary[tab.key] = { created: 0, updated: 0 };
+      continue;
+    }
+    const headers = rows[0];
+    const dataRows = rows.slice(1);
+
+    const existingSnap = await db.collection(tab.collectionName).get();
+    const existingIndex = new Map();
+    existingSnap.docs.forEach((d) => {
+      const data = { id: d.id, ...d.data() };
+      getGsheetKeys(tab.key, data).forEach((k) => {
+        if (!existingIndex.has(k)) existingIndex.set(k, data);
+      });
+    });
+
+    const seenNewKeys = new Set();
+    const toCreate = [];
+    const toUpdateMap = new Map();
+
+    for (const cells of dataRows) {
+      const payload = {};
+      let hasVal = false;
+      headers.forEach((rawH, idx) => {
+        const val = gNormStr(cells[idx]);
+        if (!val) return;
+        hasVal = true;
+        const h = gNormStr(rawH);
+        if (h) payload[h] = val;
+        payload[`col_${idx + 1}`] = val;
+      });
+      if (!hasVal) continue;
+
+      const rowKeys = getGsheetKeys(tab.key, payload);
+      let matched = null;
+      for (const k of rowKeys) {
+        if (existingIndex.has(k)) { matched = existingIndex.get(k); break; }
+      }
+
+      if (matched) {
+        const patch = {};
+        Object.entries(payload).forEach(([k, val]) => {
+          if (!gIsEmpty(val) && gIsEmpty(matched[k])) {
+            patch[k] = val;
+          }
+        });
+        if (Object.keys(patch).length > 0) {
+          patch.lastSheetFillAt = nowIso;
+          const prev = toUpdateMap.get(matched.id) || {};
+          toUpdateMap.set(matched.id, { ...patch, ...prev });
+        }
+      } else {
+        if (rowKeys.some((k) => seenNewKeys.has(k))) continue;
+        rowKeys.forEach((k) => seenNewKeys.add(k));
+        toCreate.push({
+          ...payload,
+          importedFromSheet: true,
+          sheetAutoSyncedAt: nowIso,
+          createdAt: nowIso,
+        });
+      }
+    }
+
+    const CHUNK = 400;
+    for (let i = 0; i < toCreate.length; i += CHUNK) {
+      const batch = db.batch();
+      toCreate.slice(i, i + CHUNK).forEach((item) => {
+        batch.set(db.collection(tab.collectionName).doc(), item);
+      });
+      await batch.commit();
+    }
+
+    const updateEntries = Array.from(toUpdateMap.entries());
+    for (let i = 0; i < updateEntries.length; i += CHUNK) {
+      const batch = db.batch();
+      updateEntries.slice(i, i + CHUNK).forEach(([docId, patch]) => {
+        batch.update(db.collection(tab.collectionName).doc(docId), patch);
+      });
+      await batch.commit();
+    }
+
+    summary[tab.key] = { created: toCreate.length, updated: updateEntries.length };
+    totalCreated += toCreate.length;
+    totalUpdated += updateEntries.length;
+  }
+
+  return { sheetId, totalCreated, totalUpdated, summary, syncedAt: nowIso };
+}
+
+exports.scheduledGoogleSheetSync = onSchedule(
+  {
+    schedule: 'every 1 hours',
+    timeZone: 'Asia/Bangkok',
+    region: 'asia-southeast1',
+    memory: '512MiB',
+    timeoutSeconds: 300,
+  },
+  async () => {
+    const db = getFirestore('iris-care');
+    const cfgRef = db.collection('config').doc('google_sheet_sync');
+    const snap = await cfgRef.get();
+    const cfg = snap.exists ? (snap.data() || {}) : {};
+    if (cfg.enabled !== true) return;
+
+    const nowMs = Date.now();
+    const lastRunMs = Number(cfg.lastRunMs || 0);
+    const mode = cfg.mode || 'interval';
+
+    if (mode === 'daily') {
+      const bkkHour = Number(
+        new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Bangkok', hour: '2-digit', hour12: false }).format(new Date())
+      );
+      const targetHour = Number(cfg.dailyHour ?? 21);
+      if (bkkHour !== targetHour || nowMs - lastRunMs < 20 * 3600 * 1000) return;
+    } else {
+      const intervalHrs = Math.max(1, Number(cfg.intervalHours || 3));
+      if (nowMs - lastRunMs < intervalHrs * 3600 * 1000 - 120000) return;
+    }
+
+    try {
+      const res = await executeGoogleSheetSync(db, cfg);
+      await cfgRef.set(
+        {
+          lastRunAt: res.syncedAt,
+          lastRunMs: nowMs,
+          lastStatus: 'ok',
+          lastError: '',
+          lastSummary: res.summary,
+          lastTotalCreated: res.totalCreated,
+          lastTotalUpdated: res.totalUpdated,
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.error('scheduledGoogleSheetSync error:', err);
+      await cfgRef.set(
+        {
+          lastRunAt: new Date().toISOString(),
+          lastRunMs: nowMs,
+          lastStatus: 'error',
+          lastError: err.message || String(err),
+        },
+        { merge: true }
+      );
+    }
+  }
+);
+
+exports.runGoogleSheetSyncNow = functions.region('asia-southeast1').runWith({ memory: '512MB', timeoutSeconds: 300 }).https.onRequest(async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') {
+    res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type');
+    return res.status(204).send('');
+  }
+  if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+  const db = getFirestore('iris-care');
+  const cfgRef = db.collection('config').doc('google_sheet_sync');
+  const nowMs = Date.now();
+  try {
+    const snap = await cfgRef.get();
+    const saved = snap.exists ? (snap.data() || {}) : {};
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const mergedCfg = {
+      ...saved,
+      ...(body.sheetId ? { sheetId: body.sheetId } : {}),
+      ...(body.tabs ? { tabs: body.tabs } : {}),
+    };
+    const result = await executeGoogleSheetSync(db, mergedCfg);
+    await cfgRef.set(
+      {
+        lastRunAt: result.syncedAt,
+        lastRunMs: nowMs,
+        lastStatus: 'ok',
+        lastError: '',
+        lastSummary: result.summary,
+        lastTotalCreated: result.totalCreated,
+        lastTotalUpdated: result.totalUpdated,
+      },
+      { merge: true }
+    );
+    return res.status(200).json({ ok: true, ...result });
+  } catch (err) {
+    console.error('runGoogleSheetSyncNow error:', err);
+    await cfgRef.set(
+      {
+        lastRunAt: new Date().toISOString(),
+        lastRunMs: nowMs,
+        lastStatus: 'error',
+        lastError: err.message || String(err),
+      },
+      { merge: true }
+    ).catch(() => {});
+    return res.status(500).json({ ok: false, error: err.message || 'Sync failed' });
+  }
+});

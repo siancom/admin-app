@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { collection, doc, writeBatch } from 'firebase/firestore';
+import React, { useState, useEffect } from 'react';
+import { collection, doc, writeBatch, onSnapshot, setDoc } from 'firebase/firestore';
 import {
   FileSpreadsheet,
   ShieldCheck,
@@ -13,6 +13,8 @@ import {
   ChevronUp,
   Eye,
   Database,
+  Clock,
+  Zap,
 } from 'lucide-react';
 import { db } from '../config/firebase';
 
@@ -326,6 +328,106 @@ export default function GoogleSheetSyncCard({
   const [expandedTab, setExpandedTab] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  // Auto-Sync Schedule (Cloud Scheduler) state
+  const [autoCfg, setAutoCfg] = useState({
+    enabled: false,
+    mode: 'interval',
+    intervalHours: 3,
+    dailyHour: 21,
+    lastRunAt: '',
+    lastStatus: '',
+    lastError: '',
+    lastTotalCreated: 0,
+    lastTotalUpdated: 0,
+  });
+  const [savingAutoCfg, setSavingAutoCfg] = useState(false);
+  const [runningServerSync, setRunningServerSync] = useState(false);
+
+  useEffect(() => {
+    const ref = doc(db, 'config', 'google_sheet_sync');
+    const unsub = onSnapshot(
+      ref,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() || {};
+          setAutoCfg((prev) => ({ ...prev, ...data }));
+          if (data.sheetId) setSheetUrlOrId(data.sheetId);
+          if (data.tabs && typeof data.tabs === 'object') {
+            setSelectedTabs((prev) => ({ ...prev, ...data.tabs }));
+          }
+        }
+      },
+      (err) => console.warn('auto sync config listen error:', err)
+    );
+    return () => unsub();
+  }, []);
+
+  const scheduleSelectValue =
+    autoCfg.mode === 'daily'
+      ? `daily_${Number(autoCfg.dailyHour ?? 21)}`
+      : `interval_${Number(autoCfg.intervalHours || 3)}`;
+
+  const saveAutoSchedule = async (patch) => {
+    setSavingAutoCfg(true);
+    try {
+      const cleanId = extractSheetId(sheetUrlOrId) || DEFAULT_SHEET_ID;
+      await setDoc(
+        doc(db, 'config', 'google_sheet_sync'),
+        {
+          sheetId: cleanId,
+          tabs: selectedTabs,
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      showToast?.('บันทึกการตั้งเวลาซิงค์อัตโนมัติเรียบร้อย ✅', 'success');
+    } catch (err) {
+      console.error('saveAutoSchedule error:', err);
+      showToast?.('บันทึกการตั้งค่าไม่สำเร็จ: ' + (err.message || err), 'error');
+    } finally {
+      setSavingAutoCfg(false);
+    }
+  };
+
+  const handleScheduleChange = (val) => {
+    if (val.startsWith('daily_')) {
+      const hr = Number(val.replace('daily_', '')) || 21;
+      saveAutoSchedule({ mode: 'daily', dailyHour: hr });
+    } else {
+      const hrs = Number(val.replace('interval_', '')) || 3;
+      saveAutoSchedule({ mode: 'interval', intervalHours: hrs });
+    }
+  };
+
+  const handleRunServerSyncNow = async () => {
+    setRunningServerSync(true);
+    try {
+      const cleanId = extractSheetId(sheetUrlOrId) || DEFAULT_SHEET_ID;
+      const res = await fetch(
+        'https://asia-southeast1-iris-clinic-app.cloudfunctions.net/runGoogleSheetSyncNow',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sheetId: cleanId, tabs: selectedTabs }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      showToast?.(
+        `ซิงค์บนเซิร์ฟเวอร์สำเร็จ! เพิ่มใหม่ ${data.totalCreated || 0} • เติมฟิลด์ว่าง ${data.totalUpdated || 0} ✅`,
+        'success'
+      );
+    } catch (err) {
+      console.error('runGoogleSheetSyncNow error:', err);
+      showToast?.('ซิงค์บนเซิร์ฟเวอร์ไม่สำเร็จ: ' + (err.message || err), 'error');
+    } finally {
+      setRunningServerSync(false);
+    }
+  };
+
   const handleToggleTab = (key) => {
     setSelectedTabs((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -477,6 +579,112 @@ export default function GoogleSheetSyncCard({
             ดึงข้อมูลแบบอ่านอย่างเดียว (HTTP GET) เพื่อ <strong>เพิ่มเฉพาะรายการใหม่</strong> และ{' '}
             <strong>เติมเฉพาะฟิลด์ที่ยังว่าง</strong> โดยไม่เขียนทับข้อมูลที่แก้ไขในแอปแล้ว และไม่แตะต้องไฟล์ต้นฉบับ
           </p>
+        </div>
+      </div>
+
+      {/* Auto-Sync Schedule Panel (Server-side Cloud Scheduler) */}
+      <div className="bg-gradient-to-br from-indigo-50/80 via-white to-emerald-50/50 border border-indigo-200/80 rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <div className={`p-2 rounded-xl shrink-0 ${autoCfg.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+              <Clock size={18} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h4 className="text-sm font-black text-slate-900">
+                  ตั้งเวลาซิงค์อัตโนมัติ (ทำงานเองแม้ปิดคอมพ์)
+                </h4>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${
+                    autoCfg.enabled
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      : 'bg-slate-100 text-slate-500 border-slate-200'
+                  }`}
+                >
+                  {autoCfg.enabled ? '🟢 กำลังเปิดทำงาน' : '⚪ ปิดอยู่'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                รันบนเซิร์ฟเวอร์ Firebase อัตโนมัติแบบ READ-ONLY 100% เพิ่มเฉพาะข้อมูลใหม่และเติมฟิลด์ที่ว่าง
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={savingAutoCfg}
+            onClick={() => saveAutoSchedule({ enabled: !autoCfg.enabled })}
+            className={`relative inline-flex h-7 w-12 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+              autoCfg.enabled ? 'bg-emerald-500' : 'bg-slate-300'
+            } disabled:opacity-50`}
+            title={autoCfg.enabled ? 'ปิดการซิงค์อัตโนมัติ' : 'เปิดการซิงค์อัตโนมัติ'}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                autoCfg.enabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <div className="flex items-center gap-2">
+            <label className="text-xs font-bold text-slate-700">ความถี่:</label>
+            <select
+              value={scheduleSelectValue}
+              disabled={savingAutoCfg}
+              onChange={(e) => handleScheduleChange(e.target.value)}
+              className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:border-indigo-500 cursor-pointer"
+            >
+              <option value="interval_1">ทุก 1 ชั่วโมง</option>
+              <option value="interval_3">ทุก 3 ชั่วโมง (แนะนำ)</option>
+              <option value="interval_6">ทุก 6 ชั่วโมง</option>
+              <option value="interval_12">ทุก 12 ชั่วโมง</option>
+              <option value="daily_21">วันละครั้ง เวลา 21:00 น.</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            disabled={runningServerSync || isPreviewing || isApplying}
+            onClick={handleRunServerSyncNow}
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-xs flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+          >
+            {runningServerSync ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                <span>กำลังซิงค์บนเซิร์ฟเวอร์...</span>
+              </>
+            ) : (
+              <>
+                <Zap size={14} />
+                <span>ซิงค์ทันทีบนเซิร์ฟเวอร์</span>
+              </>
+            )}
+          </button>
+
+          {autoCfg.lastRunAt && (
+            <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5 ml-auto">
+              <span>รันล่าสุด:</span>
+              <span className="font-mono font-bold text-slate-800">
+                {new Date(autoCfg.lastRunAt).toLocaleString('th-TH', {
+                  day: '2-digit',
+                  month: 'short',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+              {autoCfg.lastStatus === 'ok' ? (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                  ✓ เพิ่ม {autoCfg.lastTotalCreated || 0} • เติมว่าง {autoCfg.lastTotalUpdated || 0}
+                </span>
+              ) : autoCfg.lastStatus === 'error' ? (
+                <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 font-bold" title={autoCfg.lastError}>
+                  ✕ ผิดพลาด
+                </span>
+              ) : null}
+            </div>
+          )}
         </div>
       </div>
 

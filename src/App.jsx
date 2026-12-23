@@ -1186,6 +1186,7 @@ export default function App() {
   }, []);
 
   const [chatUnreadTotal, setChatUnreadTotal] = useState(0);
+  const [appPushTokens, setAppPushTokens] = useState([]);
 
   // Subscribe to coupons for broadcast selector
   useEffect(() => {
@@ -1206,6 +1207,56 @@ export default function App() {
     }, () => {});
     return () => unsub();
   }, []);
+
+  // Subscribe active app push tokens to show "มีแอพ IRIS" badge on customer cards
+  useEffect(() => {
+    const unsub = onSnapshot(getCol('customer_push_tokens'), (snap) => {
+      setAppPushTokens(snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => t.active !== false));
+    }, () => {});
+    return () => unsub();
+  }, []);
+
+  const appTokenLookup = useMemo(() => {
+    const byId = new Map();
+    const byPhone9 = new Map();
+    const byLine = new Map();
+    appPushTokens.forEach((t) => {
+      const plat = t.platform === 'ios' ? 'ios' : t.platform === 'android' ? 'android' : 'web';
+      const setBest = (map, key) => {
+        if (!key) return;
+        const cur = map.get(key);
+        if (!cur || (cur === 'web' && plat !== 'web')) map.set(key, plat);
+      };
+      if (t.customerId) setBest(byId, String(t.customerId));
+      const digits = String(t.phone || '').replace(/\D/g, '');
+      if (digits.length >= 9) setBest(byPhone9, digits.slice(-9));
+      if (t.lineUserId) setBest(byLine, String(t.lineUserId));
+    });
+    return { byId, byPhone9, byLine };
+  }, [appPushTokens]);
+
+  const getCustomerAppInfo = useCallback((c) => {
+    if (!c) return null;
+    let pushPlat = null;
+    if (c.id && appTokenLookup.byId.has(String(c.id))) pushPlat = appTokenLookup.byId.get(String(c.id));
+    if (!pushPlat) {
+      const digits = String(c.computedPhone || c.phone || c['เบอร์โทร'] || '').replace(/\D/g, '');
+      if (digits.length >= 9 && appTokenLookup.byPhone9.has(digits.slice(-9))) pushPlat = appTokenLookup.byPhone9.get(digits.slice(-9));
+    }
+    if (!pushPlat) {
+      const luid = String(c.lineUid || c.lineUserId || '').trim();
+      if (luid && appTokenLookup.byLine.has(luid)) pushPlat = appTokenLookup.byLine.get(luid);
+    }
+    if (pushPlat) return { platform: pushPlat, hasPush: true };
+
+    if (c.appPlatform) return { platform: c.appPlatform, hasPush: false };
+    if (c.registeredSource === 'ios_app') return { platform: 'ios', hasPush: false };
+    if (c.registeredSource === 'android_app') return { platform: 'android', hasPush: false };
+    if (c.hasIrisApp) return { platform: 'pwa', hasPush: false };
+    return null;
+  }, [appTokenLookup]);
+
+  const getCustomerAppPlatform = useCallback((c) => getCustomerAppInfo(c)?.platform || null, [getCustomerAppInfo]);
 
   const triggerToast = (title, message, type = 'info') => {
       // รองรับกรณีคอมโพเนนต์ลูกเรียก showToast(msg, 'success' | 'error' | 'warning' | 'info') แบบ 2 อาร์กิวเมนต์
@@ -3486,6 +3537,8 @@ export default function App() {
         matchStatus = isLegacyCustomer(c);
       } else if (filterCustomerStatus === 'line_linked') {
         matchStatus = Boolean(String(c.lineUid || c.lineUserId || '').trim());
+      } else if (filterCustomerStatus === 'has_app') {
+        matchStatus = Boolean(getCustomerAppPlatform(c));
       } else if (filterCustomerStatus === 'อนุมัติแล้ว (Member)') {
         matchStatus = c.isApproved;
       } else if (filterCustomerStatus === 'บัตรสะสมยอด' || filterCustomerStatus === 'has_card') {
@@ -3519,12 +3572,12 @@ export default function App() {
       if (cardB !== cardA) return cardB - cardA;
       return String(a.computedName || '').localeCompare(String(b.computedName || ''), 'th');
     });
-  }, [activeTab, isPrintCustomerTableMode, customers, searchTerm, filterCustomerStatus, customerSortMode]);
+  }, [activeTab, isPrintCustomerTableMode, customers, searchTerm, filterCustomerStatus, customerSortMode, getCustomerAppPlatform]);
 
   // 🌟 สรุปภาพรวมลูกค้า (Summary Cards) 🌟
   const customerSummaryStats = useMemo(() => {
     if (activeTab !== 'customers') {
-      return { total: 0, vipCount: 0, cardCount: 0, legacyCount: 0, lineLinkedCount: 0, lineLinkedPercent: 0, avgAccumulated: 0, totalCourses: 0, topSpender: null };
+      return { total: 0, vipCount: 0, cardCount: 0, legacyCount: 0, lineLinkedCount: 0, lineLinkedPercent: 0, appInstalledCount: 0, avgAccumulated: 0, totalCourses: 0, topSpender: null };
     }
     const validCustomers = customers.filter(c => !c.isWalkIn);
     const vipCount = validCustomers.filter(c => c.isApproved).length;
@@ -3532,11 +3585,12 @@ export default function App() {
     const legacyCount = validCustomers.filter(isLegacyCustomer).length;
     const lineLinkedCount = validCustomers.filter(c => Boolean(String(c.lineUid || c.lineUserId || '').trim())).length;
     const lineLinkedPercent = validCustomers.length > 0 ? Math.round((lineLinkedCount / validCustomers.length) * 100) : 0;
+    const appInstalledCount = validCustomers.filter(c => Boolean(getCustomerAppPlatform(c))).length;
     const avgAccumulated = validCustomers.length > 0 ? Math.round(validCustomers.reduce((sum, c) => sum + (c.realAccumulatedAmount || 0), 0) / validCustomers.length) : 0;
     const totalCourses = processedCourses.reduce((sum, c) => sum + c.computedRemainQty, 0);
     const topSpender = validCustomers.length > 0 ? validCustomers.reduce((max, c) => (c.realAccumulatedAmount || 0) > (max.realAccumulatedAmount || 0) ? c : max, validCustomers[0]) : null;
-    return { total: validCustomers.length, vipCount, cardCount, legacyCount, lineLinkedCount, lineLinkedPercent, avgAccumulated, totalCourses, topSpender };
-  }, [activeTab, customers, processedCourses]);
+    return { total: validCustomers.length, vipCount, cardCount, legacyCount, lineLinkedCount, lineLinkedPercent, appInstalledCount, avgAccumulated, totalCourses, topSpender };
+  }, [activeTab, customers, processedCourses, getCustomerAppPlatform]);
 
   // 🌟 จัดอันดับลูกค้า (Rankings) 🌟
   const rankedCustomers = useMemo(() => {
@@ -3552,6 +3606,8 @@ export default function App() {
         matchStatus = isLegacyCustomer(c);
       } else if (filterCustomerStatus === 'line_linked') {
         matchStatus = Boolean(String(c.lineUid || c.lineUserId || '').trim());
+      } else if (filterCustomerStatus === 'has_app') {
+        matchStatus = Boolean(getCustomerAppPlatform(c));
       } else if (filterCustomerStatus === 'อนุมัติแล้ว (Member)') {
         matchStatus = c.isApproved;
       } else if (filterCustomerStatus === 'บัตรสะสมยอด' || filterCustomerStatus === 'has_card') {
@@ -10061,6 +10117,40 @@ const flexMessage = {
                   </div>
                 </div>
 
+                {/* 📱 มีแอพ IRIS บนมือถือ */}
+                <div
+                  onClick={() => setFilterCustomerStatus(filterCustomerStatus === 'has_app' ? 'all' : 'has_app')}
+                  className={`p-3 sm:p-4 rounded-2xl shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all cursor-pointer border ${
+                    filterCustomerStatus === 'has_app'
+                      ? 'bg-gradient-to-br from-[#090e2c] to-[#16215a] text-amber-300 border-amber-400 shadow-md ring-2 ring-amber-300'
+                      : 'bg-white border-gray-200 text-gray-800 hover:border-[#0f1b4c]'
+                  }`}
+                  title="คลิกเพื่อกรองเฉพาะลูกค้าที่ติดตั้งแอพ IRIS แล้ว"
+                >
+                  <div className="flex items-center justify-between">
+                    <p className={`text-[9px] sm:text-[10px] font-bold uppercase tracking-wider mb-0.5 ${
+                      filterCustomerStatus === 'has_app' ? 'text-amber-200' : 'text-[#0f1b4c]'
+                    }`}>
+                      📱 มีแอพ IRIS
+                    </p>
+                    {filterCustomerStatus === 'has_app' && (
+                      <span className="text-[9px] bg-amber-400/20 px-1.5 py-0.2 rounded-full text-amber-200 font-bold">กำลังดู</span>
+                    )}
+                  </div>
+                  <div className="flex items-baseline justify-between">
+                    <p className={`text-xl sm:text-2xl font-black ${
+                      filterCustomerStatus === 'has_app' ? 'text-amber-300' : 'text-[#0f1b4c]'
+                    }`}>
+                      {customerSummaryStats.appInstalledCount?.toLocaleString() || '0'}
+                    </p>
+                    <span className={`text-[10px] font-bold ${
+                      filterCustomerStatus === 'has_app' ? 'text-amber-200' : 'text-slate-500'
+                    }`}>
+                      คน
+                    </span>
+                  </div>
+                </div>
+
                 {/* 📇 บัตรสะสมยอด (แทนที่ ยอดสะสมเฉลี่ย ตามที่ผู้ใช้สั่ง) */}
                 <div 
                   onClick={() => setFilterCustomerStatus(filterCustomerStatus === 'บัตรสะสมยอด' ? 'all' : 'บัตรสะสมยอด')} 
@@ -10202,6 +10292,29 @@ const flexMessage = {
                                             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.036 9.608.391.084.922.258 1.057.592.122.295.079.756.039 1.066l-.172 1.028c-.05.293-.239 1.168 1.026.634 1.265-.534 6.817-4.01 9.324-6.883 1.83-2.096 2.69-4.041 2.69-6.045z"/></svg>
                                         </span>
                                     )}
+                                    {(() => {
+                                        const appInfo = getCustomerAppInfo(customer);
+                                        if (!appInfo) return null;
+                                        const label = appInfo.platform === 'ios' ? 'iOS' : appInfo.platform === 'android' ? 'Android' : appInfo.platform === 'pwa' ? 'PWA' : 'APP';
+                                        return (
+                                            <span
+                                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-black leading-none shrink-0 shadow-2xs ${
+                                                    appInfo.hasPush
+                                                        ? 'bg-[#0f1b4c] text-amber-300 border border-amber-400/60'
+                                                        : 'bg-slate-100 text-slate-700 border border-slate-300'
+                                                }`}
+                                                title={
+                                                    appInfo.hasPush
+                                                        ? `ติดตั้งแอพ IRIS (${label}) + เปิดรับแจ้งเตือน Push แล้ว`
+                                                        : `ติดตั้งแอพ IRIS (${label}) แล้ว (ยังไม่เปิดรับแจ้งเตือน Push)`
+                                                }
+                                            >
+                                                <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5" /><line x1="12" y1="18" x2="12.01" y2="18" /></svg>
+                                                <span>{label}</span>
+                                                {appInfo.hasPush && <span className="text-[8px]">🔔</span>}
+                                            </span>
+                                        );
+                                    })()}
                                 </h4>
                                 <p className="text-[10px] text-gray-500 font-mono flex items-center mt-1"><Phone size={10} className="mr-1 shrink-0"/>{customer.computedPhone || "-"}</p>
                                 {customer.createdAtTimestamp > 0 && (
