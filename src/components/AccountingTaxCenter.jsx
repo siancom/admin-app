@@ -18,6 +18,9 @@ import {
   TrendingDown,
   FileSpreadsheet,
   Percent,
+  ChevronDown,
+  ChevronUp,
+  Info,
 } from 'lucide-react';
 import { onSnapshot, addDoc, deleteDoc, setDoc, doc } from 'firebase/firestore';
 import * as XLSX from 'xlsx';
@@ -47,36 +50,72 @@ const WHT_PRESETS = [
   { label: 'ค่าวิชาชีพอิสระ / แพทย์ / ที่ปรึกษา (3%)', rate: 3, category: 'วิชาชีพอิสระ' },
 ];
 
-// คำนวณภาษีเงินได้บุคคลธรรมดา (ขั้นบันได 0-35% หลังหักค่าใช้จ่ายเหมา/ตามจริง + ลดหย่อนส่วนตัว 60,000)
-function estimateIndividualTax(netProfit) {
-  const taxable = Math.max(0, netProfit - 60000);
-  const brackets = [
-    [150000, 0],
-    [150000, 0.05],
-    [200000, 0.1],
-    [250000, 0.15],
-    [250000, 0.2],
-    [1000000, 0.25],
-    [3000000, 0.3],
-    [Infinity, 0.35],
-  ];
-  let remain = taxable;
-  let tax = 0;
-  for (const [size, rate] of brackets) {
-    if (remain <= 0) break;
-    const chunk = Math.min(remain, size);
-    tax += chunk * rate;
-    remain -= chunk;
+// คำนวณภาษีเงินได้แบบแสดงรายละเอียดทีละขั้นบันได
+function calculateTaxBreakdown(netProfit, entityType) {
+  const profit = Math.max(0, Number(netProfit || 0));
+  if (entityType === 'corporate') {
+    const brackets = [
+      { range: '0 – 300,000 บาท (ยกเว้น SME)', size: 300000, rate: 0 },
+      { range: '300,001 – 3,000,000 บาท', size: 2700000, rate: 0.15 },
+      { range: 'ส่วนเกิน 3,000,000 บาทขึ้นไป', size: Infinity, rate: 0.2 },
+    ];
+    let remain = profit;
+    let totalTax = 0;
+    const steps = brackets.map((b) => {
+      const amt = remain > 0 ? Math.min(remain, b.size) : 0;
+      const tax = Math.round(amt * b.rate);
+      remain = Math.max(0, remain - amt);
+      totalTax += tax;
+      return {
+        range: b.range,
+        rateLabel: `${Math.round(b.rate * 100)}%`,
+        amountInBracket: amt,
+        taxInBracket: tax,
+      };
+    });
+    return {
+      deductionLabel: 'นิติบุคคล SME (ไม่มีหักลดหย่อนส่วนตัว)',
+      deductionAmount: 0,
+      taxableIncome: profit,
+      totalTax,
+      steps,
+    };
   }
-  return Math.round(tax);
-}
 
-// คำนวณภาษีเงินได้นิติบุคคล SME (ทุนจดทะเบียนไม่เกิน 5 ล้าน รายได้ไม่เกิน 30 ล้าน)
-function estimateCorporateSmeTax(netProfit) {
-  const taxable = Math.max(0, netProfit);
-  if (taxable <= 300000) return 0;
-  if (taxable <= 3000000) return Math.round((taxable - 300000) * 0.15);
-  return Math.round((3000000 - 300000) * 0.15 + (taxable - 3000000) * 0.2);
+  // บุคคลธรรมดา (หักลดหย่อนส่วนตัวเบื้องต้น 60,000 บาท)
+  const deductionAmount = 60000;
+  const taxableIncome = Math.max(0, profit - deductionAmount);
+  const brackets = [
+    { range: '0 – 150,000 บาท (ยกเว้น)', size: 150000, rate: 0 },
+    { range: '150,001 – 300,000 บาท', size: 150000, rate: 0.05 },
+    { range: '300,001 – 500,000 บาท', size: 200000, rate: 0.1 },
+    { range: '500,001 – 750,000 บาท', size: 250000, rate: 0.15 },
+    { range: '750,001 – 1,000,000 บาท', size: 250000, rate: 0.2 },
+    { range: '1,000,001 – 2,000,000 บาท', size: 1000000, rate: 0.25 },
+    { range: '2,000,001 – 5,000,000 บาท', size: 3000000, rate: 0.3 },
+    { range: 'มากกว่า 5,000,000 บาท', size: Infinity, rate: 0.35 },
+  ];
+  let remain = taxableIncome;
+  let totalTax = 0;
+  const steps = brackets.map((b) => {
+    const amt = remain > 0 ? Math.min(remain, b.size) : 0;
+    const tax = Math.round(amt * b.rate);
+    remain = Math.max(0, remain - amt);
+    totalTax += tax;
+    return {
+      range: b.range,
+      rateLabel: `${Math.round(b.rate * 100)}%`,
+      amountInBracket: amt,
+      taxInBracket: tax,
+    };
+  });
+  return {
+    deductionLabel: 'ค่าลดหย่อนส่วนตัวบุคคลธรรมดา (พื้นฐาน)',
+    deductionAmount,
+    taxableIncome,
+    totalTax,
+    steps,
+  };
 }
 
 function toIsoDateStr(val) {
@@ -135,6 +174,8 @@ export default function AccountingTaxCenter({
   const [periodMode, setPeriodMode] = useState('month'); // 'month' | 'year'
   const [selectedMonth, setSelectedMonth] = useState(currentMonthStr);
   const [selectedYear, setSelectedYear] = useState(todayStr.slice(0, 4));
+  const [showAuditTrail, setShowAuditTrail] = useState(false);
+  const [auditTab, setAuditTab] = useState('orders'); // orders | histories | expenses
 
   // Firestore synced states
   const [taxProfile, setTaxProfile] = useState(DEFAULT_TAX_PROFILE);
@@ -233,13 +274,17 @@ export default function AccountingTaxCenter({
     return periodMode === 'year' ? isoDate.startsWith(selectedYear) : isoDate.startsWith(selectedMonth);
   };
 
-  // 📊 Live P&L & Revenue Aggregation
+  // 📊 Live P&L & Revenue Aggregation (with full audit trail)
   const pnlStats = useMemo(() => {
     let productRevenue = 0;
     let courseRevenue = 0;
+    let orderRevenueTotal = 0;
+    let historyRevenueTotal = 0;
     let estimatedCogs = 0;
     let annualTotalRevenue = 0;
     const periodPaidOrders = [];
+    const periodHistories = [];
+    const periodExpenses = [];
 
     (orders || []).forEach((o) => {
       const st = String(o.status || '').toLowerCase();
@@ -253,12 +298,12 @@ export default function AccountingTaxCenter({
       }
 
       if (matchesPeriod(d)) {
+        orderRevenueTotal += total;
         const items = Array.isArray(o.items) ? o.items : [];
         const hasCourse = items.some((it) => it.type === 'course' || it.isCourse || String(it.name || '').includes('คอร์ส'));
         if (hasCourse) courseRevenue += total;
         else productRevenue += total;
 
-        // ประมาณการต้นทุนสินค้า (ถ้ามี cost ใน item ใช้จริง ไม่งั้นใช้ 35% เฉพาะสินค้า)
         items.forEach((it) => {
           const qty = Number(it.qty || it.quantity || 1);
           const itemCost = Number(it.cost || it.costPrice || 0);
@@ -270,13 +315,14 @@ export default function AccountingTaxCenter({
           orderNo: o.orderNo || `#${String(o.id || '').slice(-6).toUpperCase()}`,
           date: d,
           customerName: o.customerName || o.shippingName || 'ลูกค้าทั่วไป',
+          category: hasCourse ? 'คอร์ส' : 'สินค้า',
           total,
         });
       }
     });
 
     // ดึงรายได้หน้าร้าน (histories ที่ไม่ใช่การเบิก/จ่าย)
-    (histories || []).forEach((h) => {
+    (histories || []).forEach((h, idx) => {
       const d = toIsoDateStr(getFuzzyKey(h, ['วันที่', 'date', 'col_3', 'col_1']));
       const type = String(getFuzzyKey(h, ['ประเภท', 'col_4']) || '');
       if (type.includes('เบิก') || type.includes('จ่าย') || type.includes('ถอน') || type.includes('หัก')) return;
@@ -284,16 +330,28 @@ export default function AccountingTaxCenter({
       if (amt <= 0) return;
       if (d && d.startsWith(selectedYear)) annualTotalRevenue += amt;
       if (matchesPeriod(d)) {
-        const desc = String(getFuzzyKey(h, ['รายการ', 'สินค้า', 'ชื่อคอส', 'col_18']) || '');
-        if (desc.includes('คอร์ส') || type.includes('คอร์ส')) courseRevenue += amt;
+        historyRevenueTotal += amt;
+        const desc = String(getFuzzyKey(h, ['รายการ', 'สินค้า', 'ชื่อคอส', 'col_18']) || type || 'บริการหน้าร้าน');
+        const customerName = String(getFuzzyKey(h, ['ชื่อลูกค้า', 'ชื่อ', 'customerName']) || '-');
+        const isCourse = desc.includes('คอร์ส') || type.includes('คอร์ส');
+        if (isCourse) courseRevenue += amt;
         else productRevenue += amt;
+        periodHistories.push({
+          id: h.id || `hist-${idx}`,
+          date: d,
+          customerName,
+          desc,
+          category: isCourse ? 'คอร์ส' : 'สินค้า/หน้าร้าน',
+          total: amt,
+        });
       }
     });
 
-    // ค่าใช้จ่ายดำเนินงาน (expenses)
+    // ค่าใช้จ่ายดำเนินงาน (expenses ไม่รวม Treasury)
     const opexByCat = {};
+    const opexCountByCat = {};
     let totalOpex = 0;
-    (expenses || []).forEach((e) => {
+    (expenses || []).forEach((e, idx) => {
       if (e.type === 'treasury') return;
       const d = toIsoDateStr(e.date || e.createdAt);
       if (!matchesPeriod(d)) return;
@@ -301,30 +359,40 @@ export default function AccountingTaxCenter({
       if (amt <= 0) return;
       const cat = String(e.category || 'ค่าใช้จ่ายทั่วไป');
       opexByCat[cat] = (opexByCat[cat] || 0) + amt;
+      opexCountByCat[cat] = (opexCountByCat[cat] || 0) + 1;
       totalOpex += amt;
+      periodExpenses.push({
+        id: e.id || `exp-${idx}`,
+        date: d,
+        category: cat,
+        desc: String(e.note || e.description || e.title || cat),
+        total: amt,
+      });
     });
 
     const totalRevenue = productRevenue + courseRevenue;
     const grossProfit = totalRevenue - estimatedCogs;
     const netProfit = grossProfit - totalOpex;
-
-    const estTax =
-      taxProfile.entityType === 'corporate'
-        ? estimateCorporateSmeTax(netProfit)
-        : estimateIndividualTax(netProfit);
+    const taxBreakdown = calculateTaxBreakdown(netProfit, taxProfile.entityType);
 
     return {
       productRevenue,
       courseRevenue,
+      orderRevenueTotal,
+      historyRevenueTotal,
       totalRevenue,
       estimatedCogs,
       grossProfit,
       totalOpex,
       opexByCat,
+      opexCountByCat,
       netProfit,
-      estTax,
+      estTax: taxBreakdown.totalTax,
+      taxBreakdown,
       annualTotalRevenue,
       periodPaidOrders,
+      periodHistories,
+      periodExpenses,
     };
   }, [orders, histories, expenses, selectedMonth, selectedYear, periodMode, taxProfile.entityType]);
 
@@ -941,6 +1009,197 @@ export default function AccountingTaxCenter({
                 </div>
               </div>
             </div>
+
+            {/* 🧮 Step-by-step Income Tax Breakdown + Audit Trail */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Step-by-step Tax Bracket Table */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                <h3 className="font-black text-base text-slate-800 flex items-center gap-2">
+                  <Calculator size={17} className="text-indigo-600" /> ที่มาการคำนวณภาษีเงินได้ (ทีละขั้นบันได)
+                </h3>
+                <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 text-xs space-y-1.5">
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">1) กำไรสุทธิก่อนภาษี (รายได้รวม − ต้นทุน − ค่าใช้จ่าย)</span>
+                    <span className="font-mono font-bold text-slate-800">฿{fmtMoney(Math.max(0, pnlStats.netProfit))}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">2) หัก {pnlStats.taxBreakdown.deductionLabel}</span>
+                    <span className="font-mono font-bold text-emerald-700">- ฿{fmtMoney(pnlStats.taxBreakdown.deductionAmount)}</span>
+                  </div>
+                  <div className="flex justify-between pt-1.5 border-t border-slate-200 font-black text-indigo-800">
+                    <span>3) เงินได้สุทธิที่ใช้คำนวณภาษี (ฐานภาษี)</span>
+                    <span className="font-mono">฿{fmtMoney(pnlStats.taxBreakdown.taxableIncome)}</span>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-2 px-2">ช่วงเงินได้สุทธิ</th>
+                        <th className="py-2 px-2 text-center">อัตรา</th>
+                        <th className="py-2 px-2 text-right">ยอดในขั้นนี้</th>
+                        <th className="py-2 px-2 text-right">ภาษีที่คิดได้</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {pnlStats.taxBreakdown.steps.map((s, idx) => (
+                        <tr key={idx} className={s.amountInBracket > 0 ? 'bg-indigo-50/40 font-semibold' : 'text-slate-400'}>
+                          <td className="py-1.5 px-2">{s.range}</td>
+                          <td className="py-1.5 px-2 text-center font-mono">{s.rateLabel}</td>
+                          <td className="py-1.5 px-2 text-right font-mono">฿{fmtMoney(s.amountInBracket)}</td>
+                          <td className="py-1.5 px-2 text-right font-mono font-bold text-indigo-700">฿{fmtMoney(s.taxInBracket)}</td>
+                        </tr>
+                      ))}
+                      <tr className="bg-indigo-100/70 font-black text-indigo-900">
+                        <td colSpan={3} className="py-2 px-2">รวมประมาณการภาษีเงินได้ทั้งสิ้น</td>
+                        <td className="py-2 px-2 text-right font-mono">฿{fmtMoney(pnlStats.taxBreakdown.totalTax)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  *เป็นการคำนวณประมาณการเบื้องต้นตามขั้นบันไดกรมสรรพากร (ยังไม่รวมค่าลดหย่อนเพิ่มเติมอื่นๆ เช่น ประกันชีวิต/กองทุน/บุตร)
+                </p>
+              </div>
+
+              {/* Revenue & Expense Sources (Audit Trail) */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-black text-base text-slate-800 flex items-center gap-2">
+                    <Info size={17} className="text-emerald-600" /> ที่มาของตัวเลขทั้งหมด (Audit Trail)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowAuditTrail(!showAuditTrail)}
+                    className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <span>{showAuditTrail ? 'ซ่อนรายการต้นทาง' : 'ดูรายการต้นทางทั้งหมด'}</span>
+                    {showAuditTrail ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+                </div>
+
+                <div className="space-y-2 text-xs">
+                  <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex justify-between items-center">
+                    <div>
+                      <div className="font-black text-emerald-900">1. ออเดอร์ออนไลน์ / ระบบสั่งซื้อ (`orders`)</div>
+                      <div className="text-[11px] text-emerald-700">ไม่นับรวมบิลที่ยกเลิก • พบ {pnlStats.periodPaidOrders.length} บิล</div>
+                    </div>
+                    <div className="font-mono font-black text-emerald-800">฿{fmtMoney(pnlStats.orderRevenueTotal)}</div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 flex justify-between items-center">
+                    <div>
+                      <div className="font-black text-teal-900">2. รายได้หน้าร้าน / คอร์ส (`histories`)</div>
+                      <div className="text-[11px] text-teal-700">ไม่นับรวมรายการเบิก/จ่าย/หัก • พบ {pnlStats.periodHistories.length} รายการ</div>
+                    </div>
+                    <div className="font-mono font-black text-teal-800">฿{fmtMoney(pnlStats.historyRevenueTotal)}</div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 flex justify-between items-center">
+                    <div>
+                      <div className="font-black text-rose-900">3. ค่าใช้จ่ายดำเนินงาน (`expenses`)</div>
+                      <div className="text-[11px] text-rose-700">ไม่นับรวมเงินกองกลาง/Treasury • พบ {pnlStats.periodExpenses.length} รายการ</div>
+                    </div>
+                    <div className="font-mono font-black text-rose-700">- ฿{fmtMoney(pnlStats.totalOpex)}</div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex justify-between items-center">
+                    <div>
+                      <div className="font-black text-slate-800">4. ต้นทุนสินค้า (`COGS` จากต้นทุนต่อชิ้นในออเดอร์)</div>
+                      <div className="text-[11px] text-slate-500">คำนวณจาก `cost × qty` ของสินค้าที่มีการระบุต้นทุนไว้</div>
+                    </div>
+                    <div className="font-mono font-black text-slate-700">- ฿{fmtMoney(pnlStats.estimatedCogs)}</div>
+                  </div>
+                </div>
+
+                {showAuditTrail && (
+                  <div className="pt-2 border-t border-slate-100 space-y-2 animate-in fade-in">
+                    <div className="flex gap-1.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setAuditTab('orders')}
+                        className={`px-3 py-1.5 rounded-lg cursor-pointer ${auditTab === 'orders' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}
+                      >
+                        ออเดอร์ ({pnlStats.periodPaidOrders.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAuditTab('histories')}
+                        className={`px-3 py-1.5 rounded-lg cursor-pointer ${auditTab === 'histories' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}
+                      >
+                        หน้าร้าน/คอร์ส ({pnlStats.periodHistories.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAuditTab('expenses')}
+                        className={`px-3 py-1.5 rounded-lg cursor-pointer ${auditTab === 'expenses' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}
+                      >
+                        ค่าใช้จ่าย ({pnlStats.periodExpenses.length})
+                      </button>
+                    </div>
+
+                    <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl">
+                      <table className="w-full text-left text-[11px]">
+                        <thead className="bg-slate-50 sticky top-0 text-slate-500">
+                          <tr>
+                            <th className="py-1.5 px-2">วันที่</th>
+                            <th className="py-1.5 px-2">รายการ / ลูกค้า</th>
+                            <th className="py-1.5 px-2 text-right">จำนวนเงิน</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {auditTab === 'orders' &&
+                            (pnlStats.periodPaidOrders.length > 0 ? (
+                              pnlStats.periodPaidOrders.slice(0, 50).map((o) => (
+                                <tr key={o.id}>
+                                  <td className="py-1.5 px-2 font-mono text-slate-500">{o.date}</td>
+                                  <td className="py-1.5 px-2">
+                                    <span className="font-bold text-slate-800">{o.orderNo}</span> • {o.customerName}
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700">+฿{fmtMoney(o.total)}</td>
+                                </tr>
+                              ))
+                            ) : (
+                              <tr><td colSpan={3} className="py-4 text-center text-slate-400">ไม่มีออเดอร์ในรอบนี้</td></tr>
+                            ))}
+
+                          {auditTab === 'histories' &&
+                            (pnlStats.periodHistories.length > 0 ? (
+                              pnlStats.periodHistories.slice(0, 50).map((h) => (
+                                <tr key={h.id}>
+                                  <td className="py-1.5 px-2 font-mono text-slate-500">{h.date}</td>
+                                  <td className="py-1.5 px-2 truncate max-w-[200px]">
+                                    <span className="font-bold text-slate-800">{h.desc}</span> ({h.customerName})
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right font-mono font-bold text-teal-700">+฿{fmtMoney(h.total)}</td>
+                                </tr>
+                              ))
+                            ) : (
+                              <tr><td colSpan={3} className="py-4 text-center text-slate-400">ไม่มีรายการหน้าร้านในรอบนี้</td></tr>
+                            ))}
+
+                          {auditTab === 'expenses' &&
+                            (pnlStats.periodExpenses.length > 0 ? (
+                              pnlStats.periodExpenses.slice(0, 50).map((e) => (
+                                <tr key={e.id}>
+                                  <td className="py-1.5 px-2 font-mono text-slate-500">{e.date}</td>
+                                  <td className="py-1.5 px-2 truncate max-w-[200px]">
+                                    <span className="font-bold text-slate-800">{e.category}</span> • {e.desc}
+                                  </td>
+                                  <td className="py-1.5 px-2 text-right font-mono font-bold text-rose-600">-฿{fmtMoney(e.total)}</td>
+                                </tr>
+                              ))
+                            ) : (
+                              <tr><td colSpan={3} className="py-4 text-center text-slate-400">ไม่มีรายการค่าใช้จ่ายในรอบนี้</td></tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -1164,6 +1423,27 @@ export default function AccountingTaxCenter({
                 <div className="text-[11px] font-bold mt-1">
                   {vatSummary.netVatPayable > 0 ? '⚠️ ยอดภาษีมูลค่าเพิ่มที่ต้องชำระเพิ่ม' : '✅ มีเครดิตภาษียกไปใช้เดือนถัดไป'}
                 </div>
+              </div>
+            </div>
+
+            {/* 📐 สูตรและที่มาการคำนวณ ภ.พ.30 */}
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-xs space-y-1.5">
+              <div className="font-black text-slate-800 flex items-center gap-1.5">
+                <Info size={14} className="text-indigo-600" /> ที่มาการคำนวณ ภ.พ.30 รอบนี้
+              </div>
+              <div className="text-slate-600">
+                • <strong>สูตรคิดภาษีขาย ({taxProfile.vatMode === 'exclusive' ? 'แยก VAT: ยอดขาย × 7%' : 'รวม VAT แล้ว: ยอดขาย × 7 ÷ 107'}):</strong>{' '}
+                จากใบกำกับภาษีที่ออกจริง ({vatSummary.periodInvoices.length} ใบ) = <strong className="text-slate-800">฿{fmtMoney(vatSummary.outputVatFromInvoices)}</strong>
+                {taxProfile.isVatRegistered && (
+                  <>
+                    {' '}| ประมาณการจากยอดขายรวมรอบนี้ (฿{fmtMoney(pnlStats.totalRevenue)}) = <strong className="text-indigo-700">฿{fmtMoney(vatSummary.estimatedOutputVatFromTotalSales)}</strong> (ใช้ค่าที่สูงกว่าเพื่อไม่ให้ยื่นขาด)
+                  </>
+                )}
+              </div>
+              <div className="text-slate-600">
+                • <strong>หัก ภาษีซื้อรวม ({vatSummary.periodInputVats.length} ใบ):</strong>{' '}
+                <strong className="text-emerald-700">- ฿{fmtMoney(vatSummary.totalInputVat)}</strong>
+                {' '}→ <strong>สุทธิ ภ.พ.30 = ฿{fmtMoney(vatSummary.effectiveOutputVat)} − ฿{fmtMoney(vatSummary.totalInputVat)} = ฿{fmtMoney(vatSummary.netVatPayable)}</strong>
               </div>
             </div>
 
@@ -1521,3 +1801,4 @@ export default function AccountingTaxCenter({
     </div>
   );
 }
+
