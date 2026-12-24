@@ -11,6 +11,7 @@ import { computeOwnerCostPrice } from '../utils/priceUtils';
 import { RefreshCw } from 'lucide-react';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import ConsumablesManager from './ConsumablesManager';
+import ProductEditorModal from './ProductEditorModal';
 import { QRCodeSVG } from 'qrcode.react';
 
 export default function InventoryDashboard({ 
@@ -883,7 +884,10 @@ export default function InventoryDashboard({
                   </button>
                 )}
                 <button 
-                  onClick={onAddProduct}
+                  onClick={() => {
+                    setEditProductForm(null);
+                    setIsEditProductOpen(true);
+                  }}
                   className="w-full sm:w-auto px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-sm shadow-indigo-600/30 transition-all flex items-center justify-center gap-2"
                 >
                   <Plus size={18} />
@@ -1098,16 +1102,7 @@ export default function InventoryDashboard({
                         <td className="p-4 text-right print:hidden space-x-2 whitespace-nowrap">
                           <button 
                             onClick={() => {
-                                setEditProductForm({
-                                  id: p.id,
-                                  code: String(getFuzzyKey(p, ["รหัส", "col_1"]) || ''),
-                                  name: String(getFuzzyKey(p, ["ชื่อสินค้า", "col_2"]) || ''),
-                                  category: String(getFuzzyKey(p, ["หมวดสินค้า"]) || 'IRIS'),
-                                  price: parseNumber(getFuzzyKey(p, ["ราคาขายเต็ม", "ราคา", "col_6"])),
-                                  memberPrice: parseNumber(getFuzzyKey(p, ["ราคาสมาชิก", "col_10"])),
-                                  image: getFuzzyKey(p, ["รูปภาพ", "รูป", "image", "img", "col_13"]) || '',
-                                  details: String(getFuzzyKey(p, ["รายละเอียดสินค้า", "รายละเอียด", "รายละเอียดสินค้า (ถ้ามี)", "details", "description", "col_11"]) || '')
-                                });
+                              setEditProductForm(p);
                               setIsEditProductOpen(true);
                             }}
                             className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-600 text-xs font-bold rounded-lg transition-colors inline-flex items-center justify-center"
@@ -1434,69 +1429,18 @@ export default function InventoryDashboard({
         </div>
       )}
 
-      {/* Edit Product Modal */}
-      {isEditProductOpen && editProductForm && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl animate-in fade-in zoom-in-95">
-            <h3 className="text-xl font-black mb-6 text-gray-800 flex items-center"><Package className="mr-2 text-blue-500"/> แก้ไขข้อมูลสินค้า</h3>
-            <form onSubmit={handleEditProductSubmit} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-gray-600 mb-1">รหัสสินค้า</label>
-                  <input required type="text" value={editProductForm.code} onChange={e => setEditProductForm({...editProductForm, code: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold" />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-gray-600 mb-1">หมวดหมู่</label>
-                  <input required type="text" value={editProductForm.category} onChange={e => setEditProductForm({...editProductForm, category: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold" />
-                </div>
-              </div>
-              
-              <div>
-                <label className="block text-xs font-bold text-gray-600 mb-1">ชื่อสินค้า <span className="text-red-500">*</span></label>
-                <input required type="text" value={editProductForm.name} onChange={e => setEditProductForm({...editProductForm, name: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold" />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-gray-600 mb-1">ราคาขายปกติ <span className="text-red-500">*</span></label>
-                  <input required type="number" min="0" value={editProductForm.price} onChange={e => setEditProductForm({...editProductForm, price: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold" />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-gray-600 mb-1">ราคาสมาชิก</label>
-                  <input type="number" min="0" value={editProductForm.memberPrice} onChange={e => setEditProductForm({...editProductForm, memberPrice: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 font-bold text-orange-600" placeholder="เว้นว่างถ้าไม่มี" />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-600 mb-1">URL รูปภาพ</label>
-                <div className="flex gap-2 items-center">
-                  <input type="text" value={editProductForm.image} onChange={e => setEditProductForm({...editProductForm, image: e.target.value})} className="flex-1 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 text-sm" placeholder="https://..." />
-                  <label className={`cursor-pointer px-4 py-3 bg-indigo-50 text-indigo-600 hover:bg-indigo-100 rounded-xl font-bold text-sm whitespace-nowrap border border-indigo-200 transition-colors ${isUploadingImage ? 'opacity-50 pointer-events-none' : ''}`}>
-                    {isUploadingImage ? 'กำลังอัปโหลด...' : 'อัปโหลดรูป'}
-                    <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" disabled={isUploadingImage} />
-                  </label>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-600 mb-1">รายละเอียดสินค้า</label>
-                <textarea 
-                  value={editProductForm.details || ''} 
-                  onChange={e => setEditProductForm({...editProductForm, details: e.target.value})} 
-                  className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-blue-500 text-sm" 
-                  rows={3} 
-                  placeholder="รายละเอียดสินค้า..." 
-                />
-              </div>
-
-              <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-gray-100">
-                <button type="button" onClick={() => setIsEditProductOpen(false)} className="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-sm font-bold transition-colors">ยกเลิก</button>
-                <button type="submit" className="px-5 py-2.5 bg-blue-500 hover:bg-blue-600 text-white rounded-xl text-sm font-bold transition-colors shadow-lg shadow-blue-500/30">บันทึกการแก้ไข</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Upgraded Add / Edit Product Modal (Multi-image + Specs + Thai FDA AI Compliance) */}
+      <ProductEditorModal
+        isOpen={isEditProductOpen}
+        onClose={() => {
+          setIsEditProductOpen(false);
+          setEditProductForm(null);
+        }}
+        product={editProductForm}
+        branches={branches}
+        defaultBranch={selectedBranch || globalBranch || 'เฉวง'}
+        triggerToast={triggerToast}
+      />
 
       {/* Internal Requisition Modal */}
       {isRequisitionOpen && (

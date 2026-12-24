@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Gift, Ticket, Save, Plus, Edit2, Trash2, X, AlertCircle } from 'lucide-react';
+import { Gift, Ticket, Save, Plus, Edit2, Trash2, X, AlertCircle, Users, Trophy, CheckCircle2, Share2 } from 'lucide-react';
 import { addDoc, updateDoc, deleteDoc, onSnapshot, doc, setDoc } from 'firebase/firestore';
 import { getCol, getDocRef } from '../config/firebase';
 import { getFuzzyKey } from '../utils/fuzzy';
@@ -43,6 +43,114 @@ export default function GamificationManager({ showToast, customers = [] }) {
       showToast('บันทึกเมนูแลกแต้มแล้ว — แอปลูกค้าอัพเดททันที', 'success');
     } catch (e) { showToast('บันทึกไม่สำเร็จ: ' + e.message, 'error'); }
   };
+
+  // 🎁 ระบบชวนเพื่อนรับรางวัล 2 ต่อ + โบนัสขั้นบันได (config/referral & referrals)
+  const [refConfig, setRefConfig] = useState({
+    enabled: true,
+    signupReferrerReward: 100,
+    signupRefereeReward: 100,
+    firstPurchaseReferrerReward: 200,
+    couponValidDays: 60,
+    milestones: [
+      { count: 3, rewardType: 'fixed', value: 300, label: 'คูปองส่วนลดพิเศษ ฿300' },
+      { count: 5, rewardType: 'fixed', value: 600, label: 'คูปองส่วนลด VIP ฿600' },
+      { count: 10, rewardType: 'fixed', value: 1500, label: 'คูปองทรีทเม้นต์/ส่วนลด ฿1,500' },
+    ],
+  });
+  const [referralsList, setReferralsList] = useState([]);
+  const [approvingRefPhone, setApprovingRefPhone] = useState('');
+
+  useEffect(() => {
+    const unsubRefCfg = onSnapshot(getDocRef('config', 'referral'), (snap) => {
+      if (snap.exists()) {
+        const d = snap.data() || {};
+        setRefConfig((prev) => ({
+          ...prev,
+          ...d,
+          milestones: Array.isArray(d.milestones) && d.milestones.length > 0 ? d.milestones : prev.milestones,
+        }));
+      }
+    }, () => {});
+    const unsubRefs = onSnapshot(getCol('referrals'), (snap) => {
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      setReferralsList(list);
+    }, () => {});
+    return () => {
+      unsubRefCfg();
+      unsubRefs();
+    };
+  }, []);
+
+  const saveRefConfig = async () => {
+    try {
+      const cleanMilestones = (refConfig.milestones || [])
+        .filter((m) => Number(m.count) > 0 && Number(m.value) > 0)
+        .map((m) => ({
+          count: Number(m.count),
+          rewardType: 'fixed',
+          value: Number(m.value),
+          label: String(m.label || `คูปองส่วนลด ฿${m.value}`).trim(),
+        }))
+        .sort((a, b) => a.count - b.count);
+      await setDoc(
+        getDocRef('config', 'referral'),
+        {
+          enabled: Boolean(refConfig.enabled),
+          signupReferrerReward: Number(refConfig.signupReferrerReward || 0),
+          signupRefereeReward: Number(refConfig.signupRefereeReward || 0),
+          firstPurchaseReferrerReward: Number(refConfig.firstPurchaseReferrerReward || 0),
+          couponValidDays: Math.max(1, Number(refConfig.couponValidDays || 60)),
+          milestones: cleanMilestones,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      showToast('บันทึกตั้งค่าระบบชวนเพื่อนแล้ว — แอปลูกค้าอัปเดตทันที ✅', 'success');
+    } catch (err) {
+      showToast('บันทึกไม่สำเร็จ: ' + err.message, 'error');
+    }
+  };
+
+  const handleApproveTier2 = async (refereePhone) => {
+    if (!refereePhone) return;
+    setApprovingRefPhone(refereePhone);
+    try {
+      const res = await fetch(
+        'https://asia-southeast1-iris-clinic-app.cloudfunctions.net/approveReferralPurchase',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refereePhone }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      showToast(`อนุมัติโบนัสต่อที่ 2 เรียบร้อย! แจกคูปอง ${data.couponCode || ''} ให้ผู้ชวนแล้ว 🎉`, 'success');
+    } catch (err) {
+      showToast('อนุมัติไม่สำเร็จ: ' + (err.message || err), 'error');
+    } finally {
+      setApprovingRefPhone('');
+    }
+  };
+
+  const referralLeaderboard = Object.values(
+    referralsList.reduce((acc, r) => {
+      const key = r.referrerPhone || r.referrerId || 'unknown';
+      if (!acc[key]) {
+        acc[key] = {
+          phone: r.referrerPhone || '-',
+          name: r.referrerName || 'ไม่ระบุชื่อ',
+          total: 0,
+          purchased: 0,
+        };
+      }
+      acc[key].total += 1;
+      if (r.firstPurchaseRewardIssued) acc[key].purchased += 1;
+      return acc;
+    }, {})
+  ).sort((a, b) => b.total - a.total);
 
   // Load Settings
   useEffect(() => {
@@ -161,6 +269,9 @@ export default function GamificationManager({ showToast, customers = [] }) {
             <button onClick={() => setActiveTab('lucky_spin')} className={`px-4 py-2 rounded-lg font-bold text-sm transition-all ${activeTab === 'lucky_spin' ? 'bg-purple-100 text-purple-700' : 'text-slate-500 hover:bg-slate-50'}`}>วงล้อเสี่ยงโชค (Lucky Spin)</button>
             <button onClick={() => setActiveTab('golden_ticket')} className={`px-4 py-2 rounded-lg font-bold text-sm transition-all ${activeTab === 'golden_ticket' ? 'bg-amber-100 text-amber-700' : 'text-slate-500 hover:bg-slate-50'}`}>ตั๋วทองชิงโชค (Golden Ticket)</button>
             <button onClick={() => setActiveTab('redeem_tiers')} className={`px-4 py-2 rounded-lg font-bold text-sm transition-all ${activeTab === 'redeem_tiers' ? 'bg-indigo-100 text-indigo-700' : 'text-slate-500 hover:bg-slate-50'}`}>แลกแต้มรับคูปอง</button>
+            <button onClick={() => setActiveTab('referral')} className={`px-4 py-2 rounded-lg font-bold text-sm transition-all flex items-center gap-1.5 ${activeTab === 'referral' ? 'bg-emerald-100 text-emerald-700' : 'text-slate-500 hover:bg-slate-50'}`}>
+              <Share2 size={14} /> ชวนเพื่อนรับรางวัล ({referralsList.length})
+            </button>
           </div>
         </div>
 
@@ -308,6 +419,269 @@ export default function GamificationManager({ showToast, customers = [] }) {
             <button onClick={saveTiers} className="mt-4 px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center gap-2 shadow-md active:scale-95 transition-all">
               <Save size={16}/> บันทึกเมนูแลกแต้ม
             </button>
+          </div>
+        )}
+
+        {activeTab === 'referral' && (
+          <div className="space-y-6">
+            {/* Settings Card */}
+            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-bold text-lg text-slate-800 flex items-center gap-2">
+                    <Share2 size={18} className="text-emerald-600" /> ตั้งค่าระบบชวนเพื่อนรับรางวัล (2 ต่อ + ขั้นบันได)
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    แจกคูปองส่วนลดเข้ากระเป๋าลูกค้าอัตโนมัติ พร้อมแจ้งเตือน Push เสียงไอริส
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(refConfig.enabled)}
+                    onChange={(e) => setRefConfig({ ...refConfig, enabled: e.target.checked })}
+                    className="accent-emerald-600 w-4 h-4"
+                  />
+                  <span className="text-sm font-bold text-slate-700">
+                    {refConfig.enabled ? '🟢 เปิดใช้งานอยู่' : '⚪ ปิดใช้งาน'}
+                  </span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">ต่อที่ 1: คูปองให้ผู้ชวน (฿)</label>
+                  <input
+                    type="number"
+                    value={refConfig.signupReferrerReward}
+                    onChange={(e) => setRefConfig({ ...refConfig, signupReferrerReward: Number(e.target.value) })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl font-bold text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">ต่อที่ 1: คูปองให้เพื่อนใหม่ (฿)</label>
+                  <input
+                    type="number"
+                    value={refConfig.signupRefereeReward}
+                    onChange={(e) => setRefConfig({ ...refConfig, signupRefereeReward: Number(e.target.value) })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl font-bold text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">ต่อที่ 2: เพื่อนซื้อครั้งแรก (฿)</label>
+                  <input
+                    type="number"
+                    value={refConfig.firstPurchaseReferrerReward}
+                    onChange={(e) => setRefConfig({ ...refConfig, firstPurchaseReferrerReward: Number(e.target.value) })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl font-bold text-amber-700"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">อายุคูปอง (วัน)</label>
+                  <input
+                    type="number"
+                    value={refConfig.couponValidDays}
+                    onChange={(e) => setRefConfig({ ...refConfig, couponValidDays: Number(e.target.value) })}
+                    className="w-full px-3.5 py-2 border border-slate-200 rounded-xl font-bold text-slate-800"
+                  />
+                </div>
+              </div>
+
+              {/* Milestones Editor */}
+              <div className="border-t border-slate-100 pt-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+                    <Trophy size={16} className="text-amber-500" /> โบนัสสะสมขั้นบันได (Milestone Bonus)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRefConfig({
+                        ...refConfig,
+                        milestones: [
+                          ...(refConfig.milestones || []),
+                          { count: 15, rewardType: 'fixed', value: 2000, label: 'คูปองส่วนลดพิเศษ ฿2,000' },
+                        ],
+                      })
+                    }
+                    className="px-3 py-1.5 bg-indigo-50 text-indigo-700 rounded-lg text-xs font-bold hover:bg-indigo-100 flex items-center gap-1"
+                  >
+                    <Plus size={14} /> เพิ่มขั้นบันได
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {(refConfig.milestones || []).map((m, idx) => (
+                    <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                      <div className="col-span-3 sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-500">ครบ (คน)</label>
+                        <input
+                          type="number"
+                          value={m.count}
+                          onChange={(e) => {
+                            const next = [...refConfig.milestones];
+                            next[idx] = { ...next[idx], count: Number(e.target.value) };
+                            setRefConfig({ ...refConfig, milestones: next });
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold"
+                        />
+                      </div>
+                      <div className="col-span-3 sm:col-span-2">
+                        <label className="block text-[10px] font-bold text-slate-500">มูลค่า (฿)</label>
+                        <input
+                          type="number"
+                          value={m.value}
+                          onChange={(e) => {
+                            const next = [...refConfig.milestones];
+                            next[idx] = { ...next[idx], value: Number(e.target.value) };
+                            setRefConfig({ ...refConfig, milestones: next });
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold"
+                        />
+                      </div>
+                      <div className="col-span-5 sm:col-span-7">
+                        <label className="block text-[10px] font-bold text-slate-500">ชื่อรางวัลที่แสดงในแอพ</label>
+                        <input
+                          type="text"
+                          value={m.label || ''}
+                          onChange={(e) => {
+                            const next = [...refConfig.milestones];
+                            next[idx] = { ...next[idx], label: e.target.value };
+                            setRefConfig({ ...refConfig, milestones: next });
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
+                        />
+                      </div>
+                      <div className="col-span-1 flex justify-end pt-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRefConfig({
+                              ...refConfig,
+                              milestones: refConfig.milestones.filter((_, i) => i !== idx),
+                            })
+                          }
+                          className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={saveRefConfig}
+                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-sm flex items-center gap-2 text-sm cursor-pointer"
+                >
+                  <Save size={16} /> บันทึกการตั้งค่าชวนเพื่อน
+                </button>
+              </div>
+            </div>
+
+            {/* Top Referrers Leaderboard */}
+            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+              <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
+                <Trophy size={18} className="text-amber-500" /> อันดับนักชวนเพื่อน (Leaderboard)
+              </h3>
+              {referralLeaderboard.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-6">ยังไม่มีประวัติการชวนเพื่อนในระบบ</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {referralLeaderboard.slice(0, 6).map((item, idx) => (
+                    <div key={item.phone} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between">
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-slate-800 truncate">
+                          #{idx + 1} {item.name}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500">{item.phone}</div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-black text-indigo-700">{item.total} คน</div>
+                        <div className="text-[10px] text-emerald-600 font-bold">ซื้อแล้ว {item.purchased}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Referral History & Manual Tier 2 Approval */}
+            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-base text-slate-800 flex items-center gap-2">
+                  <Users size={18} className="text-indigo-600" /> รายการชวนเพื่อนทั้งหมด ({referralsList.length})
+                </h3>
+                <span className="text-xs text-slate-500">
+                  *หากเพื่อนมาใช้บริการหน้าร้าน สามารถกดอนุมัติโบนัสต่อที่ 2 ให้ผู้ชวนได้ทันที
+                </span>
+              </div>
+
+              {referralsList.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-8">ยังไม่มีรายการชวนเพื่อน</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-2.5 px-3">วันที่</th>
+                        <th className="py-2.5 px-3">ผู้ชวน</th>
+                        <th className="py-2.5 px-3">เพื่อนที่สมัคร</th>
+                        <th className="py-2.5 px-3">คูปองต่อที่ 1</th>
+                        <th className="py-2.5 px-3">สถานะต่อที่ 2</th>
+                        <th className="py-2.5 px-3 text-right">จัดการ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {referralsList.map((r) => (
+                        <tr key={r.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 whitespace-nowrap text-slate-500">
+                            {r.createdAt ? new Date(r.createdAt).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit' }) : '-'}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-800">{r.referrerName || '-'}</div>
+                            <div className="text-[10px] font-mono text-slate-400">{r.referrerPhone}</div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-bold text-slate-800">{r.refereeName || '-'}</div>
+                            <div className="text-[10px] font-mono text-slate-400">{r.refereePhone}</div>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-indigo-700">
+                            {r.signupReferrerCoupon || '-'}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {r.firstPurchaseRewardIssued ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[10px]">
+                                <CheckCircle2 size={12} /> จ่ายแล้ว ({r.firstPurchaseReferrerCoupon || '✓'})
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold text-[10px]">
+                                รอซื้อ/ใช้บริการครั้งแรก
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            {!r.firstPurchaseRewardIssued && (
+                              <button
+                                type="button"
+                                disabled={approvingRefPhone === r.refereePhone}
+                                onClick={() => handleApproveTier2(r.refereePhone)}
+                                className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg font-bold text-[11px] cursor-pointer"
+                              >
+                                {approvingRefPhone === r.refereePhone ? 'กำลังอนุมัติ...' : '✅ อนุมัติต่อที่ 2'}
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         )}
 

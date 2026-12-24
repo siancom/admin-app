@@ -3810,3 +3810,601 @@ exports.runGoogleSheetSyncNow = functions.region('asia-southeast1').runWith({ me
     return res.status(500).json({ ok: false, error: err.message || 'Sync failed' });
   }
 });
+
+// =========================================================================
+// 🎁 IRIS REFERRAL SYSTEM (2-Tier Rewards + Milestone Bonuses)
+// =========================================================================
+const DEFAULT_REFERRAL_CONFIG = {
+  enabled: true,
+  signupReferrerReward: 100,
+  signupRefereeReward: 100,
+  firstPurchaseReferrerReward: 200,
+  couponValidDays: 60,
+  milestones: [
+    { count: 3, rewardType: 'fixed', value: 300, label: 'คูปองส่วนลดพิเศษ ฿300' },
+    { count: 5, rewardType: 'fixed', value: 600, label: 'คูปองส่วนลด VIP ฿600' },
+    { count: 10, rewardType: 'fixed', value: 1500, label: 'คูปองทรีทเม้นต์/ส่วนลด ฿1,500' },
+  ],
+};
+
+function normRefPhone(val) {
+  let digits = String(val || '').replace(/\D/g, '');
+  if (digits.startsWith('66') && digits.length >= 11) digits = '0' + digits.slice(2);
+  return digits;
+}
+
+function getCustomerPhoneFromDoc(d) {
+  if (!d) return '';
+  return normRefPhone(d.cleanPhone || d.computedPhone || d['เบอร์โทร'] || d.phone || d.tel || '');
+}
+
+function getCustomerNameFromDoc(d) {
+  if (!d) return 'สมาชิก IRIS';
+  return String(d.computedName || d['ชื่อ'] || d['ชื่อลูกค้า'] || d.name || 'สมาชิก IRIS').trim();
+}
+
+async function getReferralConfig(db) {
+  const snap = await db.collection('config').doc('referral').get();
+  if (!snap.exists) return { ...DEFAULT_REFERRAL_CONFIG };
+  const data = snap.data() || {};
+  return {
+    ...DEFAULT_REFERRAL_CONFIG,
+    ...data,
+    milestones: Array.isArray(data.milestones) && data.milestones.length > 0 ? data.milestones : DEFAULT_REFERRAL_CONFIG.milestones,
+  };
+}
+
+async function issueReferralCoupon(db, { prefix = 'REF', customerPhone, value, desc, validDays = 60, source = 'referral' }) {
+  const numVal = Number(value || 0);
+  if (!customerPhone || numVal <= 0) return '';
+  const rand = Math.random().toString(36).substring(2, 8).toUpperCase();
+  const code = `${prefix}-${rand}`;
+  const now = Date.now();
+  const validUntil = new Date(now + Math.max(1, Number(validDays || 60)) * 86400000).toISOString();
+  await db.collection('coupons').doc(code).set({
+    code,
+    type: 'fixed',
+    value: numVal,
+    desc: desc || `คูปองส่วนลด ฿${numVal} (ชวนเพื่อน)`,
+    isPersonal: true,
+    isActive: true,
+    isUsed: false,
+    customerPhone,
+    source,
+    validUntil,
+    createdAt: new Date(now).toISOString(),
+  });
+  return code;
+}
+
+async function grantTier2PurchaseReward(db, referralDocRef, referralData, triggerSource = 'order') {
+  if (!referralData || referralData.firstPurchaseRewardIssued) {
+    return { alreadyIssued: true };
+  }
+  const cfg = await getReferralConfig(db);
+  if (cfg.enabled === false) {
+    return { skipped: 'disabled' };
+  }
+  const rewardAmt = Number(cfg.firstPurchaseReferrerReward || 0);
+  let couponCode = '';
+  if (rewardAmt > 0 && referralData.referrerPhone) {
+    couponCode = await issueReferralCoupon(db, {
+      prefix: 'REFP',
+      customerPhone: referralData.referrerPhone,
+      value: rewardAmt,
+      desc: `โบนัสต่อที่ 2: เพื่อน (${referralData.refereeName || 'สมาชิกใหม่'}) ซื้อ/ใช้บริการครั้งแรก`,
+      validDays: cfg.couponValidDays,
+      source: 'referral_first_purchase',
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  await referralDocRef.set(
+    {
+      status: 'purchased',
+      firstPurchaseRewardIssued: true,
+      firstPurchaseReferrerCoupon: couponCode,
+      firstPurchaseTrigger: triggerSource,
+      purchasedAt: nowIso,
+      updatedAt: nowIso,
+    },
+    { merge: true }
+  );
+
+  if (couponCode && referralData.referrerPhone) {
+    await sendCustomerNotification(db, {
+      customerId: referralData.referrerId || '',
+      customerPhone: referralData.referrerPhone,
+      category: 'promo',
+      icon: '🎁',
+      title: `🎉 รับโบนัสต่อที่ 2 คูปอง ฿${rewardAmt}!`,
+      body: `เพื่อนของคุณ (${referralData.refereeName || 'สมาชิกใหม่'}) สั่งซื้อ/ใช้บริการครั้งแรกแล้ว รับคูปองส่วนลด ${couponCode} เข้ากระเป๋าเรียบร้อยค่ะ`,
+      deepLink: { tab: 'coupons', couponCode },
+    }).catch((e) => console.warn('tier2 notify err:', e.message));
+  }
+
+  return { ok: true, couponCode, rewardAmt };
+}
+
+// 1) เคลมสิทธิ์ชวนเพื่อนตอนสมัครสมาชิกใหม่ (ต่อที่ 1 + ตรวจ Milestone ขั้นบันได)
+exports.claimReferralOnSignup = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '256MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const { referralCode, refereeId = '', refereeName = '', refereePhone = '' } = req.body || {};
+      const cleanCode = String(referralCode || '').trim().toUpperCase();
+      const cleanRefereePhone = normRefPhone(refereePhone);
+
+      if (!cleanCode || !cleanRefereePhone || cleanRefereePhone.length < 9) {
+        return res.status(400).json({ ok: false, error: 'ข้อมูลรหัสชวนเพื่อนหรือเบอร์โทรไม่ครบถ้วน' });
+      }
+
+      const db = getFirestore('iris-care');
+      const cfg = await getReferralConfig(db);
+      if (cfg.enabled === false) {
+        return res.status(200).json({ ok: false, error: 'ระบบชวนเพื่อนปิดใช้งานชั่วคราว' });
+      }
+
+      // ป้องกันการเคลมซ้ำด้วยเบอร์โทรเดิม
+      const refDocRef = db.collection('referrals').doc(cleanRefereePhone);
+      const existingRef = await refDocRef.get();
+      if (existingRef.exists) {
+        return res.status(200).json({ ok: false, alreadyClaimed: true, error: 'เบอร์โทรนี้เคยใช้สิทธิ์ชวนเพื่อนแล้ว' });
+      }
+
+      // ค้นหาผู้ชวนจากรหัส REF-XXXX หรือ referralCode หรือเบอร์โทร
+      const codeDigits = cleanCode.replace(/^REF-?/i, '').replace(/\D/g, '');
+      const custSnap = await db.collection('customers').get();
+      let referrerDoc = null;
+      for (const docSnap of custSnap.docs) {
+        const d = docSnap.data() || {};
+        const p = getCustomerPhoneFromDoc(d);
+        if (!p) continue;
+        const customCode = String(d.referralCode || '').trim().toUpperCase();
+        const defaultCode = `REF-${p.slice(-4)}`;
+        if (
+          (customCode && customCode === cleanCode) ||
+          defaultCode === cleanCode ||
+          (codeDigits.length >= 9 && p === codeDigits)
+        ) {
+          referrerDoc = { id: docSnap.id, data: d, phone: p, name: getCustomerNameFromDoc(d) };
+          break;
+        }
+      }
+
+      if (!referrerDoc) {
+        return res.status(404).json({ ok: false, error: 'ไม่พบรหัสชวนเพื่อนนี้ในระบบ กรุณาตรวจสอบอีกครั้ง' });
+      }
+      if (referrerDoc.phone === cleanRefereePhone) {
+        return res.status(400).json({ ok: false, error: 'ไม่สามารถใช้รหัสชวนเพื่อนของตัวเองได้' });
+      }
+
+      // แจกคูปองต่อที่ 1 ให้ทั้งผู้ชวนและเพื่อน
+      const signupReferrerAmt = Number(cfg.signupReferrerReward || 0);
+      const signupRefereeAmt = Number(cfg.signupRefereeReward || 0);
+
+      const referrerCoupon =
+        signupReferrerAmt > 0
+          ? await issueReferralCoupon(db, {
+              prefix: 'REFS',
+              customerPhone: referrerDoc.phone,
+              value: signupReferrerAmt,
+              desc: `รางวัลชวนเพื่อนสมัครสมาชิก (${refereeName || cleanRefereePhone})`,
+              validDays: cfg.couponValidDays,
+              source: 'referral_signup_referrer',
+            })
+          : '';
+
+      const refereeCoupon =
+        signupRefereeAmt > 0
+          ? await issueReferralCoupon(db, {
+              prefix: 'REFW',
+              customerPhone: cleanRefereePhone,
+              value: signupRefereeAmt,
+              desc: `คูปองต้อนรับเพื่อนใหม่ (แนะนำโดย ${referrerDoc.name})`,
+              validDays: cfg.couponValidDays,
+              source: 'referral_signup_referee',
+            })
+          : '';
+
+      const nowIso = new Date().toISOString();
+      await refDocRef.set({
+        referralCode: cleanCode,
+        referrerId: referrerDoc.id,
+        referrerName: referrerDoc.name,
+        referrerPhone: referrerDoc.phone,
+        refereeId,
+        refereeName: refereeName || 'สมาชิกใหม่',
+        refereePhone: cleanRefereePhone,
+        status: 'signed_up',
+        signupRewardIssued: true,
+        signupReferrerCoupon: referrerCoupon,
+        signupRefereeCoupon: refereeCoupon,
+        firstPurchaseRewardIssued: false,
+        firstPurchaseReferrerCoupon: '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      // อัปเดตสถิติผู้ชวน + ตรวจปลดล็อก Milestone ขั้นบันได
+      const newCount = Number(referrerDoc.data.referralCount || 0) + 1;
+      const claimedMilestones = Array.isArray(referrerDoc.data.claimedReferralMilestones)
+        ? [...referrerDoc.data.claimedReferralMilestones]
+        : [];
+      const unlockedNow = [];
+
+      for (const m of cfg.milestones || []) {
+        const targetCount = Number(m.count || 0);
+        const rewardVal = Number(m.value || 0);
+        if (targetCount > 0 && newCount >= targetCount && !claimedMilestones.includes(targetCount)) {
+          const mCoupon = await issueReferralCoupon(db, {
+            prefix: `REFM${targetCount}`,
+            customerPhone: referrerDoc.phone,
+            value: rewardVal,
+            desc: `โบนัสชวนเพื่อนครบ ${targetCount} คน: ${m.label || `ส่วนลด ฿${rewardVal}`}`,
+            validDays: cfg.couponValidDays,
+            source: 'referral_milestone',
+          });
+          claimedMilestones.push(targetCount);
+          unlockedNow.push({ count: targetCount, value: rewardVal, label: m.label, couponCode: mCoupon });
+        }
+      }
+
+      await db.collection('customers').doc(referrerDoc.id).set(
+        {
+          referralCount: newCount,
+          claimedReferralMilestones: claimedMilestones,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+
+      if (refereeId) {
+        await db.collection('customers').doc(refereeId).set(
+          {
+            referredByCode: cleanCode,
+            referredByPhone: referrerDoc.phone,
+            referredByName: referrerDoc.name,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+
+      // ส่ง Push Notification แจ้งเตือนพร้อมเสียงไอริส
+      if (referrerCoupon) {
+        await sendCustomerNotification(db, {
+          customerId: referrerDoc.id,
+          customerPhone: referrerDoc.phone,
+          category: 'promo',
+          icon: '🎉',
+          title: `🎉 เพื่อนสมัครผ่านรหัสของคุณแล้ว! รับ ฿${signupReferrerAmt}`,
+          body: `${refereeName || 'เพื่อนใหม่'} สมัครสมาชิกสำเร็จ! คุณได้รับคูปอง ${referrerCoupon} แล้ว (และรับเพิ่มอีก ฿${cfg.firstPurchaseReferrerReward || 0} เมื่อเพื่อนซื้อครั้งแรก)`,
+          deepLink: { tab: 'coupons', couponCode: referrerCoupon },
+        }).catch(() => {});
+      }
+
+      for (const u of unlockedNow) {
+        await sendCustomerNotification(db, {
+          customerId: referrerDoc.id,
+          customerPhone: referrerDoc.phone,
+          category: 'promo',
+          icon: '🏆',
+          title: `🏆 ปลดล็อกโบนัสชวนครบ ${u.count} คน!`,
+          body: `ยินดีด้วยค่ะ! คุณได้รับ ${u.label || `คูปองส่วนลด ฿${u.value}`} (${u.couponCode}) เข้ากระเป๋าคูปองแล้ว`,
+          deepLink: { tab: 'coupons', couponCode: u.couponCode },
+        }).catch(() => {});
+      }
+
+      if (refereeCoupon) {
+        await sendCustomerNotification(db, {
+          customerId: refereeId,
+          customerPhone: cleanRefereePhone,
+          category: 'promo',
+          icon: '🎁',
+          title: `🎁 รับคูปองต้อนรับส่วนลด ฿${signupRefereeAmt}!`,
+          body: `ขอบคุณที่สมัครสมาชิกผ่านรหัสเพื่อน คูปอง ${refereeCoupon} พร้อมใช้งานในกระเป๋าคูปองของคุณแล้วค่ะ`,
+          deepLink: { tab: 'coupons', couponCode: refereeCoupon },
+        }).catch(() => {});
+      }
+
+      return res.status(200).json({
+        ok: true,
+        referrerName: referrerDoc.name,
+        referrerCoupon,
+        refereeCoupon,
+        signupRefereeReward: signupRefereeAmt,
+        unlockedMilestones: unlockedNow,
+      });
+    } catch (err) {
+      console.error('claimReferralOnSignup error:', err);
+      return res.status(500).json({ ok: false, error: err.message || 'Referral claim failed' });
+    }
+  });
+
+// 2) แจกรางวัลต่อที่ 2 อัตโนมัติเมื่อเพื่อนที่ถูกชวนสั่งซื้อ/ชำระเงินครั้งแรก
+exports.onOrderReferralReward = onDocumentWritten(
+  { document: 'orders/{orderId}', database: 'iris-care', region: 'asia-southeast1' },
+  async (event) => {
+    const after = event.data?.after?.exists ? event.data.after.data() : null;
+    if (!after) return;
+
+    const status = String(after.status || '').toLowerCase();
+    const isPaidOrDone =
+      status.includes('paid') ||
+      status.includes('ชำระ') ||
+      status.includes('confirm') ||
+      status.includes('ยืนยัน') ||
+      status.includes('shipped') ||
+      status.includes('จัดส่ง') ||
+      status.includes('completed') ||
+      status.includes('สำเร็จ') ||
+      after.paymentStatus === 'paid';
+    if (!isPaidOrDone) return;
+
+    const customerPhone = normRefPhone(after.customerPhone || after.phone || after.shippingPhone || '');
+    if (!customerPhone) return;
+
+    const db = getFirestore('iris-care');
+    const refDocRef = db.collection('referrals').doc(customerPhone);
+    const refSnap = await refDocRef.get();
+    if (!refSnap.exists) return;
+    const refData = refSnap.data() || {};
+    if (refData.firstPurchaseRewardIssued) return;
+
+    await grantTier2PurchaseReward(db, refDocRef, refData, `order:${event.params.orderId}`);
+  }
+);
+
+// 3) แอดมินกดอนุมัติโบนัสต่อที่ 2 (กรณีเพื่อนมาใช้บริการ/ซื้อคอร์สหน้าร้าน)
+exports.approveReferralPurchase = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '256MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const { refereePhone } = req.body || {};
+      const cleanPhone = normRefPhone(refereePhone);
+      if (!cleanPhone) return res.status(400).json({ ok: false, error: 'Missing refereePhone' });
+
+      const db = getFirestore('iris-care');
+      const refDocRef = db.collection('referrals').doc(cleanPhone);
+      const refSnap = await refDocRef.get();
+      if (!refSnap.exists) return res.status(404).json({ ok: false, error: 'ไม่พบรายการชวนเพื่อนนี้' });
+
+      const result = await grantTier2PurchaseReward(db, refDocRef, refSnap.data(), 'admin_manual');
+      return res.status(200).json({ ok: true, ...result });
+    } catch (err) {
+      console.error('approveReferralPurchase error:', err);
+      return res.status(500).json({ ok: false, error: err.message || 'Approve failed' });
+    }
+  });
+
+// =========================================================================
+// 🔮 IRIS AI GYPSY TAROT READING (Gemini AI + Beauty Aura & Soft-Sell)
+// =========================================================================
+exports.aiTarotReading = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '512MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const { mode = 'daily', question = '', cards = [], customerName = 'คุณลูกค้า' } = req.body || {};
+      if (!Array.isArray(cards) || cards.length === 0) {
+        return res.status(400).json({ ok: false, error: 'กรุณาเลือกไพ่อย่างน้อย 1 ใบ' });
+      }
+
+      const db = getFirestore('iris-care');
+      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+
+      if (!apiKey) {
+        return res.status(200).json({ ok: false, fallback: true, error: 'Missing Gemini API Key' });
+      }
+
+      const cardListText = cards
+        .map((c, idx) => `${idx + 1}. ${c.position ? `[${c.position}] ` : ''}${c.name} (${c.thaiName || ''}) - คีย์เวิร์ด: ${c.keywords || ''}`)
+        .join('\n');
+
+      const prompt = `คุณคือ "แม่หมอไอริส" นักพยากรณ์ไพ่ยิปซีสายมูความงามประจำศูนย์ความงาม IRIS Queen Nature เกาะสมุย น้ำเสียงอบอุ่น ละมุน หรูหรา ให้กำลังใจ แม่นยำและอ่านสนุก
+
+ข้อมูลการเปิดไพ่:
+- ผู้ถาม: ${customerName || 'คุณลูกค้าคนพิเศษ'}
+- โหมด: ${mode === 'three' ? 'เปิดไพ่ 3 ใบเจาะลึก (อดีต • ปัจจุบัน • อนาคต)' : 'เปิดไพ่ประจำวัน 1 ใบ'}
+- คำถามที่ผู้ถามอยากรู้: ${question ? `"${question}"` : 'ภาพรวมดวงชะตาและพลังบวกวันนี้'}
+- ไพ่ที่จับได้:
+${cardListText}
+
+จงตีความไพ่ชุดนี้อย่างลึกซึ้ง ตรงประเด็นกับคำถาม (ถ้ามี) และเชื่อมโยงกับ "ออร่าผิว / โหงวเฮ้งความงาม" อย่างนุ่มนวลเป็นธรรมชาติ พร้อมแนะนำการดูแลผิว/สมุนไพร/ทรีทเม้นต์ของ IRIS Queen Nature แบบเนียนๆ น่ารักไม่ยัดเยียด
+
+ส่งคำตอบเป็น JSON เท่านั้น ตามโครงสร้างนี้:
+{
+  "headline": "พาดหัวคำทำนายสั้นๆ สะดุดตา 1 ประโยค (มีอีโมจิได้)",
+  "overall": "คำทำนายภาพรวมและคำตอบตรงใจสำหรับคำถาม (3-5 ประโยค อ่านลื่น อบอุ่น ลึกซึ้ง)",
+  "work": "คำทำนายด้านการงาน (1-2 ประโยค)",
+  "money": "คำทำนายด้านการเงินและโชคลาภ (1-2 ประโยค)",
+  "love": "คำทำนายด้านความรักและเสน่ห์ (1-2 ประโยค)",
+  "beautyAura": "คำทำนายออร่าผิวและโหงวเฮ้งความงามตามหน้าไพ่ (1-2 ประโยค)",
+  "irisAdvice": "เคล็ดลับเสริมออร่าด้วยทรีทเม้นต์หรือสมุนไพรธรรมชาติ IRIS Queen Nature แบบละมุนๆ (1-2 ประโยค)",
+  "luckyColor": "สีมงคล เช่น น้ำเงินกรมท่า / ทองแชมเปญ / เขียวมรกต",
+  "luckyNumber": "เลขมงคล 2 ตัว เช่น 19, 24",
+  "affirmation": "ประโยคเสริมพลังบวกสั้นๆ สำหรับวันนี้"
+}`;
+
+      const { GoogleGenAI } = require('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+
+      let rawResult = null;
+      const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      for (const modelName of modelsToTry) {
+        try {
+          rawResult = await ai.models.generateContent({
+            model: modelName,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: { responseMimeType: 'application/json' },
+          });
+          if (rawResult?.text) break;
+        } catch (mErr) {
+          console.warn(`aiTarotReading ${modelName} failed:`, mErr.message);
+        }
+      }
+
+      if (!rawResult?.text) {
+        return res.status(200).json({ ok: false, fallback: true, error: 'AI busy' });
+      }
+
+      let jsonString = String(rawResult.text).trim();
+      if (jsonString.includes('```json')) {
+        jsonString = jsonString.replace(/```json/g, '').replace(/```/g, '').trim();
+      } else if (jsonString.includes('```')) {
+        jsonString = jsonString.replace(/```/g, '').trim();
+      }
+      const reading = JSON.parse(jsonString);
+      return res.status(200).json({ ok: true, reading });
+    } catch (err) {
+      console.error('aiTarotReading error:', err);
+      return res.status(200).json({ ok: false, fallback: true, error: err.message || 'Tarot AI error' });
+    }
+  });
+
+// =========================================================================
+// ⚖️ IRIS AI PRODUCT COMPLIANCE CHECKER (Thai FDA Cosmetics Advertising Law)
+// =========================================================================
+exports.aiCheckProductCompliance = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '512MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const {
+        productName = '',
+        category = '',
+        fdaNumber = '',
+        highlights = '',
+        description = '',
+        ingredients = '',
+        howToUse = '',
+        warnings = '',
+      } = req.body || {};
+
+      if (!productName && !description && !highlights) {
+        return res.status(400).json({ ok: false, error: 'กรุณากรอกชื่อสินค้าหรือคำอธิบายก่อนให้ AI ตรวจสอบ' });
+      }
+
+      const db = getFirestore('iris-care');
+      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+
+      if (!apiKey) {
+        return res.status(500).json({ ok: false, error: 'ยังไม่ได้ตั้งค่า Gemini API Key ในระบบ' });
+      }
+
+      const prompt = `คุณคือผู้เชี่ยวชาญด้านกฎหมายโฆษณาเครื่องสำอางและผลิตภัณฑ์ความงามของไทย (พ.ร.บ. เครื่องสำอาง พ.ศ. 2558 และแนวทาง อย. ไทย) และเป็นนักเขียนคำโฆษณา E-Commerce มืออาชีพ
+
+หลักเกณฑ์กฎหมาย อย. ไทยสำหรับเครื่องสำอาง:
+1. ห้ามเคลมสรรพคุณทางยา/รักษาโรค เช่น "รักษาสิว", "รักษาฝ้า", "หายขาด", "ฆ่าเชื้อ", "ต้านการอักเสบ", "สมานแผล", "บำบัด", "กำจัดเชื้อแบคทีเรีย"
+2. ห้ามเคลมเปลี่ยนแปลงโครงสร้างร่างกายหรือผลลัพธ์ถาวรเกินจริง เช่น "ขาวถาวร", "เปลี่ยนสีผิว", "เห็นผลใน 3 วัน", "100%", "การันตีหาย", "กระตุ้นการสร้างเซลล์ใหม่ระดับลึก", "สลายไขมัน", "ลดเม็ดสีเมลานินโดยตรง"
+3. คำที่ถูกกฎหมายและแนะนำให้ใช้แทน เช่น "ช่วยให้ผิวแลดูกระจ่างใสอย่างเป็นธรรมชาติ", "ช่วยลดเลือนจุดด่างดำและรอยหมองคล้ำให้แลดูจางลง", "ดูแลผิวที่มีแนวโน้มเป็นสิวง่าย", "ปลอบประโลมผิว", "ช่วยบำรุงและเติมความชุ่มชื้นให้ผิวเนียนนุ่ม", "ผลลัพธ์ขึ้นอยู่กับสภาพผิวของแต่ละบุคคล"
+
+ข้อมูลสินค้าที่ต้องการตรวจสอบ:
+- ชื่อสินค้า: ${productName}
+- หมวดหมู่: ${category}
+- เลขที่ใบรับจดแจ้ง อย.: ${fdaNumber || 'ยังไม่ได้ระบุ'}
+- จุดเด่น (Highlights): ${highlights || '-'}
+- คำอธิบายสินค้า: ${description || '-'}
+- ส่วนประกอบสำคัญ: ${ingredients || '-'}
+- วิธีใช้: ${howToUse || '-'}
+- คำเตือน/ข้อควรระวัง: ${warnings || '-'}
+
+งานของคุณ:
+1. ตรวจหาคำหรือวลีที่เสี่ยงผิดกฎหมาย อย. หรือโอ้อวดเกินจริงทั้งหมด
+2. ประเมินสถานะความปลอดภัย: "safe" (ไม่มีคำเสี่ยง), "warning" (มีคำเสี่ยงเล็กน้อยควรปรับ), หรือ "high_risk" (มีคำต้องห้ามชัดเจนห้ามใช้โฆษณา) พร้อมคะแนน 0-100
+3. เรียบเรียงข้อความใหม่ (highlights, description, howToUse, warnings) ให้ **น่าเชื่อถือ น่าซื้อ สละสลวยระดับแพลตฟอร์มใหญ่ (Shopee/Lazada)** และ **ถูกกฎหมาย อย. ไทย 100%** (หากช่องไหนว่าง ให้ช่วยร่างให้เหมาะสมกับชื่อสินค้าและส่วนประกอบอย่างปลอดภัย)
+
+ตอบกลับเป็น JSON เท่านั้น ตามโครงสร้างนี้:
+{
+  "status": "safe" | "warning" | "high_risk",
+  "score": 90,
+  "summary": "สรุปผลตรวจสั้นๆ 1-2 ประโยค",
+  "flaggedTerms": [
+    {
+      "term": "คำที่พบว่าเสี่ยง",
+      "reason": "เหตุผลตามกฎหมาย อย. สั้นๆ",
+      "suggestion": "คำที่แนะนำให้ใช้แทน"
+    }
+  ],
+  "rewritten": {
+    "highlights": "จุดเด่นสินค้า 3-4 ข้อสั้นๆ แยกบรรทัดด้วย • (ถูกกฎหมาย อย. 100%)",
+    "description": "คำอธิบายสินค้าแบบมืออาชีพ อ่านง่าย ชวนซื้อ และถูกกฎหมาย อย. 100%",
+    "howToUse": "วิธีใช้ที่ชัดเจน 1-3 บรรทัด",
+    "warnings": "ข้อควรระวังมาตรฐานเครื่องสำอาง อย. เช่น หากเกิดอาการระคายเคืองควรหยุดใช้และปรึกษาแพทย์..."
+  }
+}`;
+
+      const { GoogleGenAI } = require('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+
+      let rawResult = null;
+      const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      for (const modelName of modelsToTry) {
+        try {
+          rawResult = await ai.models.generateContent({
+            model: modelName,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: { responseMimeType: 'application/json' },
+          });
+          if (rawResult?.text) break;
+        } catch (mErr) {
+          console.warn(`aiCheckProductCompliance ${modelName} failed:`, mErr.message);
+        }
+      }
+
+      if (!rawResult?.text) {
+        return res.status(503).json({ ok: false, error: 'AI ไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่อีกครั้ง' });
+      }
+
+      let jsonString = String(rawResult.text).trim();
+      if (jsonString.includes('```json')) {
+        jsonString = jsonString.replace(/```json/g, '').replace(/```/g, '').trim();
+      } else if (jsonString.includes('```')) {
+        jsonString = jsonString.replace(/```/g, '').trim();
+      }
+      const compliance = JSON.parse(jsonString);
+      return res.status(200).json({ ok: true, compliance });
+    } catch (err) {
+      console.error('aiCheckProductCompliance error:', err);
+      return res.status(500).json({ ok: false, error: err.message || 'Compliance check failed' });
+    }
+  });
