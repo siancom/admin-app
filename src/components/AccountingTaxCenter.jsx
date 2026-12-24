@@ -33,6 +33,8 @@ const DEFAULT_TAX_PROFILE = {
   isVatRegistered: false,
   vatMode: 'inclusive', // 'inclusive' | 'exclusive'
   vatRate: 7,
+  expenseMethod: 'auto', // 'auto' | 'flat60' | 'actual'
+  extraDeductions: 0, // ลดหย่อนเพิ่มเติม (คู่สมรส/บุตร/ประกัน/กองทุน)
   businessName: 'ศูนย์ความงาม IRIS Queen Nature เกาะสมุย',
   taxId: '',
   branchName: 'สำนักงานใหญ่ (สาขาเฉวง)',
@@ -51,7 +53,7 @@ const WHT_PRESETS = [
 ];
 
 // คำนวณภาษีเงินได้แบบแสดงรายละเอียดทีละขั้นบันได
-function calculateTaxBreakdown(netProfit, entityType) {
+function calculateTaxBreakdown(netProfit, entityType, extraDeductions = 0) {
   const profit = Math.max(0, Number(netProfit || 0));
   if (entityType === 'corporate') {
     const brackets = [
@@ -82,8 +84,9 @@ function calculateTaxBreakdown(netProfit, entityType) {
     };
   }
 
-  // บุคคลธรรมดา (หักลดหย่อนส่วนตัวเบื้องต้น 60,000 บาท)
-  const deductionAmount = 60000;
+  // บุคคลธรรมดา (ลดหย่อนส่วนตัว 60,000 + ลดหย่อนเพิ่มเติมที่กรอกไว้)
+  const extra = Math.max(0, Number(extraDeductions || 0));
+  const deductionAmount = 60000 + extra;
   const taxableIncome = Math.max(0, profit - deductionAmount);
   const brackets = [
     { range: '0 – 150,000 บาท (ยกเว้น)', size: 150000, rate: 0 },
@@ -110,11 +113,58 @@ function calculateTaxBreakdown(netProfit, entityType) {
     };
   });
   return {
-    deductionLabel: 'ค่าลดหย่อนส่วนตัวบุคคลธรรมดา (พื้นฐาน)',
+    deductionLabel:
+      extra > 0
+        ? `ลดหย่อนส่วนตัว ฿60,000 + ลดหย่อนเพิ่มเติม ฿${extra.toLocaleString()}`
+        : 'ค่าลดหย่อนส่วนตัวบุคคลธรรมดา (พื้นฐาน)',
     deductionAmount,
     taxableIncome,
     totalTax,
     steps,
+  };
+}
+
+// เปรียบเทียบวิธีคำนวณภาษีบุคคลธรรมดา: เหมา 60% vs ตามจริง + เกณฑ์ขั้นต่ำ 0.5% (มาตรา 48(2))
+function calculateIndividualTaxComparison(totalRevenue, actualExpenses, extraDeductions = 0) {
+  const rev = Math.max(0, Number(totalRevenue || 0));
+  const actExp = Math.max(0, Number(actualExpenses || 0));
+  const flatExp = Math.round(rev * 0.6 * 100) / 100;
+
+  const flatNet = Math.max(0, rev - flatExp);
+  const actualNet = Math.max(0, rev - actExp);
+
+  const flatBracket = calculateTaxBreakdown(flatNet, 'individual', extraDeductions);
+  const actualBracket = calculateTaxBreakdown(actualNet, 'individual', extraDeductions);
+
+  // เกณฑ์ขั้นต่ำ 0.5% ของรายได้พึงประเมิน (ยกเว้นหากคำนวณได้ <= 5,000 บาท)
+  const rawMinTax = Math.round(rev * 0.005);
+  const effectiveMinTax = rawMinTax > 5000 ? rawMinTax : 0;
+
+  const flatFinalTax = Math.max(flatBracket.totalTax, effectiveMinTax);
+  const actualFinalTax = Math.max(actualBracket.totalTax, effectiveMinTax);
+
+  const recommended = flatFinalTax <= actualFinalTax ? 'flat60' : 'actual';
+  const savedBaht = Math.abs(flatFinalTax - actualFinalTax);
+
+  return {
+    flat60: {
+      expense: flatExp,
+      netBeforeDeduction: flatNet,
+      bracket: flatBracket,
+      finalTax: flatFinalTax,
+      hitMinTax: effectiveMinTax > flatBracket.totalTax,
+    },
+    actual: {
+      expense: actExp,
+      netBeforeDeduction: actualNet,
+      bracket: actualBracket,
+      finalTax: actualFinalTax,
+      hitMinTax: effectiveMinTax > actualBracket.totalTax,
+    },
+    rawMinTax,
+    effectiveMinTax,
+    recommended,
+    savedBaht,
   };
 }
 
@@ -176,6 +226,7 @@ export default function AccountingTaxCenter({
   const [selectedYear, setSelectedYear] = useState(todayStr.slice(0, 4));
   const [showAuditTrail, setShowAuditTrail] = useState(false);
   const [auditTab, setAuditTab] = useState('orders'); // orders | histories | expenses
+  const [selectedIndMethod, setSelectedIndMethod] = useState('auto'); // auto | flat60 | actual
 
   // Firestore synced states
   const [taxProfile, setTaxProfile] = useState(DEFAULT_TAX_PROFILE);
@@ -373,7 +424,27 @@ export default function AccountingTaxCenter({
     const totalRevenue = productRevenue + courseRevenue;
     const grossProfit = totalRevenue - estimatedCogs;
     const netProfit = grossProfit - totalOpex;
-    const taxBreakdown = calculateTaxBreakdown(netProfit, taxProfile.entityType);
+    const extraDed = Number(taxProfile.extraDeductions || 0);
+    const individualCompare = calculateIndividualTaxComparison(
+      totalRevenue,
+      estimatedCogs + totalOpex,
+      extraDed
+    );
+
+    const activeMethod =
+      selectedIndMethod === 'auto' ? individualCompare.recommended : selectedIndMethod;
+    const taxBreakdown =
+      taxProfile.entityType === 'corporate'
+        ? calculateTaxBreakdown(netProfit, 'corporate', 0)
+        : activeMethod === 'flat60'
+        ? individualCompare.flat60.bracket
+        : individualCompare.actual.bracket;
+    const estTax =
+      taxProfile.entityType === 'corporate'
+        ? taxBreakdown.totalTax
+        : activeMethod === 'flat60'
+        ? individualCompare.flat60.finalTax
+        : individualCompare.actual.finalTax;
 
     return {
       productRevenue,
@@ -387,14 +458,16 @@ export default function AccountingTaxCenter({
       opexByCat,
       opexCountByCat,
       netProfit,
-      estTax: taxBreakdown.totalTax,
+      estTax,
       taxBreakdown,
+      individualCompare,
+      activeIndMethod: activeMethod,
       annualTotalRevenue,
       periodPaidOrders,
       periodHistories,
       periodExpenses,
     };
-  }, [orders, histories, expenses, selectedMonth, selectedYear, periodMode, taxProfile.entityType]);
+  }, [orders, histories, expenses, selectedMonth, selectedYear, periodMode, taxProfile.entityType, taxProfile.extraDeductions, selectedIndMethod]);
 
   // 📈 VAT (ภ.พ.30) Summary for Selected Period
   const vatSummary = useMemo(() => {
@@ -1010,17 +1083,160 @@ export default function AccountingTaxCenter({
               </div>
             </div>
 
+            {/* ⚖️ เปรียบเทียบวิธีคำนวณภาษีบุคคลธรรมดา: เหมา 60% vs ตามจริง + เกณฑ์ขั้นต่ำ 0.5% */}
+            {taxProfile.entityType === 'individual' && (
+              <div className="bg-gradient-to-br from-indigo-50/80 via-white to-emerald-50/60 border border-indigo-200 rounded-2xl p-5 shadow-xs space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-black text-base text-slate-900 flex items-center gap-2">
+                      <Scale size={18} className="text-indigo-600" />
+                      <span>เปรียบเทียบวิธีคำนวณภาษีบุคคลธรรมดา (มาตรา 40(8))</span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      เปรียบเทียบระหว่าง <strong>หักค่าใช้จ่ายเหมา 60%</strong> กับ <strong>หักตามจริง</strong> พร้อมตรวจเกณฑ์ภาษีขั้นต่ำ <strong>0.5% ของรายได้รวม</strong> อัตโนมัติ
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-indigo-200">
+                    <label className="text-[11px] font-bold text-slate-600 whitespace-nowrap">ค่าลดหย่อนเพิ่มเติม (฿):</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1000"
+                      value={taxProfile.extraDeductions || 0}
+                      onChange={(e) => {
+                        const val = Math.max(0, Number(e.target.value || 0));
+                        setTaxProfile((prev) => ({ ...prev, extraDeductions: val }));
+                      }}
+                      onBlur={() =>
+                        setDoc(
+                          getDocRef('config', 'tax_profile'),
+                          { extraDeductions: Number(taxProfile.extraDeductions || 0) },
+                          { merge: true }
+                        ).catch(() => {})
+                      }
+                      className="w-28 px-2.5 py-1 bg-indigo-50/60 border border-indigo-200 rounded-lg text-xs font-black text-indigo-800 text-right"
+                      title="เช่น คู่สมรส 60,000 + บุตร + ประกันชีวิต/สุขภาพ + กองทุน"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* Option 1: Flat 60% */}
+                  <div
+                    onClick={() => setSelectedIndMethod('flat60')}
+                    className={`p-4 rounded-2xl border-2 cursor-pointer transition-all bg-white ${
+                      pnlStats.activeIndMethod === 'flat60'
+                        ? 'border-indigo-500 shadow-md'
+                        : 'border-slate-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs font-black text-slate-800">แบบที่ 1: หักเหมา 60%</span>
+                      {pnlStats.individualCompare.recommended === 'flat60' && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black">
+                          ⭐ ประหยัดกว่า
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-2xl font-black text-indigo-700">
+                      ฿{fmtMoney(pnlStats.individualCompare.flat60.finalTax)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1.5 space-y-0.5">
+                      <div>• หักค่าใช้จ่ายเหมา 60%: <strong>-฿{fmtMoney(pnlStats.individualCompare.flat60.expense)}</strong></div>
+                      <div>• คงเหลือ (40%): <strong>฿{fmtMoney(pnlStats.individualCompare.flat60.netBeforeDeduction)}</strong></div>
+                      <div>• ภาษีขั้นบันได: ฿{fmtMoney(pnlStats.individualCompare.flat60.bracket.totalTax)}</div>
+                      {pnlStats.individualCompare.flat60.hitMinTax && (
+                        <div className="text-amber-700 font-bold">⚠️ ใช้เกณฑ์ขั้นต่ำ 0.5% แทน</div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Option 2: Actual */}
+                  <div
+                    onClick={() => setSelectedIndMethod('actual')}
+                    className={`p-4 rounded-2xl border-2 cursor-pointer transition-all bg-white ${
+                      pnlStats.activeIndMethod === 'actual'
+                        ? 'border-indigo-500 shadow-md'
+                        : 'border-slate-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs font-black text-slate-800">แบบที่ 2: หักตามจริง</span>
+                      {pnlStats.individualCompare.recommended === 'actual' && (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black">
+                          ⭐ ประหยัดกว่า
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-2xl font-black text-teal-700">
+                      ฿{fmtMoney(pnlStats.individualCompare.actual.finalTax)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1.5 space-y-0.5">
+                      <div>• หักต้นทุน+OPEX จริง: <strong>-฿{fmtMoney(pnlStats.individualCompare.actual.expense)}</strong></div>
+                      <div>• กำไรสุทธิ: <strong>฿{fmtMoney(pnlStats.individualCompare.actual.netBeforeDeduction)}</strong></div>
+                      <div>• ภาษีขั้นบันได: ฿{fmtMoney(pnlStats.individualCompare.actual.bracket.totalTax)}</div>
+                      {pnlStats.individualCompare.actual.hitMinTax && (
+                        <div className="text-amber-700 font-bold">⚠️ ใช้เกณฑ์ขั้นต่ำ 0.5% แทน</div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Rule 3: 0.5% Minimum Tax */}
+                  <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/70 flex flex-col justify-between">
+                    <div>
+                      <div className="text-xs font-black text-amber-900 mb-1">เกณฑ์ขั้นต่ำ 0.5% (มาตรา 48(2))</div>
+                      <div className="text-xl font-black text-amber-800">
+                        {pnlStats.individualCompare.effectiveMinTax > 0
+                          ? `฿${fmtMoney(pnlStats.individualCompare.effectiveMinTax)}`
+                          : '฿0.00 (ได้รับยกเว้น)'}
+                      </div>
+                      <p className="text-[11px] text-amber-800/90 mt-1.5 leading-relaxed">
+                        สูตร: รายได้รวม × 0.5% = <strong>฿{fmtMoney(pnlStats.individualCompare.rawMinTax)}</strong><br />
+                        {pnlStats.individualCompare.rawMinTax <= 5000
+                          ? '✅ ไม่เกิน 5,000 บาท จึงได้รับยกเว้นเกณฑ์ขั้นต่ำนี้'
+                          : '⚠️ เกิน 5,000 บาท ต้องเทียบกับขั้นบันไดแล้วจ่ายยอดที่สูงกว่า'}
+                      </p>
+                    </div>
+                    {pnlStats.individualCompare.savedBaht > 0 && (
+                      <div className="mt-2 pt-2 border-t border-amber-200 text-[11px] font-black text-emerald-700">
+                        💡 เลือกแบบ{pnlStats.individualCompare.recommended === 'flat60' ? 'เหมา 60%' : 'หักตามจริง'} ประหยัดกว่า ฿{fmtMoney(pnlStats.individualCompare.savedBaht)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* 🧮 Step-by-step Income Tax Breakdown + Audit Trail */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Step-by-step Tax Bracket Table */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
                 <h3 className="font-black text-base text-slate-800 flex items-center gap-2">
-                  <Calculator size={17} className="text-indigo-600" /> ที่มาการคำนวณภาษีเงินได้ (ทีละขั้นบันได)
+                  <Calculator size={17} className="text-indigo-600" />
+                  <span>
+                    ที่มาการคำนวณภาษีเงินได้ (ทีละขั้นบันได
+                    {taxProfile.entityType === 'individual'
+                      ? pnlStats.activeIndMethod === 'flat60'
+                        ? ' • โหมดเหมา 60%'
+                        : ' • โหมดหักตามจริง'
+                      : ' • นิติบุคคล SME'}
+                    )
+                  </span>
                 </h3>
                 <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 text-xs space-y-1.5">
                   <div className="flex justify-between">
-                    <span className="text-slate-600">1) กำไรสุทธิก่อนภาษี (รายได้รวม − ต้นทุน − ค่าใช้จ่าย)</span>
-                    <span className="font-mono font-bold text-slate-800">฿{fmtMoney(Math.max(0, pnlStats.netProfit))}</span>
+                    <span className="text-slate-600">
+                      {taxProfile.entityType === 'individual' && pnlStats.activeIndMethod === 'flat60'
+                        ? '1) เงินได้หลังหักค่าใช้จ่ายเหมา 60% (40% ของรายได้รวม)'
+                        : '1) กำไรสุทธิก่อนภาษี (รายได้รวม − ต้นทุน − ค่าใช้จ่าย)'}
+                    </span>
+                    <span className="font-mono font-bold text-slate-800">
+                      ฿{fmtMoney(
+                        taxProfile.entityType === 'individual' && pnlStats.activeIndMethod === 'flat60'
+                          ? pnlStats.individualCompare.flat60.netBeforeDeduction
+                          : Math.max(0, pnlStats.netProfit)
+                      )}
+                    </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-600">2) หัก {pnlStats.taxBreakdown.deductionLabel}</span>
