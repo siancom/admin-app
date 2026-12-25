@@ -593,6 +593,27 @@ export default function InventoryDashboard({
     }
   };
 
+  const handleToggleCustomerVisibility = async (product) => {
+    if (!product?.id) return;
+    const currentlyVisible = product.showInCustomerApp !== false && !product.isStoreUseOnly;
+    const nextVisible = !currentlyVisible;
+    try {
+      await updateDoc(doc(db, 'products', product.id), {
+        showInCustomerApp: nextVisible,
+        ...(nextVisible ? { isStoreUseOnly: false } : {}),
+        updatedAt: serverTimestamp(),
+      });
+      const prodName = String(getFuzzyKey(product, ['ชื่อสินค้า', 'col_2']) || 'สินค้า');
+      triggerToast(
+        nextVisible ? `เปิดแสดง "${prodName}" ที่ฝั่งลูกค้าแล้ว 🟢` : `ซ่อน "${prodName}" จากฝั่งลูกค้าแล้ว ⚪`,
+        'success'
+      );
+    } catch (err) {
+      console.error(err);
+      triggerToast('เปลี่ยนสถานะไม่สำเร็จ: ' + err.message, 'error');
+    }
+  };
+
   const handleEditProductSubmit = async (e) => {
     e.preventDefault();
     try {
@@ -953,6 +974,7 @@ export default function InventoryDashboard({
                       <th className="p-4 print:p-1 print:text-xs font-bold text-center">ราคาสมาชิก</th>
                       <th className="p-4 print:p-1 print:text-xs font-bold text-center">สต๊อกรวม</th>
                       <th className="p-4 print:p-1 print:text-xs font-bold text-center">สาขา ({selectedBranch})</th>
+                      <th className="p-4 print:p-1 print:text-xs font-bold text-center print:hidden">แสดงลูกค้า</th>
                       <th className="p-4 print:p-1 print:text-xs font-bold rounded-tr-xl text-right print:hidden">จัดการ</th>
                     </tr>
                   )}
@@ -1098,6 +1120,27 @@ export default function InventoryDashboard({
                             onBlur={(e) => handleInlineAdjustStock(p, selectedBranch, branchStock, e.target.value)}
                             className={`w-16 px-2 py-1 text-center bg-gray-50 border rounded-lg outline-none focus:ring-2 focus:ring-teal-500 font-bold print:bg-transparent print:border-none print:p-0 print:text-xs ${branchStock > 0 ? 'border-emerald-200 text-emerald-700' : 'border-orange-200 text-orange-700'}`}
                           />
+                        </td>
+                        <td className="p-4 print:hidden text-center">
+                          {(() => {
+                            const isVisible = p.showInCustomerApp !== false && !p.isStoreUseOnly;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCustomerVisibility(p)}
+                                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                                  isVisible ? 'bg-emerald-500' : 'bg-gray-300'
+                                }`}
+                                title={isVisible ? 'กำลังแสดงที่ฝั่งลูกค้า (คลิกเพื่อซ่อน)' : 'ซ่อนจากฝั่งลูกค้า (คลิกเพื่อแสดง)'}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    isVisible ? 'translate-x-6' : 'translate-x-1'
+                                  }`}
+                                />
+                              </button>
+                            );
+                          })()}
                         </td>
                         <td className="p-4 text-right print:hidden space-x-2 whitespace-nowrap">
                           <button 

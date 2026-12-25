@@ -100,6 +100,7 @@ export default function ProductEditorModal({
     howToUse: '',
     warnings: 'หากเกิดอาการระคายเคือง ควรหยุดใช้และปรึกษาแพทย์หรือเภสัชกร ผลลัพธ์ขึ้นอยู่กับสภาพผิวของแต่ละบุคคล',
     seoTags: '',
+    showInCustomerApp: true,
   });
 
   const [newImageUrl, setNewImageUrl] = useState('');
@@ -139,6 +140,7 @@ export default function ProductEditorModal({
             'หากเกิดอาการระคายเคือง ควรหยุดใช้และปรึกษาแพทย์หรือเภสัชกร ผลลัพธ์ขึ้นอยู่กับสภาพผิวของแต่ละบุคคล'
         ),
         seoTags: Array.isArray(product.seoTags) ? product.seoTags.join(', ') : String(product.seoTags || ''),
+        showInCustomerApp: product.showInCustomerApp !== false && !product.isStoreUseOnly,
       });
     } else {
       setForm({
@@ -162,6 +164,7 @@ export default function ProductEditorModal({
         howToUse: '',
         warnings: 'หากเกิดอาการระคายเคือง ควรหยุดใช้และปรึกษาแพทย์หรือเภสัชกร ผลลัพธ์ขึ้นอยู่กับสภาพผิวของแต่ละบุคคล',
         seoTags: '',
+        showInCustomerApp: true,
       });
     }
   }, [isOpen, product]);
@@ -344,6 +347,8 @@ export default function ProductEditorModal({
         howToUse: String(form.howToUse || '').trim(),
         warnings: String(form.warnings || '').trim(),
         seoTags: seoTagsArray,
+        showInCustomerApp: Boolean(form.showInCustomerApp),
+        ...(form.showInCustomerApp ? { isStoreUseOnly: false } : {}),
         ...(aiReport
           ? {
               fdaComplianceStatus: aiReport.status || 'safe',
@@ -880,7 +885,19 @@ export default function ProductEditorModal({
           </div>
 
           {/* Footer Submit */}
-          <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <label className="flex items-center gap-2.5 cursor-pointer bg-slate-50 px-3.5 py-2 rounded-xl border border-slate-200">
+              <input
+                type="checkbox"
+                checked={Boolean(form.showInCustomerApp)}
+                onChange={(e) => setForm({ ...form, showInCustomerApp: e.target.checked })}
+                className="accent-emerald-600 w-4 h-4"
+              />
+              <span className="text-xs font-bold text-slate-700">
+                {form.showInCustomerApp ? '🟢 แสดงสินค้านี้ในแอปลูกค้า' : '⚪ ซ่อนจากแอปลูกค้า (ขายเฉพาะหน้าร้าน POS)'}
+              </span>
+            </label>
+            <div className="flex justify-end gap-3">
             <button
               type="button"
               onClick={onClose}
@@ -896,6 +913,7 @@ export default function ProductEditorModal({
               {isSaving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
               <span>{isEdit ? 'บันทึกการแก้ไขสินค้า' : 'ยืนยันเพิ่มสินค้าใหม่'}</span>
             </button>
+            </div>
           </div>
         </form>
       </div>

@@ -35,11 +35,11 @@ const DEFAULT_TAX_PROFILE = {
   vatRate: 7,
   expenseMethod: 'auto', // 'auto' | 'flat60' | 'actual'
   extraDeductions: 0, // ลดหย่อนเพิ่มเติม (คู่สมรส/บุตร/ประกัน/กองทุน)
-  businessName: 'ศูนย์ความงาม IRIS Queen Nature เกาะสมุย',
+  businessName: 'ศูนย์ความงามไอริสเกาะสมุย',
   taxId: '',
   branchName: 'สำนักงานใหญ่ (สาขาเฉวง)',
-  address: 'ต.บ่อผุด อ.เกาะสมุย จ.สุราษฎร์ธานี 84320',
-  phone: '063-126-3471',
+  address: '1/51 หมู่6 ถ.ทวีราษฎร์ภักดี ต.บ่อผุด อ.เกาะสมุย จ.สุราษฎร์ธานี 84320',
+  phone: '081-509-3284',
   invoicePrefix: 'INV',
   receiptPrefix: 'REC',
 };
