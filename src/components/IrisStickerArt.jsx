@@ -63,6 +63,19 @@ const STICKER_STYLES = {
   iris_m_love: { pill: 'bg-amber-500 text-slate-950', anim: 'iris-bounce', p1: '⭐', p2: '👍' },
   iris_m_fighting: { pill: 'bg-orange-600 text-white', anim: 'iris-ring', p1: '💪', p2: '🔥' },
   iris_m_goodnight: { pill: 'bg-indigo-950 text-amber-200', anim: 'iris-sleep', p1: '💤', p2: '🌙' },
+  // +12 ใช้ได้ทุกเพศ (Universal Pop-Art)
+  iris_u_ok: { pill: 'bg-blue-600 text-amber-200', anim: 'iris-bounce', p1: '👌', p2: '✨' },
+  iris_u_thanks: { pill: 'bg-rose-600 text-white', anim: 'iris-heartbeat', p1: '💖', p2: '✨' },
+  iris_u_hi: { pill: 'bg-teal-600 text-amber-200', anim: 'iris-wave', p1: '👋', p2: '✨' },
+  iris_u_yes: { pill: 'bg-emerald-600 text-white', anim: 'iris-bounce', p1: '✨', p2: '⭐' },
+  iris_u_wait: { pill: 'bg-amber-600 text-white', anim: 'iris-breathe', p1: '⏳', p2: '✨' },
+  iris_u_sorry: { pill: 'bg-violet-700 text-amber-200', anim: 'iris-bow', p1: '💧', p2: '🙏' },
+  iris_u_love: { pill: 'bg-rose-600 text-amber-200', anim: 'iris-heartbeat', p1: '❤️', p2: '💖' },
+  iris_u_on_way: { pill: 'bg-indigo-700 text-amber-200', anim: 'iris-drive', p1: '💨', p2: '✨' },
+  iris_u_done: { pill: 'bg-emerald-700 text-amber-200', anim: 'iris-bounce', p1: '✅', p2: '✨' },
+  iris_u_wow: { pill: 'bg-orange-600 text-white', anim: 'iris-ring', p1: '🌟', p2: '✨' },
+  iris_u_5stars: { pill: 'bg-[#090e2c] text-amber-300', anim: 'iris-float', p1: '⭐', p2: '🏆' },
+  iris_u_gn: { pill: 'bg-slate-900 text-amber-200', anim: 'iris-sleep', p1: '💤', p2: '🌙' },
 };
 
 const STICKER_KEYFRAMES = `
