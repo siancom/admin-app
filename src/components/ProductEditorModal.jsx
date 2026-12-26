@@ -1009,23 +1009,32 @@ export default function ProductEditorModal({
                 <div className="space-y-2">
                   {(form.variants || []).map((v, idx) => (
                     <div key={v.id || idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border border-sky-100">
-                      <div className="col-span-5 space-y-1">
-                        <input
-                          type="text"
-                          placeholder="ชื่อตัวเลือก เช่น หลอดเล็ก / ขาวเหลือง"
-                          value={v.name || ''}
-                          onChange={(e) => {
-                            const next = [...form.variants];
-                            next[idx] = { ...next[idx], name: e.target.value };
-                            setForm({ ...form, variants: next });
-                          }}
-                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                        />
-                        {v.linkedSku && (
-                          <span className="inline-block text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">
-                            🔗 ผูก SKU: {v.linkedSku}
-                          </span>
-                        )}
+                      <div className="col-span-5 flex items-center gap-2">
+                        <div className="w-9 h-9 rounded-lg bg-slate-100 overflow-hidden shrink-0 border border-slate-200 flex items-center justify-center text-sm">
+                          {v.image ? (
+                            <img src={v.image} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            '🧴'
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <input
+                            type="text"
+                            placeholder="ชื่อตัวเลือก เช่น หลอดเล็ก / ขาวเหลือง"
+                            value={v.name || ''}
+                            onChange={(e) => {
+                              const next = [...form.variants];
+                              next[idx] = { ...next[idx], name: e.target.value };
+                              setForm({ ...form, variants: next });
+                            }}
+                            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                          />
+                          {v.linkedSku && (
+                            <span className="inline-block text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">
+                              🔗 ผูก SKU: {v.linkedSku}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <input
                         type="number"
