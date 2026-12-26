@@ -291,6 +291,8 @@ export default function App() {
   const [staffDashboardTab, setStaffDashboardTab] = useState('used_course');
   const [toastMessage, setToastMessage] = useState('');
   const [isSidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [openMenuGroups, setOpenMenuGroups] = useState({ daily: true, catalog: false, marketing: false, content: false, finance: false });
   const [printingJobSlipBooking, setPrintingJobSlipBooking] = useState(null);
 
   const [user, setUser] = useState(null);
@@ -8227,38 +8229,141 @@ const flexMessage = {
           <div className="w-10 h-10 bg-gradient-to-br from-teal-400 to-teal-600 rounded-xl flex items-center justify-center mr-3 shadow-lg shadow-teal-500/30"><Sparkles size={20} className="text-white" /></div>
           <div><span className="text-xl font-black tracking-wide block leading-none">IrisCare</span><span className="text-[10px] font-bold text-teal-600 uppercase tracking-widest">Clinic System</span></div>
         </div>
-        <nav className="p-4 space-y-2 flex-1 overflow-y-auto">
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="dashboard" icon={Home} label="แดชบอร์ด" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="pos" icon={ScanLine} label="ระบบ POS" onClick={handlePosAccess} />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="course_deduction" icon={Scissors} label="ตัดคอร์สบริการ" />
-          <SidebarItem activeTab={activeTab} setActiveTab={(t) => { setActiveTab(t); if(t === "bookings") setFilterBookingStatus("today_upcoming"); }} setSidebarOpen={setSidebarOpen} id="bookings" icon={Calendar} label="ตารางนัดหมาย" badge={bookingStats.badgeCount} />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="calendar_dashboard" icon={CalendarDays} label="ปฏิทินวันหยุดและคิวจอง" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="orders" icon={ShoppingCart} label="คำสั่งซื้อ" badge={orderStats.pending} />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="customer_chat" icon={MessageSquare} label="แชทลูกค้า" badge={chatUnreadTotal} />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="run_campaign" icon={Activity} label="🏃‍♀️ วิ่งเอาหน้า" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="store_bnpl" icon={CreditCard} label="แบ่งจ่ายร้าน (BNPL)" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="masterCourses" icon={Layers} label="คอร์สโปรโมชั่น" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="promotions" icon={Tag} label="จัดการโปรโมชั่น (POS)" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="marketing_promos" icon={Sparkles} label="แบนเนอร์โปรโมชั่น" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="app_notifications" icon={Bell} label="แจ้งเตือนแอพ & Push" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="coupons" icon={Ticket} label="จัดการคูปอง" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="gamification" icon={Gift} label="กิจกรรมลุ้นโชค" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="products" icon={Package} label="คลังสินค้า" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="courses" icon={FileText} label="ใบคอร์สลูกค้า" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="customers" icon={Users} label="ฐานลูกค้า" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="mole_removal" icon={Sparkles} label="ระบบจี้ไฝ" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="skin_reviews" icon={Camera} label="รีวิวผิวหน้า" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="articles" icon={BookOpen} label="บทความความรู้" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="poster_studio" icon={Sparkles} label="สตูดิโอโปสเตอร์ AI" />
-          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="histories" icon={HistoryIcon} label="ประวัติบริการ" />
-          {globalRole === 'owner' && (
-             <>
-                <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="employees" icon={UserCheck} label="จัดการพนักงาน" />
-                <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="financials" icon={BarChart3} label="บัญชีการเงิน" />
-                <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="accounting_tax" icon={Scale} label="บัญชี & ภาษี" />
-                <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="settings" icon={Settings} label="ตั้งค่าระบบ" />
-             </>
-          )}
+        <div className="px-3.5 pt-3 pb-2 border-b border-gray-100 shrink-0">
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              type="text"
+              value={sidebarSearch}
+              onChange={(e) => setSidebarSearch(e.target.value)}
+              placeholder="ค้นหาเมนู..."
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-7 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-teal-400"
+            />
+            {sidebarSearch && (
+              <button
+                type="button"
+                onClick={() => setSidebarSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+        <nav className="p-3 space-y-2 flex-1 overflow-y-auto">
+          {(() => {
+            const menuGroups = [
+              {
+                key: 'daily',
+                title: '⚡ หน้าร้านทุกวัน',
+                items: [
+                  { id: 'dashboard', icon: Home, label: 'แดชบอร์ด' },
+                  { id: 'pos', icon: ScanLine, label: 'ระบบ POS', onClick: handlePosAccess },
+                  { id: 'bookings', icon: Calendar, label: 'ตารางนัดหมาย', badge: bookingStats.badgeCount, onSelect: (t) => { setActiveTab(t); setFilterBookingStatus('today_upcoming'); } },
+                  { id: 'orders', icon: ShoppingCart, label: 'คำสั่งซื้อ', badge: orderStats.pending },
+                  { id: 'customer_chat', icon: MessageSquare, label: 'แชทลูกค้า', badge: chatUnreadTotal },
+                  { id: 'course_deduction', icon: Scissors, label: 'ตัดคอร์สบริการ' },
+                  { id: 'calendar_dashboard', icon: CalendarDays, label: 'ปฏิทินวันหยุดและคิวจอง' },
+                ],
+              },
+              {
+                key: 'catalog',
+                title: '👥 ลูกค้า & สินค้า/คอร์ส',
+                items: [
+                  { id: 'customers', icon: Users, label: 'ฐานลูกค้า' },
+                  { id: 'courses', icon: FileText, label: 'ใบคอร์สลูกค้า' },
+                  { id: 'products', icon: Package, label: 'คลังสินค้า' },
+                  { id: 'masterCourses', icon: Layers, label: 'คอร์สโปรโมชั่น' },
+                  { id: 'mole_removal', icon: Sparkles, label: 'ระบบจี้ไฝ' },
+                  { id: 'histories', icon: HistoryIcon, label: 'ประวัติบริการ' },
+                ],
+              },
+              {
+                key: 'marketing',
+                title: '📣 การตลาด & กิจกรรม',
+                items: [
+                  { id: 'marketing_promos', icon: Sparkles, label: 'แบนเนอร์โปรโมชั่น' },
+                  { id: 'promotions', icon: Tag, label: 'จัดการโปรโมชั่น (POS)' },
+                  { id: 'coupons', icon: Ticket, label: 'จัดการคูปอง' },
+                  { id: 'gamification', icon: Gift, label: 'กิจกรรมลุ้นโชค' },
+                  { id: 'run_campaign', icon: Activity, label: '🏃‍♀️ วิ่งเอาหน้า' },
+                  { id: 'app_notifications', icon: Bell, label: 'แจ้งเตือนแอพ & Push' },
+                ],
+              },
+              {
+                key: 'content',
+                title: '🎨 คอนเทนต์ & รีวิว',
+                items: [
+                  { id: 'skin_reviews', icon: Camera, label: 'รีวิวผิวหน้า' },
+                  { id: 'articles', icon: BookOpen, label: 'บทความความรู้' },
+                  { id: 'poster_studio', icon: Sparkles, label: 'สตูดิโอโปสเตอร์ AI' },
+                ],
+              },
+              {
+                key: 'finance',
+                title: '💼 การเงิน พนักงาน & ตั้งค่า',
+                items: [
+                  { id: 'store_bnpl', icon: CreditCard, label: 'แบ่งจ่ายร้าน (BNPL)' },
+                  ...(globalRole === 'owner'
+                    ? [
+                        { id: 'financials', icon: BarChart3, label: 'บัญชีการเงิน' },
+                        { id: 'accounting_tax', icon: Scale, label: 'บัญชี & ภาษี' },
+                        { id: 'employees', icon: UserCheck, label: 'จัดการพนักงาน' },
+                        { id: 'settings', icon: Settings, label: 'ตั้งค่าระบบ' },
+                      ]
+                    : []),
+                ],
+              },
+            ];
+
+            const q = sidebarSearch.trim().toLowerCase();
+            return menuGroups.map((grp) => {
+              const visibleItems = q
+                ? grp.items.filter((it) => it.label.toLowerCase().includes(q))
+                : grp.items;
+              if (visibleItems.length === 0) return null;
+              const containsActive = visibleItems.some((it) => it.id === activeTab);
+              const isOpen = Boolean(q) || Boolean(openMenuGroups[grp.key]) || containsActive;
+              const groupBadge = visibleItems.reduce((sum, it) => sum + (Number(it.badge) || 0), 0);
+
+              return (
+                <div key={grp.key} className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => setOpenMenuGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))}
+                    className="w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[11px] font-black text-slate-500 hover:text-slate-800 hover:bg-slate-50 transition-colors"
+                  >
+                    <span className="truncate">{grp.title}</span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      {!isOpen && groupBadge > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black leading-none">
+                          {groupBadge}
+                        </span>
+                      )}
+                      {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="space-y-1 pl-1">
+                      {visibleItems.map((it) => (
+                        <SidebarItem
+                          key={it.id}
+                          activeTab={activeTab}
+                          setActiveTab={it.onSelect || setActiveTab}
+                          setSidebarOpen={setSidebarOpen}
+                          id={it.id}
+                          icon={it.icon}
+                          label={it.label}
+                          badge={it.badge}
+                          onClick={it.onClick}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            });
+          })()}
         </nav>
       </aside>
 
@@ -16117,35 +16222,105 @@ const flexMessage = {
                   <h3 className="font-black text-gray-800 text-lg flex items-center gap-2"><Layers size={20} className="text-teal-500"/> เมนูทั้งหมด</h3>
                   <button onClick={() => setIsMobileMoreMenuOpen(false)} className="p-2 bg-gray-100 rounded-full text-gray-600 hover:bg-gray-200"><X size={20}/></button>
                </div>
-               <div className="overflow-y-auto p-4 space-y-2 flex-1 grid grid-cols-2 gap-2 pb-20">
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="course_deduction" icon={Scissors} label="ตัดคอร์สบริการ" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="mole_removal" icon={Sparkles} label="ระบบจี้ไฝ" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="calendar_dashboard" icon={CalendarDays} label="ปฏิทินวันหยุด" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="orders" icon={ShoppingCart} label="คำสั่งซื้อ" badge={orderStats.pending} />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="store_bnpl" icon={CreditCard} label="แบ่งจ่ายร้าน (BNPL)" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="masterCourses" icon={Layers} label="คอร์สโปรโมชัน" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="promotions" icon={Tag} label="โปรโมชัน(POS)" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="marketing_promos" icon={Sparkles} label="แบนเนอร์" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="app_notifications" icon={Bell} label="แจ้งเตือนแอพ" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="customer_chat" icon={MessageSquare} label="แชทลูกค้า" badge={chatUnreadTotal} />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="run_campaign" icon={Activity} label="🏃‍♀️ วิ่งเอาหน้า" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="coupons" icon={Ticket} label="คูปอง" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="gamification" icon={Gift} label="ลุ้นโชค" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="products" icon={Package} label="คลังสินค้า" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="courses" icon={FileText} label="ใบคอร์ส" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="customers" icon={Users} label="ฐานลูกค้า" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="skin_reviews" icon={Camera} label="รีวิวผิวหน้า" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="articles" icon={BookOpen} label="บทความความรู้" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="poster_studio" icon={Sparkles} label="สตูดิโอโปสเตอร์ AI" />
-                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="histories" icon={HistoryIcon} label="ประวัติบริการ" />
-                  {globalRole === 'owner' && (
-                     <>
-                        <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="employees" icon={UserCheck} label="จัดการพนักงาน" />
-                        <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="financials" icon={BarChart3} label="บัญชีการเงิน" />
-                        <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="accounting_tax" icon={Scale} label="บัญชี & ภาษี" />
-                        <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="settings" icon={Settings} label="ตั้งค่าระบบ" />
-                     </>
-                  )}
+               <div className="px-4 pt-3 pb-1 shrink-0">
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={sidebarSearch}
+                      onChange={(e) => setSidebarSearch(e.target.value)}
+                      placeholder="ค้นหาเมนู..."
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-7 py-2 text-xs text-slate-700 focus:outline-none focus:border-teal-400"
+                    />
+                    {sidebarSearch && (
+                      <button type="button" onClick={() => setSidebarSearch('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400">
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+               </div>
+               <div className="overflow-y-auto p-4 space-y-4 flex-1 pb-20">
+                  {(() => {
+                    const mobileGroups = [
+                      {
+                        title: '⚡ หน้าร้านทุกวัน',
+                        items: [
+                          { id: 'course_deduction', icon: Scissors, label: 'ตัดคอร์สบริการ' },
+                          { id: 'orders', icon: ShoppingCart, label: 'คำสั่งซื้อ', badge: orderStats.pending },
+                          { id: 'customer_chat', icon: MessageSquare, label: 'แชทลูกค้า', badge: chatUnreadTotal },
+                          { id: 'calendar_dashboard', icon: CalendarDays, label: 'ปฏิทินวันหยุด' },
+                        ],
+                      },
+                      {
+                        title: '👥 ลูกค้า & สินค้า/คอร์ส',
+                        items: [
+                          { id: 'products', icon: Package, label: 'คลังสินค้า' },
+                          { id: 'masterCourses', icon: Layers, label: 'คอร์สโปรโมชั่น' },
+                          { id: 'courses', icon: FileText, label: 'ใบคอร์ส' },
+                          { id: 'customers', icon: Users, label: 'ฐานลูกค้า' },
+                          { id: 'mole_removal', icon: Sparkles, label: 'ระบบจี้ไฝ' },
+                          { id: 'histories', icon: HistoryIcon, label: 'ประวัติบริการ' },
+                        ],
+                      },
+                      {
+                        title: '📣 การตลาด & กิจกรรม',
+                        items: [
+                          { id: 'marketing_promos', icon: Sparkles, label: 'แบนเนอร์' },
+                          { id: 'promotions', icon: Tag, label: 'โปรโมชั่น(POS)' },
+                          { id: 'coupons', icon: Ticket, label: 'คูปอง' },
+                          { id: 'gamification', icon: Gift, label: 'ลุ้นโชค' },
+                          { id: 'run_campaign', icon: Activity, label: '🏃‍♀️ วิ่งเอาหน้า' },
+                          { id: 'app_notifications', icon: Bell, label: 'แจ้งเตือนแอพ' },
+                        ],
+                      },
+                      {
+                        title: '🎨 คอนเทนต์ & รีวิว',
+                        items: [
+                          { id: 'skin_reviews', icon: Camera, label: 'รีวิวผิวหน้า' },
+                          { id: 'articles', icon: BookOpen, label: 'บทความความรู้' },
+                          { id: 'poster_studio', icon: Sparkles, label: 'สตูดิโอโปสเตอร์ AI' },
+                        ],
+                      },
+                      {
+                        title: '💼 การเงิน พนักงาน & ตั้งค่า',
+                        items: [
+                          { id: 'store_bnpl', icon: CreditCard, label: 'แบ่งจ่ายร้าน (BNPL)' },
+                          ...(globalRole === 'owner'
+                            ? [
+                                { id: 'financials', icon: BarChart3, label: 'บัญชีการเงิน' },
+                                { id: 'accounting_tax', icon: Scale, label: 'บัญชี & ภาษี' },
+                                { id: 'employees', icon: UserCheck, label: 'จัดการพนักงาน' },
+                                { id: 'settings', icon: Settings, label: 'ตั้งค่าระบบ' },
+                              ]
+                            : []),
+                        ],
+                      },
+                    ];
+                    const q = sidebarSearch.trim().toLowerCase();
+                    return mobileGroups.map((g) => {
+                      const items = q ? g.items.filter((i) => i.label.toLowerCase().includes(q)) : g.items;
+                      if (items.length === 0) return null;
+                      return (
+                        <div key={g.title} className="space-y-1.5">
+                          <div className="text-[11px] font-black text-slate-500 px-1">{g.title}</div>
+                          <div className="grid grid-cols-2 gap-2">
+                            {items.map((it) => (
+                              <SidebarItem
+                                key={it.id}
+                                activeTab={activeTab}
+                                setActiveTab={setActiveTab}
+                                setSidebarOpen={setIsMobileMoreMenuOpen}
+                                id={it.id}
+                                icon={it.icon}
+                                label={it.label}
+                                badge={it.badge}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
                </div>
             </div>
          </div>
