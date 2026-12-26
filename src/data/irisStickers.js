@@ -736,3 +736,27 @@ export const IRIS_STICKERS = [
 ];
 
 export const getStickerById = (id) => IRIS_STICKERS.find((s) => s.id === id) || null;
+
+const RECENT_KEY = 'iris_recent_stickers_v1';
+const MAX_RECENT = 16;
+
+export const getRecentStickerIds = () => {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    const arr = JSON.parse(raw || '[]');
+    return Array.isArray(arr) ? arr.filter((id) => IRIS_STICKERS.some((s) => s.id === id)) : [];
+  } catch {
+    return [];
+  }
+};
+
+export const recordRecentSticker = (id) => {
+  if (!id) return [];
+  const next = [id, ...getRecentStickerIds().filter((x) => x !== id)].slice(0, MAX_RECENT);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+  return next;
+};

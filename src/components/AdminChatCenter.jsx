@@ -29,7 +29,7 @@ import {
   AudioLines,
   PhoneCall,
 } from 'lucide-react';
-import { IRIS_STICKERS, STICKER_CATEGORIES, getStickerById } from '../data/irisStickers';
+import { IRIS_STICKERS, STICKER_CATEGORIES, getStickerById, getRecentStickerIds, recordRecentSticker } from '../data/irisStickers';
 import IrisStickerArt from './IrisStickerArt';
 import ChatVoiceAudioBubble from './ChatVoiceAudioBubble';
 import ChatVoiceCallOverlay from './ChatVoiceCallOverlay';
@@ -154,15 +154,26 @@ export default function AdminChatCenter({
   const [productQuery, setProductQuery] = useState('');
   const [showCouponPicker, setShowCouponPicker] = useState(false);
   const [showStickerPicker, setShowStickerPicker] = useState(false);
-  const [stickerCategory, setStickerCategory] = useState('all');
+  const [stickerCategory, setStickerCategory] = useState(() => (getRecentStickerIds().length > 0 ? 'recent' : 'all'));
+  const [recentStickerIds, setRecentStickerIds] = useState(() => getRecentStickerIds());
   const [noteDraft, setNoteDraft] = useState('');
   const [savingNote, setSavingNote] = useState(false);
   const [deletingRoom, setDeletingRoom] = useState(false);
   const [callTrigger, setCallTrigger] = useState(0);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
+  const textInputRef = useRef(null);
   const inputRef = useRef('');
   inputRef.current = input;
+
+  // Auto-focus chat input when selecting a room so admin can type immediately
+  useEffect(() => {
+    if (!selectedRoomId) return undefined;
+    const t = setTimeout(() => {
+      textInputRef.current?.focus();
+    }, 80);
+    return () => clearTimeout(t);
+  }, [selectedRoomId]);
 
   // Build fast customer lookup maps for photos & CRM data
   const customerLookup = useMemo(() => {
@@ -987,11 +998,22 @@ export default function AdminChatCenter({
               </div>
             )}
 
-            {/* Sticker Picker Drawer (20 Custom IRIS Stickers) */}
+            {/* Sticker Picker Drawer (Custom IRIS Stickers + Recent) */}
             {showStickerPicker && (
               <div className="bg-white border-t border-slate-200 p-3 max-h-64 overflow-y-auto shrink-0 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                    <button
+                      type="button"
+                      onClick={() => setStickerCategory('recent')}
+                      className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                        stickerCategory === 'recent'
+                          ? 'bg-[#0f1b4c] text-amber-300'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      🕒 ล่าสุด ({recentStickerIds.length})
+                    </button>
                     {STICKER_CATEGORIES.map((cat) => (
                       <button
                         key={cat.id}
@@ -1011,33 +1033,50 @@ export default function AdminChatCenter({
                     <X size={16} />
                   </button>
                 </div>
-                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
-                  {IRIS_STICKERS.filter((s) => stickerCategory === 'all' || s.category === stickerCategory).map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={async () => {
-                        setShowStickerPicker(false);
-                        await sendAdminPayload({
-                          type: 'sticker',
-                          text: `${s.emoji} ${s.label}`,
-                          card: {
-                            id: s.id,
-                            emoji: s.emoji,
-                            accent: s.accent,
-                            label: s.label,
-                            sub: s.sub,
-                            gradient: s.gradient,
-                            ring: s.ring,
-                          },
-                        });
-                      }}
-                      className="rounded-2xl p-1.5 bg-slate-50/90 hover:bg-amber-50 border border-slate-100 hover:border-amber-200 hover:scale-[1.04] active:scale-95 transition-all cursor-pointer flex items-center justify-center"
-                    >
-                      <IrisStickerArt sticker={s} size="sm" />
-                    </button>
-                  ))}
-                </div>
+                {(() => {
+                  const displayedStickers =
+                    stickerCategory === 'recent'
+                      ? recentStickerIds.map((rid) => getStickerById(rid)).filter(Boolean)
+                      : IRIS_STICKERS.filter((s) => stickerCategory === 'all' || s.category === stickerCategory);
+                  if (displayedStickers.length === 0) {
+                    return (
+                      <div className="py-6 text-center text-xs text-slate-400">
+                        ยังไม่มีสติกเกอร์ที่ใช้ล่าสุด ลองเลือกส่งจากหมวดอื่นดูก่อนนะคะ ✨
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+                      {displayedStickers.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={async () => {
+                            setShowStickerPicker(false);
+                            setRecentStickerIds(recordRecentSticker(s.id));
+                            await sendAdminPayload({
+                              type: 'sticker',
+                              text: `${s.emoji} ${s.label}`,
+                              card: {
+                                id: s.id,
+                                emoji: s.emoji,
+                                accent: s.accent,
+                                label: s.label,
+                                sub: s.sub,
+                                gradient: s.gradient,
+                                ring: s.ring,
+                              },
+                            });
+                            textInputRef.current?.focus();
+                          }}
+                          className="rounded-2xl p-1.5 bg-slate-50/90 hover:bg-amber-50 border border-slate-100 hover:border-amber-200 hover:scale-[1.04] active:scale-95 transition-all cursor-pointer flex items-center justify-center"
+                        >
+                          <IrisStickerArt sticker={s} size="sm" />
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -1134,6 +1173,7 @@ export default function AdminChatCenter({
                 </button>
                 <div className="flex-1 min-w-0 bg-slate-100 rounded-2xl pl-4 pr-1.5 py-1 flex items-center gap-1 focus-within:ring-2 focus-within:ring-[#0f1b4c]/30">
                   <input
+                    ref={textInputRef}
                     type="text"
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
