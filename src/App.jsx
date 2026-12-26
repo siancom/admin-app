@@ -15995,9 +15995,9 @@ const flexMessage = {
             <span className="text-[9px] font-bold">ลูกค้า</span>
          </button>
 
-         <button onClick={() => { setActiveTab('mole_removal'); setIsMobileMoreMenuOpen(false); }} className={`flex flex-col items-center justify-center w-full h-full pb-1.5 space-y-1 ${activeTab === 'mole_removal' ? 'text-teal-600' : 'text-gray-400 hover:text-gray-600'}`}>
-            <Sparkles size={22} className={activeTab === 'mole_removal' ? 'stroke-[2.5px]' : ''} />
-            <span className="text-[9px] font-bold">จี้ไฝ</span>
+         <button onClick={() => { setActiveTab('courses'); setIsMobileMoreMenuOpen(false); }} className={`flex flex-col items-center justify-center w-full h-full pb-1.5 space-y-1 ${activeTab === 'courses' ? 'text-teal-600' : 'text-gray-400 hover:text-gray-600'}`}>
+            <FileText size={22} className={activeTab === 'courses' ? 'stroke-[2.5px]' : ''} />
+            <span className="text-[9px] font-bold">ใบคอร์ส</span>
          </button>
 
          {/* Prominent Center POS Button */}
@@ -16053,11 +16053,6 @@ const flexMessage = {
            <span className={`text-[10px] font-bold absolute bottom-1.5 ${activeTab === 'pos' ? 'text-teal-600' : 'text-gray-500'}`}>POS</span>
          </div>
 
-         <button onClick={() => { setActiveTab('courses'); setIsMobileMoreMenuOpen(false); }} className={`flex flex-col items-center justify-center w-full h-full pb-1.5 space-y-1 ${activeTab === 'courses' ? 'text-teal-600' : 'text-gray-400 hover:text-gray-600'}`}>
-            <FileText size={22} className={activeTab === 'courses' ? 'stroke-[2.5px]' : ''} />
-            <span className="text-[9px] font-bold">ใบคอร์ส</span>
-         </button>
-
          <button onClick={() => { setActiveTab('bookings'); setFilterBookingStatus('today_upcoming'); setIsMobileMoreMenuOpen(false); }} className={`flex flex-col items-center justify-center w-full h-full pb-1.5 space-y-1 ${activeTab === 'bookings' ? 'text-teal-600' : 'text-gray-400 hover:text-gray-600'}`}>
             <div className="relative">
                <Calendar size={22} className={activeTab === 'bookings' ? 'stroke-[2.5px]' : ''} />
@@ -16068,6 +16063,18 @@ const flexMessage = {
                )}
             </div>
             <span className="text-[9px] font-bold">นัดหมาย</span>
+         </button>
+
+         <button onClick={() => { setActiveTab('customer_chat'); setIsMobileMoreMenuOpen(false); }} className={`flex flex-col items-center justify-center w-full h-full pb-1.5 space-y-1 ${activeTab === 'customer_chat' ? 'text-teal-600' : 'text-gray-400 hover:text-gray-600'}`}>
+            <div className="relative">
+               <MessageSquare size={22} className={activeTab === 'customer_chat' ? 'stroke-[2.5px]' : ''} />
+               {chatUnreadTotal > 0 && (
+                 <span className="absolute -top-1.5 -right-2.5 bg-rose-500 text-white text-[10px] font-black min-w-[16px] h-4 px-1 flex items-center justify-center rounded-full border-2 border-white shadow-sm leading-none pt-px">
+                    {chatUnreadTotal > 99 ? '99+' : chatUnreadTotal}
+                 </span>
+               )}
+            </div>
+            <span className="text-[9px] font-bold">แชท</span>
          </button>
          
          <button onClick={() => setIsMobileMoreMenuOpen(true)} className={`flex flex-col items-center justify-center w-full h-full pb-1.5 space-y-1 ${isMobileMoreMenuOpen ? 'text-teal-600' : 'text-gray-400 hover:text-gray-600'}`}>
@@ -16087,6 +16094,7 @@ const flexMessage = {
                </div>
                <div className="overflow-y-auto p-4 space-y-2 flex-1 grid grid-cols-2 gap-2 pb-20">
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="course_deduction" icon={Scissors} label="ตัดคอร์สบริการ" />
+                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="mole_removal" icon={Sparkles} label="ระบบจี้ไฝ" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="calendar_dashboard" icon={CalendarDays} label="ปฏิทินวันหยุด" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="orders" icon={ShoppingCart} label="คำสั่งซื้อ" badge={orderStats.pending} />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="store_bnpl" icon={CreditCard} label="แบ่งจ่ายร้าน (BNPL)" />
