@@ -4776,3 +4776,78 @@ exports.getThaiLottery = functions
       return res.status(502).json({ ok: false, error: 'ไม่สามารถเชื่อมต่อระบบกองสลากได้ชั่วคราว' });
     }
   });
+
+// 📺🎬 YouTube Video Search & Live TV Resolver Proxy (No API Key / CORS-safe)
+exports.searchYouTubeClips = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '256MB', timeoutSeconds: 20 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+
+    try {
+      const params = req.method === 'POST' ? (req.body || {}) : (req.query || {});
+      const q = String(params.q || '').trim();
+      const liveOnly = String(params.live || '') === '1';
+      if (!q) {
+        return res.status(400).json({ ok: false, error: 'กรุณาระบุคำค้นหา' });
+      }
+
+      const encoded = encodeURIComponent(q);
+      const ytUrl = liveOnly
+        ? `https://www.youtube.com/results?search_query=${encoded}&sp=EgJAAQ%253D%253D`
+        : `https://www.youtube.com/results?search_query=${encoded}`;
+
+      const ytRes = await fetch(ytUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'th-TH,th;q=0.9,en;q=0.8',
+        },
+      });
+      const html = await ytRes.text();
+      const match = html.match(/var ytInitialData = (\{[\s\S]*?\});<\/script>/);
+      if (!match) {
+        return res.status(200).json({ ok: true, items: [] });
+      }
+
+      const data = JSON.parse(match[1]);
+      const sections =
+        data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+      const items = [];
+      const seen = new Set();
+
+      for (const sec of sections) {
+        const list = sec?.itemSectionRenderer?.contents || [];
+        for (const it of list) {
+          const v = it?.videoRenderer;
+          if (!v?.videoId || seen.has(v.videoId)) continue;
+          seen.add(v.videoId);
+          const isLive = Boolean(
+            !v.lengthText ||
+              (Array.isArray(v.badges) &&
+                v.badges.some((b) => /live|สด/i.test(String(b?.metadataBadgeRenderer?.label || ''))))
+          );
+          items.push({
+            videoId: v.videoId,
+            title: (v.title?.runs || []).map((r) => r.text).join('').trim(),
+            channel: v.ownerText?.runs?.[0]?.text || '',
+            duration: v.lengthText?.simpleText || (isLive ? 'LIVE' : ''),
+            isLive,
+            thumbnail: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
+          });
+          if (items.length >= 16) break;
+        }
+        if (items.length >= 16) break;
+      }
+
+      return res.status(200).json({ ok: true, items });
+    } catch (err) {
+      console.error('searchYouTubeClips error:', err);
+      return res.status(502).json({ ok: false, error: 'ค้นหาคลิปไม่สำเร็จชั่วคราว' });
+    }
+  });
