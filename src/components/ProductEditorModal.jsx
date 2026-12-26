@@ -108,6 +108,7 @@ export default function ProductEditorModal({
   });
 
   const [bundleSearch, setBundleSearch] = useState('');
+  const [variantSearch, setVariantSearch] = useState('');
   const [newImageUrl, setNewImageUrl] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -179,6 +180,7 @@ export default function ProductEditorModal({
       });
     }
     setBundleSearch('');
+    setVariantSearch('');
   }, [isOpen, product]);
 
   if (!isOpen) return null;
@@ -366,6 +368,9 @@ export default function ProductEditorModal({
             name: String(v.name || '').trim(),
             price: parseNumber(v.price) || 0,
             memberPrice: parseNumber(v.memberPrice) || 0,
+            linkedProductId: String(v.linkedProductId || ''),
+            linkedSku: String(v.linkedSku || ''),
+            image: String(v.image || ''),
           })),
         isBundle: Array.isArray(form.bundleItems) && form.bundleItems.length > 0,
         bundleItems: (form.bundleItems || []).map((b) => ({
@@ -936,21 +941,92 @@ export default function ProductEditorModal({
                   <Plus size={13} /> เพิ่มตัวเลือก
                 </button>
               </div>
+              {/* Search & Pull another SKU from Inventory as a Variant */}
+              <div className="relative">
+                <input
+                  type="text"
+                  value={variantSearch}
+                  onChange={(e) => setVariantSearch(e.target.value)}
+                  placeholder="🔍 พิมพ์ชื่อหรือรหัส SKU อื่นในคลัง เพื่อดึงมาเป็นตัวเลือกย่อย (ดึงราคา & รูปให้อัตโนมัติ)..."
+                  className="w-full px-3.5 py-2 bg-white border border-sky-200 rounded-xl text-xs focus:outline-none focus:border-sky-400"
+                />
+                {variantSearch.trim().length > 0 && (
+                  <div className="mt-1.5 max-h-44 overflow-y-auto bg-white rounded-xl border border-sky-200 shadow-lg divide-y divide-slate-100">
+                    {(allProducts || [])
+                      .filter((p) => {
+                        if (product?.id && p.id === product.id) return false;
+                        const q = variantSearch.trim().toLowerCase();
+                        const nm = String(getFuzzyKey(p, ['ชื่อสินค้า', 'col_2']) || p.name || '').toLowerCase();
+                        const cd = String(getFuzzyKey(p, ['รหัส', 'col_1']) || '').toLowerCase();
+                        return nm.includes(q) || cd.includes(q);
+                      })
+                      .slice(0, 8)
+                      .map((p) => {
+                        const cd = String(getFuzzyKey(p, ['รหัส', 'col_1']) || '').trim();
+                        const nm = String(getFuzzyKey(p, ['ชื่อสินค้า', 'col_2']) || p.name || '').trim();
+                        const pr = parseNumber(getFuzzyKey(p, ['ราคาขายเต็ม', 'ราคา', 'col_6'])) || 0;
+                        const mp = parseNumber(getFuzzyKey(p, ['ราคาสมาชิก', 'col_10'])) || 0;
+                        const img = p.firebaseImageUrl || p.image || String(getFuzzyKey(p, ['รูปภาพ', 'col_13']) || '').split(',')[0] || '';
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setForm((prev) => ({
+                                ...prev,
+                                variants: [
+                                  ...(prev.variants || []),
+                                  {
+                                    id: `sku-${p.id}`,
+                                    name: nm,
+                                    price: pr,
+                                    memberPrice: mp,
+                                    linkedProductId: p.id,
+                                    linkedSku: cd,
+                                    image: img,
+                                  },
+                                ],
+                              }));
+                              setVariantSearch('');
+                            }}
+                            className="w-full px-3 py-2 text-left hover:bg-sky-50 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono text-[10px] font-black text-sky-600 mr-1.5">[{cd || p.id}]</span>
+                              <span className="font-bold text-slate-800">{nm}</span>
+                            </div>
+                            <span className="text-[11px] font-black text-sky-700 shrink-0">
+                              ฿{pr.toLocaleString()}{mp > 0 ? ` / สมาชิก ฿${mp.toLocaleString()}` : ''}
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
               {(form.variants || []).length > 0 && (
                 <div className="space-y-2">
                   {(form.variants || []).map((v, idx) => (
                     <div key={v.id || idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border border-sky-100">
-                      <input
-                        type="text"
-                        placeholder="ชื่อตัวเลือก เช่น ขาวเหลือง / 20g"
-                        value={v.name || ''}
-                        onChange={(e) => {
-                          const next = [...form.variants];
-                          next[idx] = { ...next[idx], name: e.target.value };
-                          setForm({ ...form, variants: next });
-                        }}
-                        className="col-span-5 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
-                      />
+                      <div className="col-span-5 space-y-1">
+                        <input
+                          type="text"
+                          placeholder="ชื่อตัวเลือก เช่น หลอดเล็ก / ขาวเหลือง"
+                          value={v.name || ''}
+                          onChange={(e) => {
+                            const next = [...form.variants];
+                            next[idx] = { ...next[idx], name: e.target.value };
+                            setForm({ ...form, variants: next });
+                          }}
+                          className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                        />
+                        {v.linkedSku && (
+                          <span className="inline-block text-[9px] font-mono font-black px-1.5 py-0.5 rounded bg-sky-100 text-sky-700">
+                            🔗 ผูก SKU: {v.linkedSku}
+                          </span>
+                        )}
+                      </div>
                       <input
                         type="number"
                         placeholder="ราคาปกติ"
@@ -1047,6 +1123,7 @@ export default function ProductEditorModal({
                                 }));
                               }
                               setBundleSearch('');
+    setVariantSearch('');
                             }}
                             className="w-full px-3 py-2 text-left hover:bg-rose-50 flex items-center justify-between gap-2 text-xs"
                           >
