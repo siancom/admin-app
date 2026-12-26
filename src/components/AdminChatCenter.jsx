@@ -24,7 +24,9 @@ import {
   ExternalLink,
   StickyNote,
   Save,
+  Smile,
 } from 'lucide-react';
+import { IRIS_STICKERS, STICKER_CATEGORIES, getStickerById } from '../data/irisStickers';
 import {
   addDoc,
   collection,
@@ -144,6 +146,8 @@ export default function AdminChatCenter({
   const [showProductPicker, setShowProductPicker] = useState(false);
   const [productQuery, setProductQuery] = useState('');
   const [showCouponPicker, setShowCouponPicker] = useState(false);
+  const [showStickerPicker, setShowStickerPicker] = useState(false);
+  const [stickerCategory, setStickerCategory] = useState('all');
   const [noteDraft, setNoteDraft] = useState('');
   const [savingNote, setSavingNote] = useState(false);
   const [deletingRoom, setDeletingRoom] = useState(false);
@@ -346,6 +350,8 @@ export default function AdminChatCenter({
         ? '📍 ส่งแผนที่นำทางมาร้าน'
         : type === 'review'
         ? '⭐ ส่งลิงก์รีวิว Google Maps'
+        : type === 'sticker'
+        ? `${card?.emoji || '✨'} สติกเกอร์: ${card?.label || ''}`
         : text;
 
     await setDoc(
@@ -736,6 +742,27 @@ export default function AdminChatCenter({
             <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.map((m) => {
                 const isAdmin = m.sender === 'admin';
+                const stickerObj = m.type === 'sticker' ? (m.card || getStickerById(m.stickerId)) : null;
+                if (m.type === 'sticker' && stickerObj) {
+                  return (
+                    <div key={m.id} className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}>
+                      <div
+                        className={`w-36 rounded-3xl p-3.5 text-center text-white shadow-md border-2 bg-gradient-to-br ${stickerObj.gradient || 'from-teal-500 to-emerald-600'} ${stickerObj.ring || 'border-white/40'} relative overflow-hidden`}
+                      >
+                        <span className="absolute top-1.5 right-2 text-sm opacity-90">{stickerObj.accent || '✨'}</span>
+                        <div className="text-4xl leading-none drop-shadow-sm mb-1.5">{stickerObj.emoji || '✨'}</div>
+                        <div className="text-xs font-black leading-tight drop-shadow-xs">{stickerObj.label}</div>
+                        {stickerObj.sub && (
+                          <div className="text-[9.5px] text-white/90 font-semibold mt-0.5 truncate">{stickerObj.sub}</div>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-slate-400 mt-1 px-1">
+                        {isAdmin ? `${m.senderName || 'แอดมิน'} • ` : ''}
+                        {formatTime(m.createdAtIso)}
+                      </span>
+                    </div>
+                  );
+                }
                 return (
                   <div key={m.id} className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}>
                     <div
@@ -893,6 +920,61 @@ export default function AdminChatCenter({
               </div>
             )}
 
+            {/* Sticker Picker Drawer (20 Custom IRIS Stickers) */}
+            {showStickerPicker && (
+              <div className="bg-white border-t border-slate-200 p-3 max-h-64 overflow-y-auto shrink-0 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                    {STICKER_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setStickerCategory(cat.id)}
+                        className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                          stickerCategory === cat.id
+                            ? 'bg-[#0f1b4c] text-amber-300'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {cat.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" onClick={() => setShowStickerPicker(false)} className="p-1 text-slate-400 shrink-0 cursor-pointer">
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+                  {IRIS_STICKERS.filter((s) => stickerCategory === 'all' || s.category === stickerCategory).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={async () => {
+                        setShowStickerPicker(false);
+                        await sendAdminPayload({
+                          type: 'sticker',
+                          text: `${s.emoji} ${s.label}`,
+                          card: {
+                            id: s.id,
+                            emoji: s.emoji,
+                            accent: s.accent,
+                            label: s.label,
+                            sub: s.sub,
+                            gradient: s.gradient,
+                            ring: s.ring,
+                          },
+                        });
+                      }}
+                      className={`rounded-2xl p-2 text-center text-white bg-gradient-to-br ${s.gradient} shadow-xs hover:scale-[1.03] active:scale-95 transition-all cursor-pointer`}
+                    >
+                      <div className="text-2xl leading-none mb-1">{s.emoji}</div>
+                      <div className="text-[10px] font-black leading-tight line-clamp-1">{s.label}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Quick Replies Bar */}
             <div className="bg-white border-t border-slate-200 px-3 pt-2 flex gap-1.5 overflow-x-auto shrink-0">
               {ADMIN_QUICK_REPLIES.map((qr) => (
@@ -918,6 +1000,22 @@ export default function AdminChatCenter({
                 title="ส่งรูปภาพ"
               >
                 {uploadingImg ? <Loader2 size={16} className="animate-spin" /> : <ImageIcon size={18} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProductPicker(false);
+                  setShowCouponPicker(false);
+                  setShowStickerPicker((v) => !v);
+                }}
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                  showStickerPicker
+                    ? 'bg-amber-400 text-[#090e2c]'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                }`}
+                title="ส่งสติกเกอร์ IRIS (20 แบบ)"
+              >
+                <Smile size={18} />
               </button>
               <input
                 type="text"
