@@ -170,6 +170,7 @@ const CouponManager = lazy(() => import('./components/CouponManager'));
 const MarketingPromoManager = lazy(() => import('./components/MarketingPromoManager'));
 const AppNotificationManager = lazy(() => import('./components/AppNotificationManager'));
 const AdminChatCenter = lazy(() => import('./components/AdminChatCenter'));
+const RunForGlowAdmin = lazy(() => import('./components/RunForGlowAdmin'));
 const GamificationManager = lazy(() => import('./components/GamificationManager'));
 const StoreInstallmentManager = lazy(() => import('./components/StoreInstallmentManager'));
 const EmployeePortal = lazy(() => import('./components/EmployeePortal'));
@@ -242,6 +243,7 @@ export const ADMIN_FEATURE_GROUPS = [
       { key: 'booking', label: 'จองคิว', desc: 'แท็บจองคิวในแอปลูกค้า' },
       { key: 'points', label: 'ระบบสะสมแต้ม (Iris Points)', desc: 'เปิด/ปิดการแสดงคะแนนสะสม ป้าย +แต้ม บนสินค้า ประวัติแต้ม และคู่มือสะสมแต้มในแอปลูกค้า' },
       { key: 'referral', label: 'ระบบชวนเพื่อนรับรางวัล (Referral)', desc: 'เปิด/ปิดการ์ดชวนเพื่อน ลิงก์แนะนำ และ QR ชวนเพื่อนในหน้าโปรไฟล์ลูกค้า (ตั้งค่ามูลค่ารางวัลละเอียดได้ที่เมนู เกม & สะสมแต้ม)' },
+      { key: 'runCampaign', label: 'แคมเปญวิ่งเอาหน้า (Run for Glow)', desc: 'เปิด/ปิดแคมเปญวิ่งสะสมระยะ (GPS สด + ส่งรูปผลวิ่ง) แลกทำหน้าฟรีในหน้าสิทธิพิเศษของลูกค้า' },
       { key: 'rewards', label: 'แลกรางวัล', desc: 'แท็บแต้มสะสม/แลกรางวัล' },
     ],
   },
@@ -8216,6 +8218,7 @@ const flexMessage = {
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="calendar_dashboard" icon={CalendarDays} label="ปฏิทินวันหยุดและคิวจอง" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="orders" icon={ShoppingCart} label="คำสั่งซื้อ" badge={orderStats.pending} />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="customer_chat" icon={MessageSquare} label="แชทลูกค้า" badge={chatUnreadTotal} />
+          <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="run_campaign" icon={Activity} label="🏃‍♀️ วิ่งเอาหน้า" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="store_bnpl" icon={CreditCard} label="แบ่งจ่ายร้าน (BNPL)" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="masterCourses" icon={Layers} label="คอร์สโปรโมชั่น" />
           <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setSidebarOpen} id="promotions" icon={Tag} label="จัดการโปรโมชั่น (POS)" />
@@ -8417,6 +8420,11 @@ const flexMessage = {
               setCustomerModalTab('courses');
             }}
           />
+        )}
+
+        {/* --- RUN FOR GLOW CAMPAIGN TAB --- */}
+        {activeTab === 'run_campaign' && (
+          <RunForGlowAdmin db={db} showToast={showToast} />
         )}
 
         {/* --- STORE BNPL TAB --- */}
@@ -16103,6 +16111,7 @@ const flexMessage = {
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="marketing_promos" icon={Sparkles} label="แบนเนอร์" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="app_notifications" icon={Bell} label="แจ้งเตือนแอพ" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="customer_chat" icon={MessageSquare} label="แชทลูกค้า" badge={chatUnreadTotal} />
+                  <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="run_campaign" icon={Activity} label="🏃‍♀️ วิ่งเอาหน้า" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="coupons" icon={Ticket} label="คูปอง" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="gamification" icon={Gift} label="ลุ้นโชค" />
                   <SidebarItem activeTab={activeTab} setActiveTab={setActiveTab} setSidebarOpen={setIsMobileMoreMenuOpen} id="products" icon={Package} label="คลังสินค้า" />
