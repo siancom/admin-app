@@ -1,57 +1,163 @@
-import React from 'react';
+import React, { useState } from 'react';
 
-const LABEL_STYLES = {
-  iris_hello: 'bg-teal-600 text-white',
-  iris_welcome: 'bg-emerald-600 text-white',
-  iris_thankyou: 'bg-rose-500 text-white',
-  iris_ok: 'bg-blue-600 text-white',
-  iris_wait: 'bg-amber-500 text-slate-950',
-  iris_booked: 'bg-indigo-600 text-white',
-  iris_see_you: 'bg-cyan-600 text-white',
-  iris_on_the_way: 'bg-purple-600 text-white',
-  iris_arrived: 'bg-teal-700 text-white',
-  iris_remind: 'bg-pink-600 text-white',
-  iris_glow: 'bg-amber-500 text-slate-950',
-  iris_facial: 'bg-pink-500 text-white',
-  iris_vip: 'bg-[#090e2c] text-amber-300',
-  iris_love: 'bg-rose-600 text-white',
-  iris_review: 'bg-amber-500 text-slate-950',
-  iris_shipped: 'bg-orange-600 text-white',
-  iris_paid: 'bg-emerald-600 text-white',
-  iris_promo: 'bg-red-600 text-white',
-  iris_coupon: 'bg-violet-600 text-white',
-  iris_goodnight: 'bg-indigo-900 text-amber-200',
+const STICKER_STYLES = {
+  iris_hello: { pill: 'bg-teal-600 text-white', anim: 'iris-bow', p1: '✨', p2: '🌟' },
+  iris_welcome: { pill: 'bg-emerald-600 text-white', anim: 'iris-float', p1: '💖', p2: '✨' },
+  iris_thankyou: { pill: 'bg-rose-500 text-white', anim: 'iris-bow', p1: '💐', p2: '💕' },
+  iris_ok: { pill: 'bg-blue-600 text-white', anim: 'iris-bounce', p1: '✨', p2: '💙' },
+  iris_wait: { pill: 'bg-amber-500 text-slate-950', anim: 'iris-breathe', p1: '⏳', p2: '✨' },
+  iris_booked: { pill: 'bg-indigo-600 text-white', anim: 'iris-bounce', p1: '✅', p2: '✨' },
+  iris_see_you: { pill: 'bg-cyan-600 text-white', anim: 'iris-wave', p1: '🌴', p2: '✨' },
+  iris_on_the_way: { pill: 'bg-purple-600 text-white', anim: 'iris-drive', p1: '💨', p2: '✨' },
+  iris_arrived: { pill: 'bg-teal-700 text-white', anim: 'iris-bounce', p1: '📍', p2: '✨' },
+  iris_remind: { pill: 'bg-pink-600 text-white', anim: 'iris-ring', p1: '⏰', p2: '💖' },
+  iris_glow: { pill: 'bg-amber-500 text-slate-950', anim: 'iris-float', p1: '✨', p2: '🌟' },
+  iris_facial: { pill: 'bg-pink-500 text-white', anim: 'iris-breathe', p1: '🌸', p2: '✨' },
+  iris_vip: { pill: 'bg-[#090e2c] text-amber-300', anim: 'iris-float', p1: '💎', p2: '✨' },
+  iris_love: { pill: 'bg-rose-600 text-white', anim: 'iris-heartbeat', p1: '💖', p2: '❤️' },
+  iris_review: { pill: 'bg-amber-500 text-slate-950', anim: 'iris-bounce', p1: '⭐', p2: '✨' },
+  iris_shipped: { pill: 'bg-orange-600 text-white', anim: 'iris-drive', p1: '💨', p2: '📦' },
+  iris_paid: { pill: 'bg-emerald-600 text-white', anim: 'iris-bounce', p1: '✅', p2: '✨' },
+  iris_promo: { pill: 'bg-red-600 text-white', anim: 'iris-ring', p1: '🔥', p2: '✨' },
+  iris_coupon: { pill: 'bg-violet-600 text-white', anim: 'iris-float', p1: '🎟️', p2: '✨' },
+  iris_goodnight: { pill: 'bg-indigo-900 text-amber-200', anim: 'iris-sleep', p1: '💤', p2: '🌙' },
 };
 
+const STICKER_KEYFRAMES = `
+@keyframes irisPopIn {
+  0% { transform: scale(0.55) translateY(10px); opacity: 0; }
+  65% { transform: scale(1.07) translateY(-3px); opacity: 1; }
+  100% { transform: scale(1) translateY(0); opacity: 1; }
+}
+@keyframes irisBow {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  35% { transform: rotate(-4deg) translateY(4px) scale(0.98); }
+  65% { transform: rotate(3deg) translateY(-3px) scale(1.03); }
+}
+@keyframes irisFloat {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-7px) scale(1.03); }
+}
+@keyframes irisBounce {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  25% { transform: translateY(-9px) scale(0.97, 1.05); }
+  50% { transform: translateY(0) scale(1.04, 0.95); }
+  70% { transform: translateY(-4px) scale(0.99, 1.02); }
+}
+@keyframes irisWave {
+  0%, 100% { transform: rotate(0deg) translateY(0); }
+  25% { transform: rotate(-5deg) translateY(-3px); }
+  75% { transform: rotate(5deg) translateY(-3px); }
+}
+@keyframes irisDrive {
+  0%, 100% { transform: translateX(0) translateY(0) rotate(0deg); }
+  25% { transform: translateX(4px) translateY(-3px) rotate(-2deg); }
+  50% { transform: translateX(-2px) translateY(1px) rotate(1.5deg); }
+  75% { transform: translateX(3px) translateY(-2px) rotate(-1.5deg); }
+}
+@keyframes irisRing {
+  0%, 100% { transform: rotate(0deg) scale(1); }
+  15% { transform: rotate(-7deg) scale(1.05); }
+  30% { transform: rotate(7deg) scale(1.05); }
+  45% { transform: rotate(-5deg) scale(1.03); }
+  60% { transform: rotate(5deg) scale(1.03); }
+  75% { transform: rotate(0deg) scale(1); }
+}
+@keyframes irisHeartbeat {
+  0%, 100% { transform: scale(1); }
+  18% { transform: scale(1.09); }
+  36% { transform: scale(0.98); }
+  54% { transform: scale(1.07); }
+  72% { transform: scale(1); }
+}
+@keyframes irisBreathe {
+  0%, 100% { transform: scale(1) translateY(0); }
+  50% { transform: scale(1.04) translateY(-3px); }
+}
+@keyframes irisSleep {
+  0%, 100% { transform: rotate(-2deg) translateY(0); }
+  50% { transform: rotate(2.5deg) translateY(-4px); }
+}
+@keyframes irisParticleRise {
+  0% { transform: translateY(8px) scale(0.6); opacity: 0; }
+  30% { opacity: 1; }
+  80% { opacity: 0.9; }
+  100% { transform: translateY(-16px) scale(1.15); opacity: 0; }
+}
+.iris-sticker-pop { animation: irisPopIn 0.42s cubic-bezier(0.22, 1.3, 0.36, 1) both; }
+.iris-bow { animation: irisBow 2.2s ease-in-out infinite; transform-origin: bottom center; }
+.iris-float { animation: irisFloat 2.4s ease-in-out infinite; }
+.iris-bounce { animation: irisBounce 1.9s ease-in-out infinite; transform-origin: bottom center; }
+.iris-wave { animation: irisWave 2.1s ease-in-out infinite; transform-origin: bottom center; }
+.iris-drive { animation: irisDrive 1.35s ease-in-out infinite; }
+.iris-ring { animation: irisRing 1.7s ease-in-out infinite; transform-origin: center center; }
+.iris-heartbeat { animation: irisHeartbeat 1.6s ease-in-out infinite; }
+.iris-breathe { animation: irisBreathe 2.8s ease-in-out infinite; }
+.iris-sleep { animation: irisSleep 3.2s ease-in-out infinite; transform-origin: bottom center; }
+.iris-particle-1 { animation: irisParticleRise 2.2s ease-out infinite; }
+.iris-particle-2 { animation: irisParticleRise 2.5s ease-out 1.1s infinite; }
+`;
+
+let stylesInjected = false;
+function ensureStickerStyles() {
+  if (stylesInjected || typeof document === 'undefined') return;
+  if (document.getElementById('iris-sticker-anim-css')) {
+    stylesInjected = true;
+    return;
+  }
+  const style = document.createElement('style');
+  style.id = 'iris-sticker-anim-css';
+  style.textContent = STICKER_KEYFRAMES;
+  document.head.appendChild(style);
+  stylesInjected = true;
+}
+
 export default function IrisStickerArt({ sticker, size = 'md' }) {
+  ensureStickerStyles();
+  const [replayKey, setReplayKey] = useState(0);
   const id = sticker?.id || 'iris_hello';
   const isCompact = size === 'sm';
-  const pillStyle = LABEL_STYLES[id] || 'bg-[#0f1b4c] text-white';
+  const cfg = STICKER_STYLES[id] || STICKER_STYLES.iris_hello;
   const imgSrc = sticker?.imageUrl || `/stickers/${id}.webp`;
 
   return (
     <div
-      className={`inline-flex flex-col items-center select-none ${
-        isCompact ? 'w-full gap-1' : 'w-40 sm:w-44'
+      key={replayKey}
+      onClick={!isCompact ? () => setReplayKey((k) => k + 1) : undefined}
+      title={!isCompact ? 'แตะเพื่อเล่นแอนิเมชันอีกครั้ง' : undefined}
+      className={`inline-flex flex-col items-center select-none relative ${
+        isCompact ? 'w-full gap-1' : 'w-40 sm:w-44 iris-sticker-pop cursor-pointer'
       }`}
     >
-      <img
-        src={imgSrc}
-        alt={sticker?.label || 'IRIS Sticker'}
-        loading="lazy"
-        draggable={false}
-        className={
-          isCompact
-            ? 'w-16 h-16 object-contain drop-shadow-[0_3px_5px_rgba(15,27,76,0.14)]'
-            : 'w-36 h-36 sm:w-40 sm:h-40 object-contain drop-shadow-[0_8px_14px_rgba(15,27,76,0.22)]'
-        }
-      />
+      <div className="relative flex items-center justify-center">
+        {!isCompact && (
+          <>
+            <span className="iris-particle-1 pointer-events-none absolute -top-1 left-2 text-lg z-10 drop-shadow-xs">
+              {cfg.p1}
+            </span>
+            <span className="iris-particle-2 pointer-events-none absolute top-1 right-1 text-base z-10 drop-shadow-xs">
+              {cfg.p2}
+            </span>
+          </>
+        )}
+        <img
+          src={imgSrc}
+          alt={sticker?.label || 'IRIS Sticker'}
+          loading="lazy"
+          draggable={false}
+          className={
+            isCompact
+              ? `w-16 h-16 object-contain drop-shadow-[0_3px_5px_rgba(15,27,76,0.14)] hover:scale-110 transition-transform`
+              : `w-36 h-36 sm:w-40 sm:h-40 object-contain drop-shadow-[0_8px_14px_rgba(15,27,76,0.22)] ${cfg.anim}`
+          }
+        />
+      </div>
       {sticker?.label && (
         <span
-          className={`${pillStyle} ${
+          className={`${cfg.pill} ${
             isCompact
               ? 'text-[10.5px] px-2 py-0.5 leading-tight max-w-full truncate'
-              : '-mt-2.5 text-[13.5px] sm:text-sm px-3.5 py-1 leading-snug'
+              : '-mt-2.5 text-[13.5px] sm:text-sm px-3.5 py-1 leading-snug relative z-10'
           } font-black rounded-full ring-2 ring-white shadow-md tracking-tight text-center`}
         >
           {sticker.label}
