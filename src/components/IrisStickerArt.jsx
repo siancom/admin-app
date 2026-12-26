@@ -172,6 +172,7 @@ export default function IrisStickerArt({ sticker, size = 'md' }) {
   const [replayKey, setReplayKey] = useState(0);
   const id = sticker?.id || 'iris_hello';
   const isCompact = size === 'sm';
+  const hasBuiltInText = id.startsWith('iris_u_');
   const cfg = STICKER_STYLES[id] || STICKER_STYLES.iris_hello;
   const imgSrc = sticker?.imageUrl || `/stickers/${id}.webp`;
 
@@ -207,7 +208,7 @@ export default function IrisStickerArt({ sticker, size = 'md' }) {
           }
         />
       </div>
-      {sticker?.label && (
+      {sticker?.label && !hasBuiltInText && (
         <span
           className={`${cfg.pill} ${
             isCompact
