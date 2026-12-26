@@ -44,9 +44,10 @@ export function getProfilePicData(b, customersList) {
     if (!obj) return null;
     let lineUrl = null, hostUrl = null;
 
-    // 1. Get Line or direct profile picture
-    const lineVal = getFuzzyKey(obj, ["imageUrl", "photoUrl", "customerPhotoUrl", "linePictureUrl", "linePicture", "lineProfilePic", "pictureUrl", "profileUrl", "customerPhoto", "photo", "รูปจากไลน์", "line_pic", "รูปลูกค้าในไลน์", "รูปโปรไฟล์ไลน์", "line"]);
-    if (lineVal && typeof lineVal === 'string' && lineVal.startsWith('http')) lineUrl = lineVal;
+    // 1. Get direct / selected / platform profile picture (LINE, Google, Apple, or uploaded)
+    const isRealHttp = (v) => typeof v === 'string' && v.startsWith('http') && !v.includes('dicebear.com');
+    const lineVal = getFuzzyKey(obj, ["imageUrl", "photoUrl", "customerPhotoUrl", "linePhotoUrl", "linePictureUrl", "linePicture", "lineProfilePic", "googlePhotoUrl", "applePhotoUrl", "pictureUrl", "profileUrl", "customerPhoto", "photo", "รูปจากไลน์", "line_pic", "รูปลูกค้าในไลน์", "รูปโปรไฟล์ไลน์", "line"]);
+    if (isRealHttp(lineVal)) lineUrl = lineVal;
 
     // 2. Get uploaded host photo
     const hostVal = getFuzzyKey(obj, ["รูปลูกค้า", "รูปโปรไฟล์", "customerPhoto", "photo"]);

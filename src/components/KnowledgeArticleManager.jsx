@@ -261,6 +261,8 @@ export default function KnowledgeArticleManager({
           ? art.sections.map((s) => ({
               heading: s.heading || '',
               body: s.body || '',
+              image: s.image || '',
+              imageCaption: s.imageCaption || '',
               bulletsText: Array.isArray(s.bullets) ? s.bullets.join('\n') : '',
               tip: s.tip || '',
             }))
@@ -314,13 +316,15 @@ export default function KnowledgeArticleManager({
         .map((s) => ({
           heading: s.heading?.trim() || '',
           body: s.body?.trim() || '',
+          ...(s.image?.trim() ? { image: s.image.trim() } : {}),
+          ...(s.imageCaption?.trim() ? { imageCaption: s.imageCaption.trim() } : {}),
           bullets: (s.bulletsText || '')
             .split('\n')
             .map((b) => b.trim())
             .filter(Boolean),
           tip: s.tip?.trim() || '',
         }))
-        .filter((s) => s.heading || s.body || s.bullets.length > 0);
+        .filter((s) => s.heading || s.body || s.image || s.bullets.length > 0);
 
       const payload = {
         title: editingArticle.title.trim(),

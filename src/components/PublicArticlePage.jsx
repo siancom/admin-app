@@ -318,6 +318,29 @@ export default function PublicArticlePage({ articleId }) {
                 </p>
               )}
 
+              {sec.image && (
+                <figure className="pt-1">
+                  <a
+                    href={sec.image}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block max-w-[320px] mx-auto rounded-2xl overflow-hidden border border-stone-200 bg-stone-50 shadow-sm hover:opacity-95 transition-opacity"
+                  >
+                    <img
+                      src={sec.image}
+                      alt={sec.imageCaption || sec.heading || 'ภาพประกอบขั้นตอน'}
+                      className="w-full h-auto object-contain block"
+                      loading="lazy"
+                    />
+                  </a>
+                  {sec.imageCaption && (
+                    <figcaption className="text-xs text-stone-500 text-center mt-2">
+                      {sec.imageCaption}
+                    </figcaption>
+                  )}
+                </figure>
+              )}
+
               {Array.isArray(sec.bullets) && sec.bullets.length > 0 && (
                 <ul className="space-y-2 pt-1">
                   {sec.bullets.map((b, bIdx) => (

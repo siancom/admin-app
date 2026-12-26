@@ -4227,7 +4227,7 @@ exports.aiTarotReading = functions
       }
 
       const cardListText = cards
-        .map((c, idx) => `${idx + 1}. ${c.position ? `[${c.position}] ` : ''}${c.name} (${c.thaiName || ''}) - คีย์เวิร์ด: ${c.keywords || ''}`)
+        .map((c, idx) => `${idx + 1}. ${c.position ? `[${c.position}] ` : ''}${c.name} (${c.thaiName || ''}) [${c.isReversed ? 'ไพ่กลับหัว / Reversed' : 'ไพ่หัวตั้ง / Upright'}] - คีย์เวิร์ด: ${c.isReversed && c.reversedKeywords ? c.reversedKeywords : (c.keywords || '')}`)
         .join('\n');
 
       const prompt = `คุณคือ "แม่หมอไอริส" นักพยากรณ์ไพ่ยิปซีสายมูความงามประจำศูนย์ความงาม IRIS Queen Nature เกาะสมุย น้ำเสียงอบอุ่น ละมุน หรูหรา ให้กำลังใจ แม่นยำและอ่านสนุก
@@ -4236,10 +4236,10 @@ exports.aiTarotReading = functions
 - ผู้ถาม: ${customerName || 'คุณลูกค้าคนพิเศษ'}
 - โหมด: ${mode === 'three' ? 'เปิดไพ่ 3 ใบเจาะลึก (อดีต • ปัจจุบัน • อนาคต)' : 'เปิดไพ่ประจำวัน 1 ใบ'}
 - คำถามที่ผู้ถามอยากรู้: ${question ? `"${question}"` : 'ภาพรวมดวงชะตาและพลังบวกวันนี้'}
-- ไพ่ที่จับได้:
+- ไพ่ที่จับได้ (ระบุสถานะหัวตั้ง/กลับหัวชัดเจน):
 ${cardListText}
 
-จงตีความไพ่ชุดนี้อย่างลึกซึ้ง ตรงประเด็นกับคำถาม (ถ้ามี) และเชื่อมโยงกับ "ออร่าผิว / โหงวเฮ้งความงาม" อย่างนุ่มนวลเป็นธรรมชาติ พร้อมแนะนำการดูแลผิว/สมุนไพร/ทรีทเม้นต์ของ IRIS Queen Nature แบบเนียนๆ น่ารักไม่ยัดเยียด
+จงตีความไพ่ชุดนี้อย่างลึกซึ้งโดยคำนึงถึง **สถานะหัวตั้ง (Upright) หรือกลับหัว (Reversed)** ของแต่ละใบอย่างถูกต้อง (หากได้ไพ่กลับหัว ให้ชี้ข้อควรระวังหรือพลังงานที่ติดขัดอย่างอ่อนโยนพร้อมวิธีแก้เคล็ด/ปรับสมดุลให้ดีขึ้น) และเชื่อมโยงกับ "ออร่าผิว / โหงวเฮ้งความงาม" อย่างนุ่มนวลเป็นธรรมชาติ พร้อมแนะนำการดูแลผิว/สมุนไพร/ทรีทเม้นต์ของ IRIS Queen Nature แบบเนียนๆ น่ารักไม่ยัดเยียด
 
 ส่งคำตอบเป็น JSON เท่านั้น ตามโครงสร้างนี้:
 {
@@ -4259,7 +4259,7 @@ ${cardListText}
       const ai = new GoogleGenAI({ apiKey });
 
       let rawResult = null;
-      const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
       for (const modelName of modelsToTry) {
         try {
           rawResult = await ai.models.generateContent({
@@ -4377,7 +4377,7 @@ exports.aiCheckProductCompliance = functions
       const ai = new GoogleGenAI({ apiKey });
 
       let rawResult = null;
-      const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+      const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
       for (const modelName of modelsToTry) {
         try {
           rawResult = await ai.models.generateContent({
@@ -4406,5 +4406,264 @@ exports.aiCheckProductCompliance = functions
     } catch (err) {
       console.error('aiCheckProductCompliance error:', err);
       return res.status(500).json({ ok: false, error: err.message || 'Compliance check failed' });
+    }
+  });
+
+// =========================================================================
+// 🌐 IRIS AI ARTICLE TRANSLATOR (Thai -> English with Permanent Firestore Cache)
+// =========================================================================
+exports.aiTranslateArticle = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '512MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const { articleId = '', article = {} } = req.body || {};
+      const safeId = String(articleId || '').trim().replace(/[^\w-]/g, '_');
+      if (!safeId && !article?.title) {
+        return res.status(400).json({ ok: false, error: 'Missing article data' });
+      }
+
+      const db = getFirestore('iris-care');
+
+      // 1. Check permanent Firestore cache first
+      if (safeId) {
+        const kbSnap = await db.collection('knowledge_articles').doc(safeId).get().catch(() => null);
+        if (kbSnap?.exists && kbSnap.data()?.en?.title) {
+          return res.status(200).json({ ok: true, en: kbSnap.data().en, cached: true });
+        }
+        const cacheSnap = await db.collection('article_translations').doc(safeId).get().catch(() => null);
+        if (cacheSnap?.exists && cacheSnap.data()?.en?.title) {
+          return res.status(200).json({ ok: true, en: cacheSnap.data().en, cached: true });
+        }
+      }
+
+      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(500).json({ ok: false, error: 'Gemini API Key not configured' });
+      }
+
+      const sourcePayload = {
+        title: String(article.title || ''),
+        subtitle: String(article.subtitle || ''),
+        herbsHighlight: Array.isArray(article.herbsHighlight) ? article.herbsHighlight : [],
+        caution: String(article.caution || ''),
+        content: String(article.content || article.body || ''),
+        sections: Array.isArray(article.sections)
+          ? article.sections.map((s) => ({
+              heading: String(s.heading || ''),
+              body: String(s.body || s.text || ''),
+              bullets: Array.isArray(s.bullets) ? s.bullets : [],
+              tip: String(s.tip || ''),
+              imageCaption: String(s.imageCaption || ''),
+            }))
+          : [],
+      };
+
+      const prompt = `You are a professional luxury beauty & skincare translator for "IRIS Queen Natures Samui" (Koh Samui, Thailand).
+Translate the following Thai skincare/clinic guide article into natural, polished, easy-to-read English.
+Rules:
+- Keep brand names ("IRIS Samui", "IRIS Queen Natures Samui", "LINE OA @mfm3842n"), phone numbers, prices (฿), and URLs intact.
+- Preserve the EXACT JSON structure and array lengths (do not drop or merge sections or bullets).
+- Return valid JSON ONLY with keys: title, subtitle, herbsHighlight, caution, content, sections (each with heading, body, bullets, tip, imageCaption).
+
+Input Thai JSON:
+${JSON.stringify(sourcePayload)}`;
+
+      const { GoogleGenAI } = require('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+
+      let rawResult = null;
+      const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
+      for (const modelName of modelsToTry) {
+        try {
+          rawResult = await ai.models.generateContent({
+            model: modelName,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: { responseMimeType: 'application/json' },
+          });
+          if (rawResult?.text) break;
+        } catch (mErr) {
+          console.warn(`aiTranslateArticle ${modelName} failed:`, mErr.message);
+        }
+      }
+
+      if (!rawResult?.text) {
+        return res.status(503).json({ ok: false, error: 'AI translator temporarily unavailable' });
+      }
+
+      let jsonString = String(rawResult.text).trim();
+      if (jsonString.includes('```json')) {
+        jsonString = jsonString.replace(/```json/g, '').replace(/```/g, '').trim();
+      } else if (jsonString.includes('```')) {
+        jsonString = jsonString.replace(/```/g, '').trim();
+      }
+      const en = JSON.parse(jsonString);
+
+      // Re-attach original section images so URLs are never lost
+      if (Array.isArray(en.sections) && Array.isArray(article.sections)) {
+        en.sections = en.sections.map((sec, idx) => ({
+          ...sec,
+          ...(article.sections[idx]?.image ? { image: article.sections[idx].image } : {}),
+        }));
+      }
+
+      // 2. Cache permanently in Firestore
+      if (safeId) {
+        const nowIso = new Date().toISOString();
+        const kbRef = db.collection('knowledge_articles').doc(safeId);
+        const kbSnap = await kbRef.get().catch(() => null);
+        if (kbSnap?.exists) {
+          await kbRef.set({ en, enUpdatedAt: nowIso }, { merge: true }).catch(() => {});
+        } else {
+          await db.collection('article_translations').doc(safeId).set({ en, updatedAt: nowIso }, { merge: true }).catch(() => {});
+        }
+      }
+
+      return res.status(200).json({ ok: true, en, cached: false });
+    } catch (err) {
+      console.error('aiTranslateArticle error:', err);
+      return res.status(500).json({ ok: false, error: err.message || 'Translation failed' });
+    }
+  });
+
+// =========================================================================
+// 🌐 IRIS ON-DEMAND BATCH UI/PRODUCT TRANSLATOR (TH -> EN, Cached Forever)
+// =========================================================================
+exports.aiTranslateTexts = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '512MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const rawTexts = Array.isArray(req.body?.texts) ? req.body.texts : [];
+      const uniqueTexts = Array.from(
+        new Set(
+          rawTexts
+            .map((t) => String(t || '').trim())
+            .filter((t) => t.length > 0 && t.length <= 800 && /[\u0E00-\u0E7F]/.test(t))
+        )
+      ).slice(0, 45);
+
+      if (uniqueTexts.length === 0) {
+        return res.status(200).json({ ok: true, map: {}, cachedCount: 0, translatedCount: 0 });
+      }
+
+      const db = getFirestore('iris-care');
+      const cacheDocRef = db.collection('app_cache').doc('ui_translations_en');
+      const cacheSnap = await cacheDocRef.get().catch(() => null);
+      const storedMap = cacheSnap?.exists && cacheSnap.data()?.map ? cacheSnap.data().map : {};
+
+      const resultMap = {};
+      const missing = [];
+      for (const txt of uniqueTexts) {
+        if (storedMap[txt]) {
+          resultMap[txt] = storedMap[txt];
+        } else {
+          missing.push(txt);
+        }
+      }
+
+      if (missing.length === 0) {
+        return res.status(200).json({
+          ok: true,
+          map: resultMap,
+          cachedCount: uniqueTexts.length,
+          translatedCount: 0,
+        });
+      }
+
+      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(200).json({ ok: true, map: resultMap, error: 'Missing Gemini API Key' });
+      }
+
+      const indexedInput = missing.map((t, i) => ({ i, th: t }));
+      const prompt = `Translate each Thai beauty clinic / skincare e-commerce UI string below into concise, natural English for "IRIS Queen Natures Samui" (Koh Samui, Thailand).
+Rules:
+- Keep brand names ("IRIS", "IRIS Samui", "LINE OA @mfm3842n"), numbers, prices (฿), and emojis intact.
+- Keep UI labels short and natural (matching mobile app buttons/cards).
+- Return valid JSON ONLY as an object: { "items": [ { "i": 0, "en": "..." }, ... ] } with the exact same indices.
+
+Input:
+${JSON.stringify(indexedInput)}`;
+
+      const { GoogleGenAI } = require('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+
+      let rawResult = null;
+      const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+      for (const modelName of modelsToTry) {
+        try {
+          rawResult = await ai.models.generateContent({
+            model: modelName,
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            config: { responseMimeType: 'application/json' },
+          });
+          if (rawResult?.text) break;
+        } catch (mErr) {
+          console.warn(`aiTranslateTexts ${modelName} failed:`, mErr.message);
+        }
+      }
+
+      const newlyTranslated = {};
+      if (rawResult?.text) {
+        let jsonString = String(rawResult.text).trim();
+        if (jsonString.includes('```json')) {
+          jsonString = jsonString.replace(/```json/g, '').replace(/```/g, '').trim();
+        } else if (jsonString.includes('```')) {
+          jsonString = jsonString.replace(/```/g, '').trim();
+        }
+        const parsed = JSON.parse(jsonString);
+        const items = Array.isArray(parsed?.items) ? parsed.items : [];
+        for (const entry of items) {
+          const idx = Number(entry?.i);
+          const enVal = String(entry?.en || '').trim();
+          if (Number.isInteger(idx) && idx >= 0 && idx < missing.length && enVal) {
+            const thKey = missing[idx];
+            resultMap[thKey] = enVal;
+            newlyTranslated[thKey] = enVal;
+          }
+        }
+      }
+
+      if (Object.keys(newlyTranslated).length > 0) {
+        // Merge newly translated strings into permanent shared Firestore cache
+        await cacheDocRef.set(
+          {
+            map: newlyTranslated,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ).catch((e) => console.warn('Cache write error:', e.message));
+      }
+
+      return res.status(200).json({
+        ok: true,
+        map: resultMap,
+        cachedCount: uniqueTexts.length - missing.length,
+        translatedCount: Object.keys(newlyTranslated).length,
+      });
+    } catch (err) {
+      console.error('aiTranslateTexts error:', err);
+      return res.status(500).json({ ok: false, error: err.message || 'Batch translation failed' });
     }
   });

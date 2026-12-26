@@ -36,6 +36,7 @@ import CancelRefundModal from './components/CancelRefundModal';
 import SkinAiBanner from './components/SkinAiBanner';
 import BedQuickPullStrip from './components/BedQuickPullStrip';
 import BookingsBedBanner from './components/BookingsBedBanner';
+import CustomerCleanupModal, { isEmptyGhostCustomer } from './components/CustomerCleanupModal';
 import { analyzeSkinIssue } from './utils/skinAiUtils';
 import { DEFAULT_BOOKING_CONFIG, calculateBookingDuration } from './utils/bookingConfig';
 import { QRCodeSVG } from 'qrcode.react';
@@ -239,6 +240,7 @@ export const ADMIN_FEATURE_GROUPS = [
     group: 'การนัดหมาย & รางวัล', icon: 'Gift', color: 'text-rose-500', bg: 'bg-rose-50',
     features: [
       { key: 'booking', label: 'จองคิว', desc: 'แท็บจองคิวในแอปลูกค้า' },
+      { key: 'points', label: 'ระบบสะสมแต้ม (Iris Points)', desc: 'เปิด/ปิดการแสดงคะแนนสะสม ป้าย +แต้ม บนสินค้า ประวัติแต้ม และคู่มือสะสมแต้มในแอปลูกค้า' },
       { key: 'rewards', label: 'แลกรางวัล', desc: 'แท็บแต้มสะสม/แลกรางวัล' },
     ],
   },
@@ -700,6 +702,8 @@ export default function App() {
   const [actionConfirmModal, setActionConfirmModal] = useState({ isOpen: false, title: '', message: '', action: null, confirmText: 'ยืนยัน', confirmColor: 'bg-indigo-600 hover:bg-indigo-700' });
 
   const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
+  const [hideEmptyCustomers, setHideEmptyCustomers] = useState(true);
+  const [isCustomerCleanupOpen, setIsCustomerCleanupOpen] = useState(false);
   const [bookingPreselectedCustomer, setBookingPreselectedCustomer] = useState(null);
   const [isAddressManagerOpen, setIsAddressManagerOpen] = useState(false);
   const [newCustomerForm, setNewCustomerForm] = useState({ 
@@ -1187,7 +1191,9 @@ export default function App() {
   }, []);
 
   const [chatUnreadTotal, setChatUnreadTotal] = useState(0);
+  const [chatRoomPhotos, setChatRoomPhotos] = useState([]);
   const [appPushTokens, setAppPushTokens] = useState([]);
+  const [socialUsers, setSocialUsers] = useState([]);
 
   // Subscribe to coupons for broadcast selector
   useEffect(() => {
@@ -1197,14 +1203,26 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Subscribe live unread count for Customer Chat
+  // Subscribe live unread count & customer LINE photos from Customer Chat
   useEffect(() => {
     const unsub = onSnapshot(getCol('chat_rooms'), (snap) => {
       let total = 0;
+      const roomPics = [];
       snap.docs.forEach((d) => {
-        total += Number(d.data()?.unreadByAdmin || 0);
+        const data = d.data() || {};
+        total += Number(data.unreadByAdmin || 0);
+        const pic = data.customerPhoto || data.pictureUrl || data.linePhotoUrl || data.avatar || '';
+        if (typeof pic === 'string' && pic.startsWith('http') && !pic.includes('dicebear.com')) {
+          roomPics.push({
+            id: d.id,
+            lineUid: data.lineUid || data.lineUserId || '',
+            phone: data.customerPhone || data.phone || '',
+            photoUrl: pic,
+          });
+        }
       });
       setChatUnreadTotal(total);
+      setChatRoomPhotos(roomPics);
     }, () => {});
     return () => unsub();
   }, []);
@@ -1216,6 +1234,52 @@ export default function App() {
     }, () => {});
     return () => unsub();
   }, []);
+
+  // Subscribe linked Google / Apple social accounts to show connected-channel icons on customer cards
+  useEffect(() => {
+    const unsub = onSnapshot(collection(db, 'social_users'), (snap) => {
+      setSocialUsers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    }, () => {});
+    return () => unsub();
+  }, []);
+
+  const socialUserLookup = useMemo(() => {
+    const byId = new Map();
+    const byPhone9 = new Map();
+    const isRealPic = (u) => typeof u === 'string' && u.startsWith('http') && !u.includes('dicebear.com');
+    const addEntry = (map, key, entry) => {
+      if (!key) return;
+      const cur = map.get(key) || { google: false, apple: false, googleEmail: '', appleEmail: '', googlePhotoUrl: '', applePhotoUrl: '', phoneVerified: false };
+      if (entry.provider === 'google') {
+        cur.google = true;
+        if (entry.email) cur.googleEmail = entry.email;
+        if (isRealPic(entry.photoURL)) cur.googlePhotoUrl = entry.photoURL;
+      } else if (entry.provider === 'apple') {
+        cur.apple = true;
+        if (entry.email) cur.appleEmail = entry.email;
+        if (isRealPic(entry.photoURL)) cur.applePhotoUrl = entry.photoURL;
+      }
+      if (entry.phoneVerified) cur.phoneVerified = true;
+      map.set(key, cur);
+    };
+    socialUsers.forEach((su) => {
+      if (su.linkedCustomerId) addEntry(byId, String(su.linkedCustomerId), su);
+      const digits = String(su.linkedPhone || '').replace(/\D/g, '');
+      if (digits.length >= 9) addEntry(byPhone9, digits.slice(-9), su);
+    });
+    return { byId, byPhone9 };
+  }, [socialUsers]);
+
+  const chatRoomPhotoLookup = useMemo(() => {
+    const byLine = new Map();
+    const byPhone9 = new Map();
+    chatRoomPhotos.forEach((r) => {
+      if (r.lineUid) byLine.set(String(r.lineUid), r.photoUrl);
+      const digits = String(r.phone || '').replace(/\D/g, '');
+      if (digits.length >= 9) byPhone9.set(digits.slice(-9), r.photoUrl);
+    });
+    return { byLine, byPhone9 };
+  }, [chatRoomPhotos]);
 
   const appTokenLookup = useMemo(() => {
     const byId = new Map();
@@ -1258,6 +1322,218 @@ export default function App() {
   }, [appTokenLookup]);
 
   const getCustomerAppPlatform = useCallback((c) => getCustomerAppInfo(c)?.platform || null, [getCustomerAppInfo]);
+
+  const getCustomerPhotoOptions = useCallback((c) => {
+    if (!c) return [];
+    const isRealPic = (u) => typeof u === 'string' && u.startsWith('http') && !u.includes('dicebear.com');
+    const digits = String(c.computedPhone || c.phone || c['เบอร์โทร'] || '').replace(/\D/g, '');
+    const fromId = c.id ? socialUserLookup.byId.get(String(c.id)) : null;
+    const fromPhone = digits.length >= 9 ? socialUserLookup.byPhone9.get(digits.slice(-9)) : null;
+    const luid = String(c.lineUid || c.lineUserId || '').trim();
+
+    const linePhoto = [
+      c.linePhotoUrl,
+      c.linePictureUrl,
+      c.lineProfilePic,
+      c.linePicture,
+      getFuzzyKey(c, ['รูปจากไลน์', 'line_pic', 'รูปลูกค้าในไลน์', 'รูปโปรไฟล์ไลน์']),
+      luid ? chatRoomPhotoLookup.byLine.get(luid) : '',
+      digits.length >= 9 ? chatRoomPhotoLookup.byPhone9.get(digits.slice(-9)) : '',
+    ].find(isRealPic) || '';
+
+    const googlePhoto = [
+      c.googlePhotoUrl,
+      fromId?.googlePhotoUrl,
+      fromPhone?.googlePhotoUrl,
+    ].find(isRealPic) || '';
+
+    const applePhoto = [
+      c.applePhotoUrl,
+      fromId?.applePhotoUrl,
+      fromPhone?.applePhotoUrl,
+    ].find(isRealPic) || '';
+
+    const legacyHostVal = getFuzzyKey(c, ['รูปลูกค้า', 'รูปโปรไฟล์', 'customerPhoto', 'photo']);
+    const parsedHost = parseImageUrl(legacyHostVal);
+    const uploadedCandidates = [
+      c.uploadedPhotoUrl,
+      parsedHost,
+      c.customerPhotoUrl,
+      c.imageUrl,
+      c.photoUrl,
+    ].filter((u) => isRealPic(u) && u !== linePhoto && u !== googlePhoto && u !== applePhoto);
+    const uploadedPhoto = uploadedCandidates[0] || '';
+
+    const options = [];
+    const seen = new Set();
+    const pushOpt = (key, label, url, badgeClass) => {
+      if (!isRealPic(url) || seen.has(url)) return;
+      seen.add(url);
+      options.push({ key, label, url, badgeClass });
+    };
+
+    pushOpt('uploaded', 'รูปอัปโหลด', uploadedPhoto, 'bg-indigo-600 text-white');
+    pushOpt('line', 'LINE', linePhoto, 'bg-[#06C755] text-white');
+    pushOpt('google', 'Google', googlePhoto, 'bg-white text-slate-800 border border-slate-300');
+    pushOpt('apple', 'Apple', applePhoto, 'bg-slate-900 text-white');
+
+    return options;
+  }, [socialUserLookup, chatRoomPhotoLookup]);
+
+  const handleSelectCustomerPhoto = useCallback(async (customer, photoUrl, sourceKey, sourceLabel) => {
+    if (!customer?.id || !photoUrl) return;
+    try {
+      const patch = {
+        imageUrl: photoUrl,
+        photoUrl: photoUrl,
+        selectedPhotoSource: sourceKey || 'custom',
+      };
+      if (sourceKey === 'line') patch.linePhotoUrl = photoUrl;
+      if (sourceKey === 'google') patch.googlePhotoUrl = photoUrl;
+      if (sourceKey === 'apple') patch.applePhotoUrl = photoUrl;
+      await updateDoc(doc(getCol('customers'), customer.id), patch);
+
+      const updatedPicData = { primary: photoUrl, fallback: customer.profilePicData?.fallback || null };
+      setZoomedCustomerPhoto((prev) => (prev && prev.id === customer.id ? { ...prev, ...patch, profilePicData: updatedPicData } : prev));
+      setSelectedCustomer((prev) => (prev && prev.id === customer.id ? { ...prev, ...patch, profilePicData: updatedPicData } : prev));
+      triggerToast('เปลี่ยนรูปโปรไฟล์แล้ว', `ใช้รูปโปรไฟล์จาก ${sourceLabel} เรียบร้อย`, 'success');
+    } catch (err) {
+      console.error('Switch customer photo error:', err);
+      triggerToast('เปลี่ยนรูปไม่สำเร็จ', err?.message || 'กรุณาลองใหม่อีกครั้ง', 'error');
+    }
+  }, []);
+
+  const getCustomerConnections = useCallback((c) => {
+    if (!c) return { line: false, google: false, apple: false, phoneVerified: false, app: null, googleEmail: '', appleEmail: '' };
+    const digits = String(c.computedPhone || c.phone || c['เบอร์โทร'] || '').replace(/\D/g, '');
+    const fromId = c.id ? socialUserLookup.byId.get(String(c.id)) : null;
+    const fromPhone = digits.length >= 9 ? socialUserLookup.byPhone9.get(digits.slice(-9)) : null;
+    const providers = Array.isArray(c.connectedProviders) ? c.connectedProviders : [];
+
+    const line = Boolean(c.lineUid || c.lineUserId || c.lineDisplayName);
+    const google = Boolean(
+      c.googleUid || c.googleEmail || c.authProvider === 'google' || providers.includes('google') || fromId?.google || fromPhone?.google
+    );
+    const apple = Boolean(
+      c.appleUid || c.appleEmail || c.authProvider === 'apple' || providers.includes('apple') || fromId?.apple || fromPhone?.apple
+    );
+    const phoneVerified = Boolean(
+      c.phoneVerified || c.otpVerified || providers.includes('phone') || fromId?.phoneVerified || fromPhone?.phoneVerified
+    );
+    const app = getCustomerAppInfo(c);
+    return {
+      line,
+      google,
+      apple,
+      phoneVerified,
+      app,
+      googleEmail: c.googleEmail || fromId?.googleEmail || fromPhone?.googleEmail || '',
+      appleEmail: c.appleEmail || fromId?.appleEmail || fromPhone?.appleEmail || '',
+    };
+  }, [socialUserLookup, getCustomerAppInfo]);
+
+  const renderCustomerConnectionIcons = useCallback((c, variant = 'card') => {
+    const conn = getCustomerConnections(c);
+    const hasAny = conn.line || conn.google || conn.apple || conn.phoneVerified || Boolean(conn.app);
+    const isModal = variant === 'modal';
+
+    if (!hasAny) {
+      return (
+        <span
+          className={`inline-flex items-center gap-1 text-[9.5px] font-semibold px-1.5 py-0.5 rounded-md ${
+            isModal ? 'bg-white/10 text-white/60 border border-white/15' : 'bg-gray-50 text-gray-400 border border-gray-100'
+          }`}
+          title="ลูกค้ายังไม่ได้เชื่อมต่อ LINE, Google, Apple หรือแอพ IRIS"
+        >
+          ยังไม่เชื่อมต่อช่องทาง
+        </span>
+      );
+    }
+
+    const appLabel = conn.app
+      ? (conn.app.platform === 'ios' ? 'iOS' : conn.app.platform === 'android' ? 'Android' : conn.app.platform === 'pwa' ? 'PWA' : 'APP')
+      : '';
+
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        {conn.line && (
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold leading-none shrink-0 ${
+              isModal
+                ? 'bg-[#06C755]/25 text-[#a7f3d0] border border-[#06C755]/50'
+                : 'bg-[#06C755]/12 text-[#059669] border border-[#06C755]/30'
+            }`}
+            title="เชื่อมต่อ LINE OA / LIFF แล้ว"
+          >
+            <svg viewBox="0 0 24 24" width="11" height="11" fill="#06C755"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.036 9.608.391.084.922.258 1.057.592.122.295.079.756.039 1.066l-.172 1.028c-.05.293-.239 1.168 1.026.634 1.265-.534 6.817-4.01 9.324-6.883 1.83-2.096 2.69-4.041 2.69-6.045z"/></svg>
+            <span>LINE</span>
+          </span>
+        )}
+        {conn.google && (
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold leading-none shrink-0 ${
+              isModal
+                ? 'bg-white text-slate-800 border border-white/40 shadow-xs'
+                : 'bg-white text-slate-700 border border-slate-200 shadow-2xs'
+            }`}
+            title={`เชื่อมต่อ Google (Gmail) แล้ว${conn.googleEmail ? `: ${conn.googleEmail}` : ''}`}
+          >
+            <svg viewBox="0 0 24 24" width="11" height="11">
+              <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+              <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+              <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+            </svg>
+            <span>Google</span>
+          </span>
+        )}
+        {conn.apple && (
+          <span
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold leading-none shrink-0 ${
+              isModal
+                ? 'bg-black/80 text-white border border-white/25'
+                : 'bg-slate-900 text-white border border-slate-800'
+            }`}
+            title={`เชื่อมต่อ Apple ID แล้ว${conn.appleEmail ? `: ${conn.appleEmail}` : ''}`}
+          >
+            <svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/></svg>
+            <span>Apple</span>
+          </span>
+        )}
+        {conn.phoneVerified && (
+          <span
+            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold leading-none shrink-0 ${
+              isModal
+                ? 'bg-teal-400/25 text-teal-100 border border-teal-300/50'
+                : 'bg-teal-50 text-teal-700 border border-teal-200'
+            }`}
+            title="ยืนยันเบอร์โทรศัพท์ด้วยรหัส OTP แล้ว"
+          >
+            <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            <span>OTP</span>
+          </span>
+        )}
+        {conn.app && (
+          <span
+            className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-black leading-none shrink-0 shadow-2xs ${
+              conn.app.hasPush
+                ? 'bg-[#0f1b4c] text-amber-300 border border-amber-400/60'
+                : 'bg-slate-100 text-slate-700 border border-slate-300'
+            }`}
+            title={
+              conn.app.hasPush
+                ? `ติดตั้งแอพ IRIS (${appLabel}) + เปิดรับแจ้งเตือน Push แล้ว`
+                : `ติดตั้งแอพ IRIS (${appLabel}) แล้ว (ยังไม่เปิดรับแจ้งเตือน Push)`
+            }
+          >
+            <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5" /><line x1="12" y1="18" x2="12.01" y2="18" /></svg>
+            <span>{appLabel}</span>
+            {conn.app.hasPush && <span className="text-[8.5px]">🔔</span>}
+          </span>
+        )}
+      </div>
+    );
+  }, [getCustomerConnections]);
 
   const triggerToast = (title, message, type = 'info') => {
       // รองรับกรณีคอมโพเนนต์ลูกเรียก showToast(msg, 'success' | 'error' | 'warning' | 'info') แบบ 2 อาร์กิวเมนต์
@@ -2224,7 +2500,7 @@ export default function App() {
         (normDisplayName && coursesCreditUsedByName.get(normDisplayName)) || 
         0;
 
-      const cacheKey = `${c.id}_${c.updatedAt || ''}_${cleanPhone}_${histCount}_${courseCreditUsed}_${cancelledOrRefundedOrderNos.size}_${c.membershipCardNo || ''}_${c.nickname || ''}_${c.realAccumulatedAmount || ''}`;
+      const cacheKey = `${c.id}_${c.updatedAt || ''}_${cleanPhone}_${histCount}_${courseCreditUsed}_${cancelledOrRefundedOrderNos.size}_${c.membershipCardNo || ''}_${c.nickname || ''}_${c.realAccumulatedAmount || ''}_${c.imageUrl || ''}_${c.linePhotoUrl || ''}_${c.googlePhotoUrl || ''}_${socialUsers.length}_${chatRoomPhotos.length}`;
 
       const cachedCust = customerComputationCacheRef.current.get(c.id);
       if (cachedCust && cachedCust._cacheKey === cacheKey) {
@@ -2331,8 +2607,15 @@ export default function App() {
       const isApprovedCustomer = isCustomerEmployee || (!['ยังไม่สะสมยอด', 'ทั่วไป', 'สะสมยอด', 'รอบัตร'].includes(memberStatus) && memberStatus !== '');
       const hasAccumCard = Boolean(isCustomerEmployee || cardNo || hasMemberCard || isApprovedCustomer || ['สะสมยอด', 'สมาชิกระดับ VIP', 'รอบัตร'].includes(memberStatus) || productAccumulatedAmount > 0 || totalAccumulated > 0);
       
-      // 🌟 ดึงข้อมูลรูปภาพสำหรับ Customer
-      const picData = getProfilePicData(c, null);
+      // 🌟 ดึงข้อมูลรูปภาพสำหรับ Customer (การันตีแสดงอย่างน้อย 1 รูปจากทุกช่องทางที่เชื่อม พร้อม fallback อัตโนมัติ)
+      const basePic = getProfilePicData(c, null);
+      const platOpts = getCustomerPhotoOptions(c);
+      const primaryPic = basePic?.primary || platOpts[0]?.url || null;
+      const fallbackPic =
+        (basePic?.fallback && basePic.fallback !== primaryPic ? basePic.fallback : null) ||
+        platOpts.find((o) => o.url !== primaryPic)?.url ||
+        null;
+      const picData = primaryPic ? { primary: primaryPic, fallback: fallbackPic } : null;
       const createdAtTimestamp = getCustomerTimestamp(c);
 
       const custResult = { 
@@ -2365,7 +2648,7 @@ export default function App() {
       customerComputationCacheRef.current.set(c.id, custResult);
       return custResult;
     });
-  }, [customersRaw, histories, courses, employees, orders]);
+  }, [customersRaw, histories, courses, employees, orders, getCustomerPhotoOptions]);
 
   // 🌟 Clean customer phone set for O(1) fast new vs returning customer lookup
   const customerPhoneSet = useMemo(() => {
@@ -3547,6 +3830,9 @@ export default function App() {
       } else {
         matchStatus = c.computedMemberStatus === filterCustomerStatus;
       }
+      if (hideEmptyCustomers && !searchTerm.trim() && isEmptyGhostCustomer(c, getCustomerCourses)) {
+        return false;
+      }
       return matchSearch && matchStatus;
     }).sort((a, b) => {
       if (customerSortMode === 'cardNo' || (filterCustomerStatus === 'legacy' && customerSortMode === 'newest')) {
@@ -3573,7 +3859,7 @@ export default function App() {
       if (cardB !== cardA) return cardB - cardA;
       return String(a.computedName || '').localeCompare(String(b.computedName || ''), 'th');
     });
-  }, [activeTab, isPrintCustomerTableMode, customers, searchTerm, filterCustomerStatus, customerSortMode, getCustomerAppPlatform]);
+  }, [activeTab, isPrintCustomerTableMode, customers, searchTerm, filterCustomerStatus, customerSortMode, getCustomerAppPlatform, hideEmptyCustomers, getCustomerCourses]);
 
   // 🌟 สรุปภาพรวมลูกค้า (Summary Cards) 🌟
   const customerSummaryStats = useMemo(() => {
@@ -3615,6 +3901,9 @@ export default function App() {
         matchStatus = Boolean(c.hasAccumCard);
       } else {
         matchStatus = c.computedMemberStatus === filterCustomerStatus;
+      }
+      if (hideEmptyCustomers && !searchTerm.trim() && isEmptyGhostCustomer(c, getCustomerCourses)) {
+        return false;
       }
       return matchSearch && matchStatus;
     }).map(c => {
@@ -6779,6 +7068,9 @@ const flexMessage = {
             updateData.imageUrl = uploadedPhotoUrl;
             updateData.photoUrl = uploadedPhotoUrl;
             updateData.customerPhoto = uploadedPhotoUrl;
+            if (editCustomerData.photoFile) {
+              updateData.uploadedPhotoUrl = uploadedPhotoUrl;
+            }
           }
           if (uploadedIdCardUrl) {
             updateData.idCardUrl = uploadedIdCardUrl;
@@ -10238,6 +10530,27 @@ const flexMessage = {
                       <option value="accumulated">💰 ยอดสะสมสูงสุด</option>
                       <option value="name">🔤 ชื่อ (ก-ฮ)</option>
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => setHideEmptyCustomers((v) => !v)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center shadow-sm active:scale-95 shrink-0 transition-colors border cursor-pointer ${
+                        hideEmptyCustomers
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          : 'bg-gray-100 text-gray-600 border-gray-200 hover:bg-gray-200'
+                      }`}
+                      title="ซ่อนรายการลูกค้าที่ไม่มีเบอร์โทร คอร์ส 0 และยอดสะสม ฿0"
+                    >
+                      {hideEmptyCustomers ? <EyeOff size={14} className="mr-1" /> : <Eye size={14} className="mr-1" />}
+                      {hideEmptyCustomers ? 'ซ่อนบัญชีว่างอยู่' : 'แสดงบัญชีว่าง'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsCustomerCleanupOpen(true)}
+                      className="bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-2 rounded-xl text-xs font-black flex items-center justify-center shadow-sm active:scale-95 shrink-0 transition-colors cursor-pointer"
+                      title="ตรวจหาลูกค้าเบอร์ซ้ำเพื่อรวมบัญชี และลบบัญชีว่างที่ไม่มีเบอร์"
+                    >
+                      <Users size={15} className="mr-1" /> รวมลูกค้าซ้ำ / ล้างบัญชีว่าง
+                    </button>
                     <button onClick={() => setIsPrintCustomerTableMode(true)} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center shadow-sm active:scale-95 shrink-0 transition-colors border border-gray-200 cursor-pointer"><Printer size={16} className="mr-1"/> พิมพ์ตาราง</button>
                     <button onClick={() => setIsAddressManagerOpen(true)} className="bg-purple-600 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center shadow-lg active:scale-95 shrink-0"><MapPin size={16} className="mr-1"/> จัดการที่อยู่จัดส่ง</button>
                     <button onClick={() => setIsAddCustomerOpen(true)} className="bg-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-bold flex items-center justify-center shadow-lg active:scale-95 shrink-0"><UserPlus size={16} className="mr-1"/> เพิ่มลูกค้า</button>
@@ -10289,34 +10602,6 @@ const flexMessage = {
                                             ({customer.computedNickname})
                                         </span>
                                     )}
-                                    {customer.lineUid && (
-                                        <span className="text-[#06C755] shrink-0" title="เชื่อมต่อ LINE แล้ว">
-                                            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M24 10.304c0-5.369-5.383-9.738-12-9.738-6.616 0-12 4.369-12 9.738 0 4.814 4.269 8.846 10.036 9.608.391.084.922.258 1.057.592.122.295.079.756.039 1.066l-.172 1.028c-.05.293-.239 1.168 1.026.634 1.265-.534 6.817-4.01 9.324-6.883 1.83-2.096 2.69-4.041 2.69-6.045z"/></svg>
-                                        </span>
-                                    )}
-                                    {(() => {
-                                        const appInfo = getCustomerAppInfo(customer);
-                                        if (!appInfo) return null;
-                                        const label = appInfo.platform === 'ios' ? 'iOS' : appInfo.platform === 'android' ? 'Android' : appInfo.platform === 'pwa' ? 'PWA' : 'APP';
-                                        return (
-                                            <span
-                                                className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[9px] font-black leading-none shrink-0 shadow-2xs ${
-                                                    appInfo.hasPush
-                                                        ? 'bg-[#0f1b4c] text-amber-300 border border-amber-400/60'
-                                                        : 'bg-slate-100 text-slate-700 border border-slate-300'
-                                                }`}
-                                                title={
-                                                    appInfo.hasPush
-                                                        ? `ติดตั้งแอพ IRIS (${label}) + เปิดรับแจ้งเตือน Push แล้ว`
-                                                        : `ติดตั้งแอพ IRIS (${label}) แล้ว (ยังไม่เปิดรับแจ้งเตือน Push)`
-                                                }
-                                            >
-                                                <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5" /><line x1="12" y1="18" x2="12.01" y2="18" /></svg>
-                                                <span>{label}</span>
-                                                {appInfo.hasPush && <span className="text-[8px]">🔔</span>}
-                                            </span>
-                                        );
-                                    })()}
                                 </h4>
                                 <p className="text-[10px] text-gray-500 font-mono flex items-center mt-1"><Phone size={10} className="mr-1 shrink-0"/>{customer.computedPhone || "-"}</p>
                                 {customer.createdAtTimestamp > 0 && (
@@ -10324,6 +10609,9 @@ const flexMessage = {
                                         ลงทะเบียน: {new Date(customer.createdAtTimestamp).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" })}
                                     </p>
                                 )}
+                                <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+                                    {renderCustomerConnectionIcons(customer, 'card')}
+                                </div>
                              </div>
                           </div>
                           <div className="pl-2 flex-1">
@@ -11943,6 +12231,9 @@ const flexMessage = {
                                         <Award size={10} className="mr-0.5 sm:mr-1 sm:w-3 sm:h-3"/> VIP
                                     </button>
                                 )}
+                                <div className="flex items-center gap-1 flex-wrap">
+                                    {renderCustomerConnectionIcons(selectedCustomer, 'modal')}
+                                </div>
                             </div>
                             
                             {/* Badges รายละเอียดลูกค้า (เบอร์โทร, พนักงาน, บัตรสมาชิก, ปัญหาผิว, ที่อยู่) */}
@@ -12661,6 +12952,38 @@ const flexMessage = {
                     </button>
                   )}
                 </div>
+                {(() => {
+                  const targetCust = customersRaw.find((x) => x.id === editCustomerData.id);
+                  const photoOpts = getCustomerPhotoOptions(targetCust);
+                  if (!photoOpts.length) return null;
+                  return (
+                    <div className="mt-2.5 pt-2 border-t border-slate-100">
+                      <p className="text-[10px] font-bold text-slate-500 mb-1.5">ดึงรูปจากแพลตฟอร์มที่ลูกค้าเชื่อมต่อ (กดเพื่อเลือก):</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {photoOpts.map((opt) => {
+                          const isActive = editCustomerData.photoPreview === opt.url;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => setEditCustomerData((prev) => ({ ...prev, photoFile: null, photoBase64: null, photoPreview: opt.url }))}
+                              className={`flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-[11px] font-bold transition-all cursor-pointer active:scale-95 ${
+                                isActive
+                                  ? 'bg-indigo-50 border-indigo-500 text-indigo-700 ring-2 ring-indigo-200'
+                                  : 'bg-white border-slate-200 text-slate-700 hover:border-indigo-300'
+                              }`}
+                              title={`ใช้รูปโปรไฟล์จาก ${opt.label}`}
+                            >
+                              <img src={opt.url} alt={opt.label} className="w-6 h-6 rounded-full object-cover border border-white shadow-2xs" referrerPolicy="no-referrer" />
+                              <span>{opt.label}</span>
+                              {isActive && <CheckCircle size={12} className="text-indigo-600" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -14225,25 +14548,60 @@ const flexMessage = {
                 }}
               />
             </div>
-            <div className="p-4 flex items-center justify-between gap-3 bg-white border-t border-gray-100">
-              <div className="min-w-0">
-                <h4 className="font-black text-gray-900 text-base truncate">
-                  {zoomedCustomerPhoto.computedName}
-                  {zoomedCustomerPhoto.computedNickname ? ` (${zoomedCustomerPhoto.computedNickname})` : ''}
-                </h4>
-                <p className="text-xs text-gray-500 font-mono">{zoomedCustomerPhoto.computedPhone || '-'}</p>
+            <div className="p-4 bg-white border-t border-gray-100 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h4 className="font-black text-gray-900 text-base truncate">
+                    {zoomedCustomerPhoto.computedName}
+                    {zoomedCustomerPhoto.computedNickname ? ` (${zoomedCustomerPhoto.computedNickname})` : ''}
+                  </h4>
+                  <p className="text-xs text-gray-500 font-mono">{zoomedCustomerPhoto.computedPhone || '-'}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = zoomedCustomerPhoto;
+                    setZoomedCustomerPhoto(null);
+                    handleOpenEditCustomer(target);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                >
+                  <PenTool size={13} /> อัปโหลด / แก้ไข
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = zoomedCustomerPhoto;
-                  setZoomedCustomerPhoto(null);
-                  handleOpenEditCustomer(target);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-              >
-                <PenTool size={13} /> เปลี่ยนรูป / แก้ไข
-              </button>
+              {(() => {
+                const photoOpts = getCustomerPhotoOptions(zoomedCustomerPhoto);
+                if (!photoOpts.length) return null;
+                return (
+                  <div className="pt-2.5 border-t border-gray-100">
+                    <p className="text-[11px] font-bold text-gray-500 mb-2">
+                      เลือกรูปโปรไฟล์จากแพลตฟอร์มที่เชื่อมต่อ ({photoOpts.length} รูป):
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {photoOpts.map((opt) => {
+                        const isActive = zoomedCustomerPhoto.profilePicData?.primary === opt.url;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => handleSelectCustomerPhoto(zoomedCustomerPhoto, opt.url, opt.key, opt.label)}
+                            className={`flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full border text-xs font-bold transition-all cursor-pointer active:scale-95 ${
+                              isActive
+                                ? 'bg-indigo-50 border-indigo-500 text-indigo-700 ring-2 ring-indigo-200 shadow-xs'
+                                : 'bg-gray-50 border-gray-200 text-gray-700 hover:bg-white hover:border-indigo-300'
+                            }`}
+                            title={`คลิกเพื่อใช้รูปจาก ${opt.label} เป็นรูปโปรไฟล์หลัก`}
+                          >
+                            <img src={opt.url} alt={opt.label} className="w-7 h-7 rounded-full object-cover border border-white shadow-xs" referrerPolicy="no-referrer" />
+                            <span>{opt.label}</span>
+                            {isActive && <CheckCircle size={14} className="text-indigo-600" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -16101,6 +16459,16 @@ const flexMessage = {
           lineSent={smsShareBookingModal.lineSent}
           smsError={smsShareBookingModal.smsError}
           onClose={() => setSmsShareBookingModal(null)}
+        />
+      )}
+
+      {isCustomerCleanupOpen && (
+        <CustomerCleanupModal
+          isOpen={isCustomerCleanupOpen}
+          onClose={() => setIsCustomerCleanupOpen(false)}
+          customers={customers}
+          getCustomerCourses={getCustomerCourses}
+          notify={(msg, type) => showToast(msg, type)}
         />
       )}
 
