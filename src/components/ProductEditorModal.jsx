@@ -73,6 +73,7 @@ export default function ProductEditorModal({
   isOpen,
   onClose,
   product = null, // null = Create new product, object = Edit existing product
+  allProducts = [],
   branches = [],
   defaultBranch = 'เฉวง',
   triggerToast,
@@ -101,8 +102,12 @@ export default function ProductEditorModal({
     warnings: 'หากเกิดอาการระคายเคือง ควรหยุดใช้และปรึกษาแพทย์หรือเภสัชกร ผลลัพธ์ขึ้นอยู่กับสภาพผิวของแต่ละบุคคล',
     seoTags: '',
     showInCustomerApp: true,
+    variants: [],
+    bundleItems: [],
+    bundlePrice: '',
   });
 
+  const [bundleSearch, setBundleSearch] = useState('');
   const [newImageUrl, setNewImageUrl] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -141,6 +146,9 @@ export default function ProductEditorModal({
         ),
         seoTags: Array.isArray(product.seoTags) ? product.seoTags.join(', ') : String(product.seoTags || ''),
         showInCustomerApp: product.showInCustomerApp !== false && !product.isStoreUseOnly,
+        variants: Array.isArray(product.variants) ? product.variants : [],
+        bundleItems: Array.isArray(product.bundleItems) ? product.bundleItems : [],
+        bundlePrice: String(parseNumber(product.bundlePrice) || ''),
       });
     } else {
       setForm({
@@ -165,8 +173,12 @@ export default function ProductEditorModal({
         warnings: 'หากเกิดอาการระคายเคือง ควรหยุดใช้และปรึกษาแพทย์หรือเภสัชกร ผลลัพธ์ขึ้นอยู่กับสภาพผิวของแต่ละบุคคล',
         seoTags: '',
         showInCustomerApp: true,
+        variants: [],
+        bundleItems: [],
+        bundlePrice: '',
       });
     }
+    setBundleSearch('');
   }, [isOpen, product]);
 
   if (!isOpen) return null;
@@ -347,6 +359,24 @@ export default function ProductEditorModal({
         howToUse: String(form.howToUse || '').trim(),
         warnings: String(form.warnings || '').trim(),
         seoTags: seoTagsArray,
+        variants: (form.variants || [])
+          .filter((v) => String(v.name || '').trim())
+          .map((v, i) => ({
+            id: v.id || `var-${Date.now()}-${i}`,
+            name: String(v.name || '').trim(),
+            price: parseNumber(v.price) || 0,
+            memberPrice: parseNumber(v.memberPrice) || 0,
+          })),
+        isBundle: Array.isArray(form.bundleItems) && form.bundleItems.length > 0,
+        bundleItems: (form.bundleItems || []).map((b) => ({
+          id: String(b.id || b.productId || ''),
+          name: String(b.name || '').trim(),
+          price: parseNumber(b.price) || 0,
+          memberPrice: parseNumber(b.memberPrice) || 0,
+          qty: Math.max(1, Number(b.qty) || 1),
+          image: String(b.image || ''),
+        })),
+        bundlePrice: parseNumber(form.bundlePrice) || 0,
         showInCustomerApp: Boolean(form.showInCustomerApp),
         ...(form.showInCustomerApp ? { isStoreUseOnly: false } : {}),
         ...(aiReport
@@ -881,6 +911,210 @@ export default function ProductEditorModal({
                 onChange={(e) => setForm({ ...form, warnings: e.target.value })}
                 className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-emerald-500"
               />
+            </div>
+
+            {/* 🔀 SECTION: ตัวเลือกสินค้าย่อย (Product Variants - โหลดทันที 0ms ในแอปลูกค้า) */}
+            <div className="bg-sky-50/60 border border-sky-200 rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-black text-sky-900">🔀 ตัวเลือกสินค้าย่อย (เช่น ใหญ่/เล็ก, สี/สูตร)</h4>
+                  <p className="text-[11px] text-slate-500">เก็บตรงในระบบ โหลดทันที 0ms บนแอปลูกค้า ไม่ต้องรอ WooCommerce</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({
+                      ...prev,
+                      variants: [
+                        ...(prev.variants || []),
+                        { id: `var-${Date.now()}`, name: '', price: prev.price || '', memberPrice: prev.memberPrice || '' },
+                      ],
+                    }))
+                  }
+                  className="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-black flex items-center gap-1 shrink-0"
+                >
+                  <Plus size={13} /> เพิ่มตัวเลือก
+                </button>
+              </div>
+              {(form.variants || []).length > 0 && (
+                <div className="space-y-2">
+                  {(form.variants || []).map((v, idx) => (
+                    <div key={v.id || idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border border-sky-100">
+                      <input
+                        type="text"
+                        placeholder="ชื่อตัวเลือก เช่น ขาวเหลือง / 20g"
+                        value={v.name || ''}
+                        onChange={(e) => {
+                          const next = [...form.variants];
+                          next[idx] = { ...next[idx], name: e.target.value };
+                          setForm({ ...form, variants: next });
+                        }}
+                        className="col-span-5 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                      />
+                      <input
+                        type="number"
+                        placeholder="ราคาปกติ"
+                        value={v.price ?? ''}
+                        onChange={(e) => {
+                          const next = [...form.variants];
+                          next[idx] = { ...next[idx], price: e.target.value };
+                          setForm({ ...form, variants: next });
+                        }}
+                        className="col-span-3 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                      />
+                      <input
+                        type="number"
+                        placeholder="ราคาสมาชิก"
+                        value={v.memberPrice ?? ''}
+                        onChange={(e) => {
+                          const next = [...form.variants];
+                          next[idx] = { ...next[idx], memberPrice: e.target.value };
+                          setForm({ ...form, variants: next });
+                        }}
+                        className="col-span-3 px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, variants: form.variants.filter((_, i) => i !== idx) })}
+                        className="col-span-1 flex items-center justify-center text-rose-500 hover:bg-rose-50 py-1.5 rounded-lg"
+                        title="ลบตัวเลือก"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 🎁 SECTION: จัดเซตสินค้าสุดคุ้ม (Product Set / Bundle) */}
+            <div className="bg-rose-50/60 border border-rose-200 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-black text-rose-900">🎁 จัดเป็นเซตสินค้าสุดคุ้ม (Product Set / Bundle)</h4>
+                  <p className="text-[11px] text-slate-500">เลือกสินค้าในคลังมารวมเป็นเซต ลูกค้ากด “เลือกครบทั้งเซต” หรือปรับจำนวนรายชิ้นได้ทันที</p>
+                </div>
+                {(form.bundleItems || []).length > 0 && (
+                  <div className="text-right">
+                    <span className="text-[10px] font-bold text-slate-500 block">
+                      มูลค่ารวมแยกชิ้น: ฿
+                      {(form.bundleItems || [])
+                        .reduce((s, b) => s + (parseNumber(b.price) || 0) * (Number(b.qty) || 1), 0)
+                        .toLocaleString()}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Search & Add Product into Bundle */}
+              <div className="relative">
+                <input
+                  type="text"
+                  value={bundleSearch}
+                  onChange={(e) => setBundleSearch(e.target.value)}
+                  placeholder="🔍 พิมพ์ชื่อหรือรหัสสินค้าเพื่อเพิ่มเข้าเซตนี้..."
+                  className="w-full px-3.5 py-2 bg-white border border-rose-200 rounded-xl text-xs focus:outline-none focus:border-rose-400"
+                />
+                {bundleSearch.trim().length > 0 && (
+                  <div className="mt-1.5 max-h-44 overflow-y-auto bg-white rounded-xl border border-rose-200 shadow-lg divide-y divide-slate-100">
+                    {(allProducts || [])
+                      .filter((p) => {
+                        if (product?.id && p.id === product.id) return false;
+                        const q = bundleSearch.trim().toLowerCase();
+                        const nm = String(getFuzzyKey(p, ['ชื่อสินค้า', 'col_2']) || p.name || '').toLowerCase();
+                        const cd = String(getFuzzyKey(p, ['รหัส', 'col_1']) || '').toLowerCase();
+                        return nm.includes(q) || cd.includes(q);
+                      })
+                      .slice(0, 8)
+                      .map((p) => {
+                        const nm = String(getFuzzyKey(p, ['ชื่อสินค้า', 'col_2']) || p.name || '');
+                        const pr = parseNumber(getFuzzyKey(p, ['ราคาขายเต็ม', 'ราคา', 'col_6'])) || 0;
+                        const mp = parseNumber(getFuzzyKey(p, ['ราคาสมาชิก', 'col_10'])) || 0;
+                        const img = p.firebaseImageUrl || p.image || String(getFuzzyKey(p, ['รูปภาพ', 'col_13']) || '').split(',')[0] || '';
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              const exists = (form.bundleItems || []).some((b) => b.id === p.id);
+                              if (!exists) {
+                                setForm((prev) => ({
+                                  ...prev,
+                                  bundleItems: [
+                                    ...(prev.bundleItems || []),
+                                    { id: p.id, name: nm, price: pr, memberPrice: mp, qty: 1, image: img },
+                                  ],
+                                }));
+                              }
+                              setBundleSearch('');
+                            }}
+                            className="w-full px-3 py-2 text-left hover:bg-rose-50 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="font-bold text-slate-800 truncate">{nm}</span>
+                            <span className="text-[11px] font-black text-rose-600 shrink-0">+ ฿{pr.toLocaleString()}</span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
+              {(form.bundleItems || []).length > 0 && (
+                <div className="space-y-2">
+                  {(form.bundleItems || []).map((b, idx) => (
+                    <div key={b.id || idx} className="flex items-center justify-between gap-2 bg-white p-2 rounded-xl border border-rose-100">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-slate-800 truncate">{b.name}</p>
+                        <p className="text-[10px] text-slate-500">฿{(parseNumber(b.price) || 0).toLocaleString()} / ชิ้น</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...form.bundleItems];
+                            next[idx] = { ...next[idx], qty: Math.max(1, (Number(next[idx].qty) || 1) - 1) };
+                            setForm({ ...form, bundleItems: next });
+                          }}
+                          className="w-6 h-6 rounded-lg bg-slate-100 font-black text-xs"
+                        >
+                          -
+                        </button>
+                        <span className="text-xs font-black w-5 text-center">{b.qty || 1}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...form.bundleItems];
+                            next[idx] = { ...next[idx], qty: (Number(next[idx].qty) || 1) + 1 };
+                            setForm({ ...form, bundleItems: next });
+                          }}
+                          className="w-6 h-6 rounded-lg bg-slate-100 font-black text-xs"
+                        >
+                          +
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, bundleItems: form.bundleItems.filter((_, i) => i !== idx) })}
+                          className="ml-1 text-rose-500 hover:bg-rose-50 p-1 rounded-lg"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
+                    <label className="text-[11px] font-black text-rose-800">ราคาเหมาทั้งเซตพิเศษ (ถ้ามี):</label>
+                    <input
+                      type="number"
+                      placeholder="เว้นว่าง = คิดรวมตามชิ้น"
+                      value={form.bundlePrice}
+                      onChange={(e) => setForm({ ...form, bundlePrice: e.target.value })}
+                      className="w-44 px-3 py-1.5 bg-white border border-rose-200 rounded-xl text-xs font-bold"
+                    />
+                    <span className="text-[10px] text-slate-500">บาท (เมื่อลูกค้าเลือกครบทุกชิ้นในเซต)</span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

@@ -1480,6 +1480,7 @@ export default function InventoryDashboard({
           setEditProductForm(null);
         }}
         product={editProductForm}
+        allProducts={products}
         branches={branches}
         defaultBranch={selectedBranch || globalBranch || 'เฉวง'}
         triggerToast={triggerToast}
