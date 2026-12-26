@@ -15,6 +15,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Scale,
+  Camera,
 } from 'lucide-react';
 import { addDoc, updateDoc, doc, collection, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
@@ -113,7 +114,9 @@ export default function ProductEditorModal({
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isCheckingAI, setIsCheckingAI] = useState(false);
+  const [isScanningLabel, setIsScanningLabel] = useState(false);
   const [aiReport, setAiReport] = useState(null);
+  const labelFileInputRef = React.useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -320,6 +323,81 @@ export default function ProductEditorModal({
       warnings: rw.warnings || prev.warnings,
     }));
     triggerToast?.('นำคำอธิบายที่ AI ปรับให้ถูกกฎหมาย อย. ไปใช้เรียบร้อย ✅', 'success');
+  };
+
+  // 📸 AI สแกนรูปฉลากสินค้าเพื่อกรอก เลข อย., ปริมาตร, จุดเด่น, ส่วนประกอบ, วิธีใช้, คำเตือน อัตโนมัติ
+  const handleScanProductLabel = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    setIsScanningLabel(true);
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = reject;
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = reject;
+          img.onload = () => {
+            const scale = Math.min(1, 1280 / img.width);
+            const w = Math.round(img.width * scale);
+            const h = Math.round(img.height * scale);
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', 0.85));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch('https://asia-southeast1-iris-clinic-app.cloudfunctions.net/aiScanProductLabel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          imageMimeType: 'image/jpeg',
+          productName: form.name || '',
+        }),
+      });
+      const json = await res.json();
+      if (!json?.ok || !json?.data) {
+        throw new Error(json?.error || 'AI ไม่สามารถอ่านฉลากได้');
+      }
+
+      const d = json.data;
+      const validSkinTypes = (d.skinTypes || []).filter((s) => SKIN_TYPE_OPTIONS.includes(s));
+
+      setForm((prev) => ({
+        ...prev,
+        fdaNumber: d.fdaNumber || prev.fdaNumber,
+        netVolume: d.netVolume || prev.netVolume,
+        brand: d.brand || prev.brand,
+        highlights: d.highlights || prev.highlights,
+        details: d.details || prev.details,
+        ingredients: d.ingredients || prev.ingredients,
+        howToUse: d.howToUse || prev.howToUse,
+        warnings: d.warnings || prev.warnings,
+        skinTypes: validSkinTypes.length > 0 ? validSkinTypes : prev.skinTypes,
+      }));
+
+      const filledParts = [];
+      if (d.fdaNumber) filledParts.push(`เลข อย. ${d.fdaNumber}`);
+      if (d.netVolume) filledParts.push(`ปริมาณ ${d.netVolume}`);
+      if (d.ingredients) filledParts.push('ส่วนประกอบ');
+      if (d.howToUse) filledParts.push('วิธีใช้');
+      triggerToast?.(
+        `📸 สแกนฉลากสำเร็จ! เติม ${filledParts.length > 0 ? filledParts.join(' • ') : 'รายละเอียดสินค้า'} เรียบร้อย ✅`,
+        'success'
+      );
+    } catch (err) {
+      console.error('AI scan label error:', err);
+      triggerToast?.('สแกนฉลากไม่สำเร็จ: ' + (err.message || 'กรุณาลองถ่ายให้ชัดขึ้น'), 'error');
+    } finally {
+      setIsScanningLabel(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -780,24 +858,51 @@ export default function ProductEditorModal({
                   พิมพ์คำอธิบายคร่าวๆ แล้วกดให้ AI ช่วยตรวจคำต้องห้าม พ.ร.บ. เครื่องสำอาง พร้อมเรียบเรียงใหม่ให้ขายดีและปลอดภัย 100%
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={isCheckingAI}
-                onClick={handleRunAiCompliance}
-                className="px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-              >
-                {isCheckingAI ? (
-                  <>
-                    <Loader2 size={15} className="animate-spin" />
-                    <span>AI กำลังตรวจกฎหมาย อย....</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={15} />
-                    <span>⚖️ AI ตรวจคำต้องห้าม อย. &amp; ปรับคำให้ถูกกฎหมาย</span>
-                  </>
-                )}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={labelFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleScanProductLabel}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={isScanningLabel}
+                  onClick={() => labelFileInputRef.current?.click()}
+                  className="px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                >
+                  {isScanningLabel ? (
+                    <>
+                      <Loader2 size={15} className="animate-spin" />
+                      <span>กำลังสแกนฉลาก &amp; กรอกข้อมูล...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera size={15} />
+                      <span>📸 ถ่ายรูปฉลากให้ AI กรอกอัตโนมัติ</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  disabled={isCheckingAI}
+                  onClick={handleRunAiCompliance}
+                  className="px-4 py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 text-white rounded-xl text-xs font-black shadow-md flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                >
+                  {isCheckingAI ? (
+                    <>
+                      <Loader2 size={15} className="animate-spin" />
+                      <span>AI กำลังตรวจกฎหมาย อย....</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={15} />
+                      <span>⚖️ AI ตรวจคำต้องห้าม อย. &amp; ปรับคำให้ถูกกฎหมาย</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* AI Compliance Result Panel */}

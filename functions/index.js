@@ -4983,3 +4983,114 @@ ${compactCatalog || '(ยังไม่มีรายการสินค้�
       return res.status(500).json({ ok: false, error: 'เกิดข้อผิดพลาดในการเชื่อมต่อน้องไอริส AI' });
     }
   });
+
+// ==========================================
+// 📸 AI SCAN PRODUCT LABEL (AUTO-FILL FDA, VOLUME, INGREDIENTS, HOW-TO-USE)
+// ==========================================
+exports.aiScanProductLabel = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '512MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const { imageBase64 = '', imageMimeType = 'image/jpeg', productName = '' } = req.body || {};
+      const rawImg = String(imageBase64 || '').trim();
+      if (!rawImg) {
+        return res.status(400).json({ ok: false, error: 'กรุณาแนบรูปฉลากสินค้า' });
+      }
+
+      const db = getFirestore('iris-care');
+      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(200).json({ ok: false, error: 'ยังไม่ได้ตั้งค่า Gemini API Key ในระบบแอดมิน' });
+      }
+
+      const base64Data = rawImg.includes(',') ? rawImg.split(',')[1] : rawImg;
+      const prompt = `คุณคือผู้เชี่ยวชาญด้านฉลากเครื่องสำอางและ พ.ร.บ. เครื่องสำอาง อย. ประเทศไทย
+จงอ่านข้อความจากรูปภาพฉลาก/กล่องผลิตภัณฑ์นี้${productName ? ` (ชื่อสินค้าในระบบ: ${productName})` : ''} อย่างละเอียดและแม่นยำที่สุด แล้วสกัดข้อมูลเป็น JSON ตามโครงสร้างด้านล่าง
+
+กติกาสำคัญมาก:
+1. fdaNumber (เลขที่ใบรับจดแจ้ง อย.): อ่านตัวเลขจริงที่ปรากฏบนฉลากเท่านั้น (เช่น 10-1-6200007111 หรือ 14-1-6400008046) ห้ามเดาหรือแต่งเลขเองเด็ดขาด! หากมองไม่เห็นหรือไม่มีบนฉลากให้ส่งค่าว่าง ""
+2. netVolume (ปริมาณสุทธิ): อ่านตัวเลขและหน่วยจริงจากฉลาก เช่น "30 กรัม", "50 มล.", "150 ml" หากไม่มีให้ส่ง ""
+3. highlights, details, howToUse, warnings: เขียนเป็นภาษาไทยที่อ่านง่าย สวยงาม น่าซื้อ และ **ถูกกฎหมาย อย. 100%** (ห้ามใช้คำโอ้อวดเกินจริง เช่น รักษาหายขาด, ขาวถาวร, เปลี่ยนโครงสร้างผิว)
+4. ingredients: สรุปส่วนประกอบสำคัญ (Key Ingredients) ที่อ่านได้จากฉลากเป็นภาษาไทย/อังกฤษที่ลูกค้าเข้าใจง่าย
+5. skinTypes: เลือกเฉพาะจากรายการนี้ ["ทุกสภาพผิว", "ผิวแพ้ง่าย", "ผิวมัน / เป็นสิวง่าย", "ผิวแห้ง / ขาดน้ำ", "ผิวผสม", "ผิวมีฝ้า กระ จุดด่างดำ", "ผิวมีริ้วรอย"]
+
+ตอบเป็น JSON เท่านั้น:
+{
+  "fdaNumber": "",
+  "netVolume": "",
+  "brand": "",
+  "highlights": "• ...\n• ...",
+  "details": "คำอธิบายสินค้าแบบละเอียด",
+  "ingredients": "ส่วนประกอบสำคัญ...",
+  "howToUse": "วิธีใช้...",
+  "warnings": "คำเตือน...",
+  "skinTypes": ["ทุกสภาพผิว"]
+}`;
+
+      const { GoogleGenAI } = require('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+
+      let rawResult = null;
+      const modelsToTry = ['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.0-flash'];
+      for (const modelName of modelsToTry) {
+        try {
+          rawResult = await ai.models.generateContent({
+            model: modelName,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { inlineData: { mimeType: imageMimeType || 'image/jpeg', data: base64Data } },
+                  { text: prompt },
+                ],
+              },
+            ],
+            config: { responseMimeType: 'application/json' },
+          });
+          if (rawResult?.text) break;
+        } catch (mErr) {
+          console.warn(`aiScanProductLabel ${modelName} failed:`, mErr.message);
+        }
+      }
+
+      if (!rawResult?.text) {
+        return res.status(502).json({ ok: false, error: 'AI ไม่สามารถอ่านฉลากได้ชั่วคราว กรุณาลองถ่ายให้ชัดขึ้นค่ะ' });
+      }
+
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawResult.text);
+      } catch {
+        parsed = JSON.parse(rawResult.text.replace(/```json|```/g, '').trim());
+      }
+
+      return res.status(200).json({
+        ok: true,
+        data: {
+          fdaNumber: String(parsed?.fdaNumber || '').trim(),
+          netVolume: String(parsed?.netVolume || '').trim(),
+          brand: String(parsed?.brand || '').trim(),
+          highlights: String(parsed?.highlights || '').trim(),
+          details: String(parsed?.details || '').trim(),
+          ingredients: String(parsed?.ingredients || '').trim(),
+          howToUse: String(parsed?.howToUse || '').trim(),
+          warnings: String(parsed?.warnings || '').trim(),
+          skinTypes: Array.isArray(parsed?.skinTypes) ? parsed.skinTypes : [],
+        },
+      });
+    } catch (err) {
+      console.error('aiScanProductLabel error:', err);
+      return res.status(500).json({ ok: false, error: 'เกิดข้อผิดพลาดในการสแกนฉลากสินค้า' });
+    }
+  });
