@@ -249,6 +249,7 @@ export const ADMIN_FEATURE_GROUPS = [
   {
     group: 'ฟีเจอร์หน้าสิทธิพิเศษ (Privileges Hub)', icon: 'Sparkles', color: 'text-purple-500', bg: 'bg-purple-50',
     features: [
+      { key: 'irisAiChat', label: '✨ แชตน้องไอริส AI & ค้นหาสินค้าจากรูป', desc: 'แชตปรึกษาผิว 24 ชม. พร้อมส่งรูปถ่าย/แคปหน้าจอค้นหาสินค้าและคอร์สในร้าน IRIS' },
       { key: 'dailyGlowCheckIn', label: '🔥 เช็กอินผิวใสทุกวัน (Glow Streak)', desc: 'เช็กอินดูแลผิวรายวัน สะสมสถิติ 3/7/14/30 วัน รับคูปองส่วนลด' },
       { key: 'dailyMysteryDeal', label: '🎁 กล่องสุ่มดีลลับประจำวัน', desc: 'เปิดกล่องสุ่มวันละ 1 ครั้ง ลุ้นส่วนลด ฿30–฿100 หรือฟรีมาส์ก' },
       { key: 'dailyLuckyColor', label: '👕 สีเสื้อมงคล & ฤกษ์สวยประจำวัน', desc: 'สีเสื้อมงคล การงาน-การเงิน-เสน่ห์-กาลกิณี สีลิป/สีเล็บ และฤกษ์สวย' },

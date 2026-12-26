@@ -4851,3 +4851,135 @@ exports.searchYouTubeClips = functions
       return res.status(502).json({ ok: false, error: 'ค้นหาคลิปไม่สำเร็จชั่วคราว' });
     }
   });
+
+// ==========================================
+// ✨ NONG IRIS AI CHAT + PHOTO PRODUCT SEARCH
+// ==========================================
+exports.irisAiChat = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '512MB', timeoutSeconds: 60 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const {
+        message = '',
+        imageBase64 = '',
+        imageMimeType = 'image/jpeg',
+        history = [],
+        customerName = 'คุณลูกค้า',
+        catalog = [],
+      } = req.body || {};
+
+      const cleanMsg = String(message || '').trim();
+      const rawImg = String(imageBase64 || '').trim();
+      if (!cleanMsg && !rawImg) {
+        return res.status(400).json({ ok: false, error: 'กรุณาพิมพ์ข้อความหรือแนบรูปภาพ' });
+      }
+
+      const db = getFirestore('iris-care');
+      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+
+      if (!apiKey) {
+        return res.status(200).json({ ok: false, error: 'ยังไม่ได้ตั้งค่า Gemini API Key ในระบบแอดมิน' });
+      }
+
+      const compactCatalog = (Array.isArray(catalog) ? catalog : [])
+        .slice(0, 90)
+        .map((c) => `[id:${c.id}] ${c.name} (${c.category || 'สินค้า/คอร์ส'}) ราคา ${c.price || 0} บาท`)
+        .join('\n');
+
+      const recentHistory = (Array.isArray(history) ? history : [])
+        .slice(-6)
+        .map((h) => `${h.role === 'user' ? 'ลูกค้า' : 'น้องไอริส'}: ${String(h.text || '').slice(0, 300)}`)
+        .join('\n');
+
+      const systemInstruction = `คุณคือ "น้องไอริส AI" ผู้เชี่ยวชาญด้านความงาม การดูแลผิว และผู้ช่วยส่วนตัว 24 ชม. ของ "ศูนย์ความงามไอริส เกาะสมุย (IRIS Queen Nature Samui)" ย่านเฉวง
+ข้อมูลร้านจริง:
+- เวลาทำการ: เปิด 11:00 – 21:00 น. (ปิดทุกวันอังคาร)
+- สถานที่: ศูนย์ความงามไอริส เกาะสมุย (เฉวง)
+- น้ำเสียง: สุภาพ อบอุ่น เป็นกันเอง ลงท้าย "ค่ะ" อ่านง่าย กระชับ (2–5 ประโยค)
+
+รายการสินค้าและคอร์สจริงของร้าน IRIS (ใช้ id ตรงตามนี้เท่านั้นเมื่อแนะนำ):
+${compactCatalog || '(ยังไม่มีรายการสินค้า)'}
+
+กติกาสำคัญ:
+1. หากลูกค้าส่งรูปภาพผลิตภัณฑ์/ขวดครีม/กล่องสินค้า/แคปหน้าจอมา: ให้วิเคราะห์ว่าสินค้าในรูปคืออะไร ช่วยเรื่องอะไร แล้วคัดเลือกสินค้าที่ตรงที่สุดหรือใกล้เคียงที่สุดจากรายการของร้าน IRIS 1–4 รายการ ใส่ id ลงใน matchedProductIds (หากเป็นสินค้าของ IRIS โดยตรงให้จับคู่ให้แม่นยำที่สุด!)
+2. หากลูกค้าส่งรูปปัญหาผิว (สิว ฝ้า กระ รอยดำ) หรือถามปัญหาผิว: ให้คำแนะนำการดูแลผิวอย่างปลอดภัย (ไม่ใช่การวินิจฉัยโรคทางการแพทย์) และแนะนำสินค้าหรือคอร์สที่เหมาะสมจากรายการร้าน 1–3 รายการ
+3. ห้ามแต่งราคาหรือชื่อสินค้าที่ไม่มีในรายการร้าน ถ้าไม่แน่ใจให้แนะนำให้กด "คุยกับแอดมินจริง"
+4. ตอบเป็น JSON เท่านั้น ตามโครงสร้าง:
+{
+  "reply": "ข้อความตอบลูกค้าอย่างอบอุ่น กระชับ อ่านง่าย",
+  "detectedItem": "ชื่อหรือประเภทสินค้าที่ตรวจพบจากรูป (ถ้าไม่มีรูปให้เป็นค่าว่าง \"\")",
+  "matchedProductIds": ["id1", "id2"],
+  "suggestedActions": ["shop", "booking", "admin_chat"]
+}`;
+
+      const userParts = [];
+      if (rawImg) {
+        const base64Data = rawImg.includes(',') ? rawImg.split(',')[1] : rawImg;
+        userParts.push({
+          inlineData: {
+            mimeType: imageMimeType || 'image/jpeg',
+            data: base64Data,
+          },
+        });
+      }
+
+      const userPromptText = `${recentHistory ? `บทสนทนาก่อนหน้า:\n${recentHistory}\n\n` : ''}ชื่อลูกค้า: ${customerName || 'คุณลูกค้า'}
+คำถาม/ข้อความล่าสุด: ${cleanMsg || 'ช่วยดูรูปนี้และค้นหาผลิตภัณฑ์ของร้าน IRIS ที่ตรงกันหรือใกล้เคียงให้หน่อยค่ะ'}`;
+      userParts.push({ text: userPromptText });
+
+      const { GoogleGenAI } = require('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+
+      let rawResult = null;
+      const modelsToTry = ['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.0-flash'];
+      for (const modelName of modelsToTry) {
+        try {
+          rawResult = await ai.models.generateContent({
+            model: modelName,
+            contents: [{ role: 'user', parts: userParts }],
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+            },
+          });
+          if (rawResult?.text) break;
+        } catch (mErr) {
+          console.warn(`irisAiChat ${modelName} failed:`, mErr.message);
+        }
+      }
+
+      if (!rawResult?.text) {
+        return res.status(502).json({ ok: false, error: 'น้องไอริส AI ไม่สามารถตอบกลับได้ชั่วคราว กรุณาลองใหม่อีกครั้งค่ะ' });
+      }
+
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawResult.text);
+      } catch {
+        const cleaned = rawResult.text.replace(/```json|```/g, '').trim();
+        parsed = JSON.parse(cleaned);
+      }
+
+      return res.status(200).json({
+        ok: true,
+        reply: String(parsed?.reply || 'ยินดีดูแลค่ะ มีอะไรให้น้องไอริสช่วยเพิ่มเติมไหมคะ?'),
+        detectedItem: String(parsed?.detectedItem || ''),
+        matchedProductIds: Array.isArray(parsed?.matchedProductIds) ? parsed.matchedProductIds.map(String) : [],
+        suggestedActions: Array.isArray(parsed?.suggestedActions) ? parsed.suggestedActions : ['admin_chat'],
+      });
+    } catch (err) {
+      console.error('irisAiChat error:', err);
+      return res.status(500).json({ ok: false, error: 'เกิดข้อผิดพลาดในการเชื่อมต่อน้องไอริส AI' });
+    }
+  });
