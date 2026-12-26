@@ -4667,3 +4667,112 @@ ${JSON.stringify(indexedInput)}`;
       return res.status(500).json({ ok: false, error: err.message || 'Batch translation failed' });
     }
   });
+
+// 🎫 Official Thai Government Lottery (GLO) Proxy + Firestore Cache
+exports.getThaiLottery = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '256MB', timeoutSeconds: 30 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+
+    try {
+      const q = req.method === 'POST' ? (req.body || {}) : (req.query || {});
+      const dateStr = String(q.date || '').replace(/\D/g, '').padStart(2, '0');
+      const monthStr = String(q.month || '').replace(/\D/g, '').padStart(2, '0');
+      const yearStr = String(q.year || '').replace(/\D/g, '');
+      const hasCustomDate = Boolean(q.date && q.month && q.year && yearStr.length === 4);
+      const forceRefresh = String(q.refresh || '') === '1';
+
+      const cacheKey = hasCustomDate
+        ? `thai_lottery_${yearStr}_${monthStr}_${dateStr}`
+        : 'thai_lottery_latest';
+      const ttlMs = hasCustomDate ? 30 * 24 * 60 * 60 * 1000 : 20 * 60 * 1000;
+
+      const db = getFirestore();
+      const cacheRef = db.collection('system_cache').doc(cacheKey);
+
+      if (!forceRefresh) {
+        const cached = await cacheRef.get().catch(() => null);
+        if (cached && cached.exists) {
+          const cData = cached.data();
+          if (cData?.fetchedAtMs && Date.now() - cData.fetchedAtMs < ttlMs && cData?.payload) {
+            return res.status(200).json({ ok: true, cached: true, ...cData.payload });
+          }
+        }
+      }
+
+      const gloUrl = hasCustomDate
+        ? 'https://www.glo.or.th/api/lottery/getLotteryAward'
+        : 'https://www.glo.or.th/api/lottery/getLatestLottery';
+      const gloBody = hasCustomDate
+        ? { date: dateStr, month: monthStr, year: yearStr }
+        : {};
+
+      const gloRes = await fetch(gloUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (compatible; IRISClinicSamui/1.3)',
+        },
+        body: JSON.stringify(gloBody),
+      });
+
+      const raw = await gloRes.json().catch(() => null);
+      const resp = raw?.response;
+      if (!gloRes.ok || !resp || !resp.data) {
+        return res.status(404).json({
+          ok: false,
+          error: raw?.statusMessage || 'ไม่พบข้อมูลผลสลากของงวดที่เลือก',
+        });
+      }
+
+      const normalizePrize = (key, title) => {
+        const item = resp.data?.[key];
+        const nums = Array.isArray(item?.number)
+          ? item.number.map((n) => String(n?.value || '').trim()).filter(Boolean)
+          : [];
+        return {
+          key,
+          title,
+          price: Number(item?.price || 0),
+          numbers: nums,
+        };
+      };
+
+      const payload = {
+        date: String(resp.date || ''),
+        pdfUrl: String(resp.pdf_url || ''),
+        youtubeUrl: String(resp.youtube_url || ''),
+        source: 'glo.or.th',
+        prizes: {
+          first: normalizePrize('first', 'รางวัลที่ 1'),
+          near1: normalizePrize('near1', 'รางวัลข้างเคียงรางวัลที่ 1'),
+          last3f: normalizePrize('last3f', 'เลขหน้า 3 ตัว'),
+          last3b: normalizePrize('last3b', 'เลขท้าย 3 ตัว'),
+          last2: normalizePrize('last2', 'เลขท้าย 2 ตัว'),
+          second: normalizePrize('second', 'รางวัลที่ 2'),
+          third: normalizePrize('third', 'รางวัลที่ 3'),
+          fourth: normalizePrize('fourth', 'รางวัลที่ 4'),
+          fifth: normalizePrize('fifth', 'รางวัลที่ 5'),
+        },
+      };
+
+      await cacheRef
+        .set({
+          payload,
+          fetchedAtMs: Date.now(),
+          updatedAt: new Date().toISOString(),
+        })
+        .catch(() => {});
+
+      return res.status(200).json({ ok: true, cached: false, ...payload });
+    } catch (err) {
+      console.error('getThaiLottery error:', err);
+      return res.status(502).json({ ok: false, error: 'ไม่สามารถเชื่อมต่อระบบกองสลากได้ชั่วคราว' });
+    }
+  });
