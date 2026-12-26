@@ -50,6 +50,19 @@ const STICKER_STYLES = {
   iris_thinking: { pill: 'bg-indigo-600 text-white', anim: 'iris-breathe', p1: '💭', p2: '❓' },
   iris_laugh: { pill: 'bg-amber-500 text-slate-950', anim: 'iris-bounce', p1: '😆', p2: '🎶' },
   iris_cheers: { pill: 'bg-orange-500 text-white', anim: 'iris-ring', p1: '🥂', p2: '🎊' },
+  // +12 แนวผู้ชาย (หนุ่ม IRIS)
+  iris_m_hello: { pill: 'bg-teal-700 text-white', anim: 'iris-wave', p1: '👋', p2: '✨' },
+  iris_m_thankyou: { pill: 'bg-blue-700 text-white', anim: 'iris-bow', p1: '🙏', p2: '💙' },
+  iris_m_ok: { pill: 'bg-sky-600 text-white', anim: 'iris-bounce', p1: '👍', p2: '✨' },
+  iris_m_booked: { pill: 'bg-indigo-700 text-white', anim: 'iris-bounce', p1: '📅', p2: '✅' },
+  iris_m_on_the_way: { pill: 'bg-slate-800 text-amber-300', anim: 'iris-drive', p1: '💨', p2: '🚗' },
+  iris_m_arrived: { pill: 'bg-emerald-700 text-white', anim: 'iris-bounce', p1: '📍', p2: '✌️' },
+  iris_m_paid: { pill: 'bg-emerald-600 text-white', anim: 'iris-bounce', p1: '✅', p2: '💸' },
+  iris_m_ask: { pill: 'bg-cyan-700 text-white', anim: 'iris-breathe', p1: '💬', p2: '❓' },
+  iris_m_cool: { pill: 'bg-[#090e2c] text-amber-300', anim: 'iris-float', p1: '😎', p2: '🌟' },
+  iris_m_love: { pill: 'bg-amber-500 text-slate-950', anim: 'iris-bounce', p1: '⭐', p2: '👍' },
+  iris_m_fighting: { pill: 'bg-orange-600 text-white', anim: 'iris-ring', p1: '💪', p2: '🔥' },
+  iris_m_goodnight: { pill: 'bg-indigo-950 text-amber-200', anim: 'iris-sleep', p1: '💤', p2: '🌙' },
 };
 
 const STICKER_KEYFRAMES = `

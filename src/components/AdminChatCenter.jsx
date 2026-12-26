@@ -1135,7 +1135,7 @@ export default function AdminChatCenter({
                       ? 'bg-amber-400 text-[#090e2c]'
                       : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                   }`}
-                  title="ส่งสติกเกอร์ IRIS (47 แบบ)"
+                  title="ส่งสติกเกอร์ IRIS (59 แบบ)"
                 >
                   <Smile size={18} />
                 </button>
