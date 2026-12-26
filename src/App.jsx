@@ -8411,6 +8411,11 @@ const flexMessage = {
             coupons={couponsForBroadcast}
             activeStaff={activeStaff}
             showToast={showToast}
+            onOpenCustomerProfile={(cust) => {
+              if (!cust) return;
+              setSelectedCustomer(cust);
+              setCustomerModalTab('courses');
+            }}
           />
         )}
 
