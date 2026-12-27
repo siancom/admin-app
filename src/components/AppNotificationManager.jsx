@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Bell, Send, Sparkles, Users, Crown, Smartphone, CheckCircle2, Clock, KeyRound, Gift, Package, Calendar, MapPin, Trash2, X } from 'lucide-react';
 import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, setDoc, limit } from 'firebase/firestore';
-import { sendPinAddressLineFlex } from '../utils/lineUtils';
+import { sendPinAddressLineFlex, broadcastPinAddressLineFlex } from '../utils/lineUtils';
 
 const QUICK_TEMPLATES = [
   {
@@ -46,7 +46,8 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
 
   // 📍 LINE OA Broadcast: Pin GPS Delivery Address campaign
   const [testPinPhone, setTestPinPhone] = useState('');
-  const [pinAudienceFilter, setPinAudienceFilter] = useState('samui_only'); // 'samui_only' | 'samui_or_empty' | 'all_unpinned'
+  const [pinAudienceFilter, setPinAudienceFilter] = useState('samui_only'); // 'samui_only' | 'samui_or_empty' | 'all_unpinned' | 'oa_narrowcast_south' | 'oa_broadcast_all'
+  const isOaWideMode = pinAudienceFilter === 'oa_broadcast_all' || pinAudienceFilter === 'oa_narrowcast_south';
   const [pinSending, setPinSending] = useState(false);
   const [pinProgress, setPinProgress] = useState({ sent: 0, total: 0 });
   const [confirmPinBroadcast, setConfirmPinBroadcast] = useState(false);
@@ -138,6 +139,32 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
   };
 
   const handleBroadcastPinLine = async () => {
+    if (isOaWideMode) {
+      setConfirmPinBroadcast(false);
+      setPinSending(true);
+      try {
+        const mode = pinAudienceFilter === 'oa_narrowcast_south' ? 'narrowcast_south' : 'broadcast';
+        await broadcastPinAddressLineFlex(mode);
+        showToast?.(
+          mode === 'narrowcast_south'
+            ? '🧭 ส่ง LINE Narrowcast (เพื่อนภาคใต้ รวมคนที่ยังไม่ลงทะเบียน) เรียบร้อยแล้ว!'
+            : '📢 ส่ง LINE Broadcast ถึงเพื่อน LINE OA ทั้งหมด (รวมคนที่ยังไม่ลงทะเบียน) เรียบร้อยแล้ว!',
+          'success'
+        );
+      } catch (err) {
+        const msg = String(err?.message || err);
+        showToast?.(
+          pinAudienceFilter === 'oa_narrowcast_south'
+            ? `ส่ง Narrowcast ภาคใต้ไม่สำเร็จ (${msg}) — แนะนำใช้โหมด "📢 เพื่อน LINE OA ทั้งหมด" แทนค่ะ`
+            : `ส่ง LINE Broadcast ไม่สำเร็จ: ${msg}`,
+          'error'
+        );
+      } finally {
+        setPinSending(false);
+      }
+      return;
+    }
+
     const targets = activePinTargets;
     if (targets.length === 0) {
       showToast?.('ไม่มีรายชื่อลูกค้าในกลุ่มที่เลือกที่ยังไม่ปักหมุดค่ะ 🎉', 'success');
@@ -396,30 +423,56 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
           </div>
         </div>
 
-        {/* ตัวกรองกลุ่มเป้าหมาย (เฉพาะเกาะสมุย / สมุย+ยังไม่กรอกที่อยู่ / ทั้งหมด) */}
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-black text-emerald-900 mr-1">🎯 กลุ่มเป้าหมาย:</span>
-          {[
-            { key: 'samui_only', label: `🌴 เฉพาะเกาะสมุย (${lineGpsStats.needPinSamui.length} คน)` },
-            { key: 'samui_or_empty', label: `📍 สมุย + ยังไม่มีที่อยู่ (${lineGpsStats.needPinSamuiOrEmpty.length} คน)` },
-            { key: 'all_unpinned', label: `👥 ทั้งหมดที่ยังไม่ปักหมุด (${lineGpsStats.needPin.length} คน)` },
-          ].map((opt) => (
-            <button
-              key={opt.key}
-              type="button"
-              onClick={() => {
-                setPinAudienceFilter(opt.key);
-                setConfirmPinBroadcast(false);
-              }}
-              className={`px-3 py-1.5 rounded-xl text-[11px] font-black border transition-all cursor-pointer ${
-                pinAudienceFilter === opt.key
-                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
-                  : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-50'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+        {/* ตัวกรองกลุ่มเป้าหมาย (เฉพาะเกาะสมุย / สมุย+ยังไม่กรอกที่อยู่ / สมาชิกทั้งหมด / เพื่อน LINE OA ที่ยังไม่ลงทะเบียน) */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[11px] font-black text-emerald-900 mr-1">🎯 กลุ่มเป้าหมาย:</span>
+            {[
+              { key: 'samui_only', label: `🌴 เฉพาะเกาะสมุย (${lineGpsStats.needPinSamui.length} คน)` },
+              { key: 'samui_or_empty', label: `📍 สมุย + ยังไม่มีที่อยู่ (${lineGpsStats.needPinSamuiOrEmpty.length} คน)` },
+              { key: 'all_unpinned', label: `👥 สมาชิกที่ยังไม่ปักหมุด (${lineGpsStats.needPin.length} คน)` },
+              { key: 'oa_narrowcast_south', label: '🧭 เพื่อน LINE OA ภาคใต้ (รวมยังไม่ลงทะเบียน)' },
+              { key: 'oa_broadcast_all', label: '📢 เพื่อน LINE OA ทั้งหมด (รวมยังไม่ลงทะเบียน)' },
+            ].map((opt) => {
+              const isOaOpt = opt.key === 'oa_narrowcast_south' || opt.key === 'oa_broadcast_all';
+              const active = pinAudienceFilter === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => {
+                    setPinAudienceFilter(opt.key);
+                    setConfirmPinBroadcast(false);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-black border transition-all cursor-pointer ${
+                    active
+                      ? isOaOpt
+                        ? 'bg-indigo-700 text-white border-indigo-700 shadow-2xs'
+                        : 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                      : isOaOpt
+                        ? 'bg-indigo-50/70 text-indigo-900 border-indigo-200 hover:bg-indigo-100/70'
+                        : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {isOaWideMode && (
+            <div className="rounded-2xl bg-indigo-50/80 border border-indigo-200 px-3.5 py-2.5 text-[11px] text-indigo-950 leading-relaxed">
+              {pinAudienceFilter === 'oa_narrowcast_south' ? (
+                <>
+                  <strong>🧭 โหมดเพื่อน LINE OA ภาคใต้ (Narrowcast):</strong> ส่งถึงเพื่อนใน LINE OA ที่ระบบ LINE ระบุว่าอยู่ภาคใต้ <strong>รวมคนที่ยังไม่เคยลงทะเบียนในระบบ</strong> (ต้องมีเพื่อนกลุ่มนี้ตั้งแต่ 100 คนขึ้นไปตามเงื่อนไข LINE) • การ์ดจะพาดหัว <em>"เฉพาะลูกค้าพื้นที่เกาะสมุย"</em> พร้อมปุ่มแชร์พิกัด + ลงทะเบียน และเมื่อลูกค้าลงทะเบียน ระบบจะดึงพิกัดที่ปักไว้มาผูกเข้าโปรไฟล์ให้อัตโนมัติค่ะ
+                </>
+              ) : (
+                <>
+                  <strong>📢 โหมดเพื่อน LINE OA ทั้งหมด (Broadcast):</strong> ส่งถึงเพื่อนใน LINE OA <strong>ทุกคน</strong> (รวมคนที่ยังไม่เคยลงทะเบียนในระบบ) • การ์ดจะพาดหัว <em>"เฉพาะลูกค้าพื้นที่เกาะสมุย"</em> พร้อมปุ่มแชร์พิกัดผ่าน LINE + ปุ่มลงทะเบียน หากเพื่อนที่ยังไม่ลงทะเบียนกดปักหมุด ระบบจะเก็บพิกัดรอไว้และผูกเข้าโปรไฟล์อัตโนมัติทันทีที่เขาลงทะเบียนในแอป IRIS ค่ะ
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
@@ -446,14 +499,22 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
           <div className="md:col-span-5 flex justify-end">
             <button
               type="button"
-              disabled={pinSending || activePinTargets.length === 0}
+              disabled={pinSending || (!isOaWideMode && activePinTargets.length === 0)}
               onClick={() => setConfirmPinBroadcast(true)}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#00B900] hover:bg-[#009E00] text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+              className={`w-full py-2.5 px-4 rounded-xl text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 ${
+                isOaWideMode ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-[#00B900] hover:bg-[#009E00]'
+              }`}
             >
               <Send size={14} />
-              {pinSending && pinProgress.total > 0
-                ? `กำลังส่ง ${pinProgress.sent}/${pinProgress.total} คน...`
-                : `📤 บรอดแคสกลุ่มที่เลือก (${activePinTargets.length} คน)`}
+              {pinSending
+                ? pinProgress.total > 0
+                  ? `กำลังส่ง ${pinProgress.sent}/${pinProgress.total} คน...`
+                  : 'กำลังส่ง LINE Broadcast...'
+                : pinAudienceFilter === 'oa_narrowcast_south'
+                  ? '🧭 บรอดแคสเพื่อน LINE OA ภาคใต้'
+                  : pinAudienceFilter === 'oa_broadcast_all'
+                    ? '📢 บรอดแคสเพื่อน LINE OA ทั้งหมด'
+                    : `📤 บรอดแคสกลุ่มที่เลือก (${activePinTargets.length} คน)`}
             </button>
           </div>
         </div>
@@ -461,7 +522,13 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
         {confirmPinBroadcast && (
           <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs font-bold text-amber-950">
-              ⚠️ ยืนยันส่ง LINE Flex ชวนปักหมุด GPS ให้ลูกค้ากลุ่มที่เลือกทั้งหมด <b>{activePinTargets.length} คน</b>? (จะใช้โควต้าข้อความ LINE OA {activePinTargets.length} ข้อความ)
+              {pinAudienceFilter === 'oa_broadcast_all' ? (
+                <>⚠️ ยืนยันส่ง LINE Broadcast ชวนปักหมุดเกาะสมุย ถึง <b>เพื่อนใน LINE OA ทั้งหมด (รวมคนที่ยังไม่ลงทะเบียน)</b>? จะใช้โควต้า LINE OA ตามจำนวนเพื่อนทั้งหมด</>
+              ) : pinAudienceFilter === 'oa_narrowcast_south' ? (
+                <>⚠️ ยืนยันส่ง LINE Narrowcast ชวนปักหมุดเกาะสมุย ถึง <b>เพื่อนใน LINE OA พื้นที่ภาคใต้ (รวมคนที่ยังไม่ลงทะเบียน)</b>? จะใช้โควต้าตามจำนวนเพื่อนภาคใต้</>
+              ) : (
+                <>⚠️ ยืนยันส่ง LINE Flex ชวนปักหมุด GPS ให้ลูกค้ากลุ่มที่เลือกทั้งหมด <b>{activePinTargets.length} คน</b>? (จะใช้โควต้าข้อความ LINE OA {activePinTargets.length} ข้อความ)</>
+              )}
             </p>
             <div className="flex gap-2 shrink-0">
               <button

@@ -20,95 +20,161 @@ export const sendLinePushMessage = async (lineUid, text) => {
     });
 };
 
-// 📍 LINE Flex Broadcast: Invite customer to pin GPS delivery address once (1-tap deep-link)
-export const sendPinAddressLineFlex = async (lineUid, customerName = '') => {
-    if (!lineUid || String(lineUid).includes('mock')) return false;
-    const greeting = customerName ? `สวัสดีคุณ ${customerName} ค่ะ 💚` : 'สวัสดีค่ะ 💚';
-    const flexPayload = {
-        to: lineUid,
-        messages: [{
-            type: 'flex',
-            altText: '📍 ปักหมุดที่อยู่รับส่งด่วน IRIS Clinic เกาะสมุย (ครั้งเดียวใช้ได้ตลอด)',
-            contents: {
-                type: 'bubble',
-                size: 'mega',
-                header: {
-                    type: 'box',
-                    layout: 'vertical',
-                    backgroundColor: '#009E60',
-                    paddingAll: '16px',
-                    contents: [
-                        { type: 'text', text: '📍 บริการส่งด่วน IRIS เกาะสมุย', color: '#D1FAE5', size: 'xs', weight: 'bold' },
-                        { type: 'text', text: 'ปักหมุดที่อยู่รับสินค้าล่วงหน้า', color: '#FFFFFF', size: 'lg', weight: 'bold', margin: 'xs', wrap: true }
-                    ]
-                },
-                body: {
-                    type: 'box',
-                    layout: 'vertical',
-                    spacing: 'md',
-                    paddingAll: '16px',
-                    contents: [
-                        { type: 'text', text: greeting, weight: 'bold', size: 'md', color: '#0F172A', wrap: true },
-                        {
-                            type: 'text',
-                            text: 'ตอนนี้น้องไอริสเปิดบริการ 🚗 ร้านจัดส่งเอง (นัดเวลาได้) และ 🛵 ส่งด่วน LINE MAN ภายใน 1 ชม. ในพื้นที่เกาะสมุยแล้วค่ะ!',
-                            size: 'sm',
-                            color: '#334155',
-                            wrap: true
-                        },
-                        {
-                            type: 'box',
-                            layout: 'vertical',
-                            backgroundColor: '#F0FDF4',
-                            cornerRadius: '12px',
-                            paddingAll: '12px',
-                            contents: [
-                                {
-                                    type: 'text',
-                                    text: '✨ แตะปุ่ม "📍 แชร์พิกัดผ่าน LINE ทันที" ด้านล่างเพื่อปักหมุดจากแผนที่ LINE ได้เลย ระบบจะบันทึกพิกัดเข้าที่อยู่จัดส่งของคุณให้อัตโนมัติค่ะ',
-                                    size: 'xs',
-                                    color: '#065F46',
-                                    weight: 'bold',
-                                    wrap: true
-                                }
-                            ]
-                        }
-                    ]
-                },
-                footer: {
-                    type: 'box',
-                    layout: 'vertical',
-                    spacing: 'sm',
-                    paddingAll: '14px',
-                    contents: [
-                        {
-                            type: 'button',
-                            style: 'primary',
-                            color: '#00B900',
-                            height: 'md',
-                            action: {
-                                type: 'uri',
-                                label: '📝 แก้ไขที่อยู่ / ปักหมุดในแอป IRIS',
-                                uri: 'https://liff.line.me/1657901378-jqDBnplK?openAddress=1'
-                            }
-                        }
-                    ]
-                }
+// 📍 Builder: LINE Flex Card + Native Location QuickReply for GPS Pin Campaign
+const buildPinAddressLineMessage = ({ customerName = '', isSamuiPublic = false } = {}) => {
+    const greeting = isSamuiPublic
+        ? 'สวัสดีค่ะ 💚 (เฉพาะลูกค้าพื้นที่เกาะสมุย)'
+        : customerName
+            ? `สวัสดีคุณ ${customerName} ค่ะ 💚`
+            : 'สวัสดีค่ะ 💚';
+
+    const headerBadge = isSamuiPublic
+        ? '🌴 เฉพาะลูกค้าพื้นที่เกาะสมุย • ส่งด่วน 1 ชม.'
+        : '📍 บริการส่งด่วน IRIS เกาะสมุย';
+
+    const headerTitle = isSamuiPublic
+        ? 'ปักหมุดรับส่งด่วน & สมัครสมาชิก'
+        : 'ปักหมุดที่อยู่รับสินค้าล่วงหน้า';
+
+    const bodyText = isSamuiPublic
+        ? 'ตอนนี้น้องไอริสเปิดบริการ 🚗 ร้านจัดส่งเอง และ 🛵 ส่งด่วน LINE MAN ภายใน 1 ชม. ทั่วเกาะสมุยแล้วค่ะ! หากคุณอยู่บนเกาะสมุย แตะปักหมุดเก็บไว้ล่วงหน้าได้เลย (ครั้งเดียวใช้ได้ตลอด)'
+        : 'ตอนนี้น้องไอริสเปิดบริการ 🚗 ร้านจัดส่งเอง (นัดเวลาได้) และ 🛵 ส่งด่วน LINE MAN ภายใน 1 ชม. ในพื้นที่เกาะสมุยแล้วค่ะ!';
+
+    const buttonLabel = isSamuiPublic
+        ? '📝 ลงทะเบียน / ปักหมุดในแอป IRIS'
+        : '📝 แก้ไขที่อยู่ / ปักหมุดในแอป IRIS';
+
+    return {
+        type: 'flex',
+        altText: '📍 ปักหมุดที่อยู่รับส่งด่วน IRIS Clinic เกาะสมุย (ครั้งเดียวใช้ได้ตลอด)',
+        contents: {
+            type: 'bubble',
+            size: 'mega',
+            header: {
+                type: 'box',
+                layout: 'vertical',
+                backgroundColor: '#009E60',
+                paddingAll: '16px',
+                contents: [
+                    { type: 'text', text: headerBadge, color: '#D1FAE5', size: 'xs', weight: 'bold', wrap: true },
+                    { type: 'text', text: headerTitle, color: '#FFFFFF', size: 'lg', weight: 'bold', margin: 'xs', wrap: true }
+                ]
             },
-            quickReply: {
-                items: [
+            body: {
+                type: 'box',
+                layout: 'vertical',
+                spacing: 'md',
+                paddingAll: '16px',
+                contents: [
+                    { type: 'text', text: greeting, weight: 'bold', size: 'md', color: '#0F172A', wrap: true },
                     {
-                        type: 'action',
+                        type: 'text',
+                        text: bodyText,
+                        size: 'sm',
+                        color: '#334155',
+                        wrap: true
+                    },
+                    {
+                        type: 'box',
+                        layout: 'vertical',
+                        backgroundColor: '#F0FDF4',
+                        cornerRadius: '12px',
+                        paddingAll: '12px',
+                        contents: [
+                            {
+                                type: 'text',
+                                text: '✨ แตะปุ่ม "📍 แชร์พิกัดผ่าน LINE ทันที" ด้านล่างเพื่อปักหมุดจากแผนที่ LINE ได้เลย ระบบจะบันทึกพิกัดเข้าที่อยู่จัดส่งของคุณให้อัตโนมัติค่ะ',
+                                size: 'xs',
+                                color: '#065F46',
+                                weight: 'bold',
+                                wrap: true
+                            }
+                        ]
+                    }
+                ]
+            },
+            footer: {
+                type: 'box',
+                layout: 'vertical',
+                spacing: 'sm',
+                paddingAll: '14px',
+                contents: [
+                    {
+                        type: 'button',
+                        style: 'primary',
+                        color: '#00B900',
+                        height: 'md',
                         action: {
-                            type: 'location',
-                            label: '📍 แชร์พิกัดผ่าน LINE ทันที'
+                            type: 'uri',
+                            label: buttonLabel,
+                            uri: 'https://liff.line.me/1657901378-jqDBnplK?openAddress=1'
                         }
                     }
                 ]
             }
-        }]
+        },
+        quickReply: {
+            items: [
+                {
+                    type: 'action',
+                    action: {
+                        type: 'location',
+                        label: '📍 แชร์พิกัดผ่าน LINE ทันที'
+                    }
+                }
+            ]
+        }
     };
-    await sendToProxy(flexPayload);
+};
+
+// 📍 LINE Flex Push (1-to-1): Invite registered customer to pin GPS delivery address
+export const sendPinAddressLineFlex = async (lineUid, customerName = '') => {
+    if (!lineUid || String(lineUid).includes('mock')) return false;
+    await sendToProxy({
+        to: lineUid,
+        messages: [buildPinAddressLineMessage({ customerName, isSamuiPublic: false })]
+    });
+    return true;
+};
+
+// 📢 LINE OA Broadcast / Narrowcast (reaches unregistered LINE OA friends too!)
+export const broadcastPinAddressLineFlex = async (mode = 'broadcast') => {
+    const isNarrowcastSouth = mode === 'narrowcast_south';
+    const payload = isNarrowcastSouth
+        ? {
+            _endpoint: 'narrowcast',
+            messages: [buildPinAddressLineMessage({ isSamuiPublic: true })],
+            filter: {
+                demographic: {
+                    type: 'area',
+                    oneOf: ['th_05'], // ภาคใต้ (Southern Thailand)
+                },
+            },
+            limit: { upToRemainingQuota: true },
+        }
+        : {
+            _endpoint: 'broadcast',
+            messages: [buildPinAddressLineMessage({ isSamuiPublic: true })],
+        };
+
+    const res = await fetch('https://asia-southeast1-iris-clinic-app.cloudfunctions.net/lineProxy', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${LINE_TOKEN}`,
+        },
+        body: JSON.stringify(payload),
+    });
+
+    const text = await res.text();
+    if (!res.ok) {
+        let msg = text;
+        try {
+            const parsed = JSON.parse(text);
+            msg = parsed?.message || text;
+        } catch {}
+        throw new Error(msg || `HTTP ${res.status}`);
+    }
     return true;
 };
 
