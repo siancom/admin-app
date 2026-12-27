@@ -43,7 +43,7 @@ import { QRCodeSVG } from 'qrcode.react';
 
 // --- FIREBASE IMPORTS ---
 import { signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'firebase/auth';
-import { collection, onSnapshot, addDoc, updateDoc, doc, deleteDoc, deleteField, writeBatch, query, where, getDocs, getDoc, setDoc, orderBy, serverTimestamp } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, updateDoc, doc, deleteDoc, deleteField, writeBatch, query, where, getDocs, getDoc, setDoc, orderBy, serverTimestamp, increment as firestoreIncrement } from 'firebase/firestore';
 import { ref, uploadBytesResumable, uploadBytes, getDownloadURL, deleteObject, uploadString } from 'firebase/storage';
 import { auth, db, getCol, getDocRef, storage } from './config/firebase';
 
@@ -9959,9 +9959,11 @@ const flexMessage = {
                                      e.stopPropagation();
                                      setLinemanDispatchModal({
                                        order: o,
+                                       addressRequestUrl: o.linemanInfo?.addressRequestUrl || '',
                                        trackingUrl: o.linemanInfo?.trackingUrl || '',
                                        riderName: o.linemanInfo?.riderName || '',
                                        riderPhone: o.linemanInfo?.riderPhone || '',
+                                       sendingAddrLink: false,
                                      });
                                   }}
                                   className={`px-1.5 py-0.5 rounded font-black flex items-center transition-colors shadow-sm border ${
@@ -12144,6 +12146,111 @@ const flexMessage = {
                   >
                     🛵 เปิดแอป LINE MAN Messenger เพื่อเรียกไรเดอร์
                   </a>
+
+                  {/* 📍 ส่งลิงก์ขอที่อยู่จาก LINE MAN เข้าแชตลูกค้าในแอปทันที */}
+                  <div className="rounded-2xl bg-teal-50/70 border border-teal-200/80 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-black text-teal-900">
+                        📍 ส่งลิงก์ "ขอที่อยู่" ของ LINE MAN เข้าแชตลูกค้า
+                      </label>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const clip = await navigator.clipboard?.readText?.();
+                            if (clip) setLinemanDispatchModal((p) => ({ ...p, addressRequestUrl: clip.trim() }));
+                          } catch {}
+                        }}
+                        className="text-[10px] font-black text-teal-700 bg-white border border-teal-200 px-2 py-0.5 rounded-lg hover:bg-teal-50"
+                      >
+                        📋 วางลิงก์
+                      </button>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="url"
+                        value={linemanDispatchModal.addressRequestUrl || ''}
+                        onChange={(e) => setLinemanDispatchModal((p) => ({ ...p, addressRequestUrl: e.target.value }))}
+                        placeholder="วางลิงก์ที่ได้จากปุ่ม 'ส่งลิงก์ขอที่อยู่' ใน LINE MAN"
+                        className="flex-1 min-w-0 bg-white border border-teal-200 focus:border-teal-500 rounded-xl px-2.5 py-2 text-xs outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={linemanDispatchModal.sendingAddrLink}
+                        onClick={async () => {
+                          const linkRaw = String(linemanDispatchModal.addressRequestUrl || '').trim();
+                          if (!linkRaw) {
+                            showToast('กรุณาวางลิงก์ขอที่อยู่จาก LINE MAN ก่อนกดส่งค่ะ', 'error');
+                            return;
+                          }
+                          setLinemanDispatchModal((p) => ({ ...p, sendingAddrLink: true }));
+                          try {
+                            const matchedCust = customersRaw.find((c) => {
+                              if (lOrder.customerId && String(c.id) === String(lOrder.customerId)) return true;
+                              const cPhone = String(getFuzzyKey(c, ['เบอร์โทร', 'col_3']) || c.phone || '').replace(/\D/g, '');
+                              return cleanPhoneOnly && cPhone && cPhone === cleanPhoneOnly;
+                            });
+                            const targetCustId = matchedCust?.id || lOrder.customerId || '';
+                            if (!targetCustId) {
+                              showToast('ไม่พบรหัสลูกค้าในระบบแชต กรุณาส่งลิงก์ผ่าน LINE ส่วนตัวแทนค่ะ', 'error');
+                              setLinemanDispatchModal((p) => ({ ...p, sendingAddrLink: false }));
+                              return;
+                            }
+                            const roomId = `cust_${String(targetCustId)}`;
+                            const nowIso = new Date().toISOString();
+                            const chatMsg = `🛵 จัดส่งด่วน LINE MAN สำหรับออเดอร์ #${lOrder.orderNo || lOrder.id} ค่ะ\nรบกวนแตะลิงก์ด้านล่างเพื่อปักหมุดจุดรับสินค้าให้ไรเดอร์ LINE MAN ได้เลยนะคะ 👇\n${linkRaw}`;
+
+                            await setDoc(
+                              doc(db, 'chat_rooms', roomId),
+                              {
+                                customerId: String(targetCustId),
+                                customerName: custName,
+                                customerPhone: cleanPhoneOnly || custPhone,
+                                status: 'open',
+                                lastMessage: '📍 ส่งลิงก์ปักหมุดที่อยู่ LINE MAN',
+                                lastMessageType: 'text',
+                                lastSender: 'admin',
+                                lastMessageAtIso: nowIso,
+                                unreadByAdmin: 0,
+                                unreadByCustomer: firestoreIncrement(1),
+                                updatedAt: serverTimestamp(),
+                              },
+                              { merge: true }
+                            );
+                            await addDoc(collection(db, 'chat_rooms', roomId, 'messages'), {
+                              sender: 'admin',
+                              senderName: currentUser?.name || 'แอดมิน IRIS',
+                              type: 'text',
+                              text: chatMsg,
+                              imageUrl: '',
+                              audioUrl: '',
+                              durationSec: 0,
+                              card: null,
+                              createdAt: serverTimestamp(),
+                              createdAtIso: nowIso,
+                            });
+                            await updateDoc(getDocRef('orders', lOrder.id), {
+                              shippingMethod: 'lineman',
+                              linemanInfo: {
+                                ...(lOrder.linemanInfo || {}),
+                                addressRequestUrl: linkRaw,
+                                addressRequestedAt: nowIso,
+                              },
+                              updatedAt: nowIso,
+                            });
+                            showToast('✅ ส่งลิงก์ขอปักหมุด LINE MAN เข้าแชตลูกค้าในแอปเรียบร้อยแล้ว!', 'success');
+                          } catch (err) {
+                            showToast('ส่งลิงก์ไม่สำเร็จ: ' + err.message, 'error');
+                          } finally {
+                            setLinemanDispatchModal((p) => (p ? { ...p, sendingAddrLink: false } : null));
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-black shrink-0 shadow-xs transition-colors disabled:opacity-50"
+                      >
+                        {linemanDispatchModal.sendingAddrLink ? 'กำลังส่ง...' : '💬 ส่งแชต'}
+                      </button>
+                    </div>
+                  </div>
 
                   {/* บันทึกลิงก์ติดตามไรเดอร์ให้ลูกค้า */}
                   <div className="pt-2 border-t border-gray-100 space-y-2">
