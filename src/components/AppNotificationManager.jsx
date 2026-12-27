@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { Bell, Send, Sparkles, Users, Crown, Smartphone, CheckCircle2, Clock, KeyRound, Gift, Package, Calendar } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Bell, Send, Sparkles, Users, Crown, Smartphone, CheckCircle2, Clock, KeyRound, Gift, Package, Calendar, MapPin } from 'lucide-react';
 import { addDoc, collection, doc, onSnapshot, orderBy, query, setDoc, limit } from 'firebase/firestore';
+import { sendPinAddressLineFlex } from '../utils/lineUtils';
 
 const QUICK_TEMPLATES = [
   {
@@ -32,7 +33,7 @@ const QUICK_TEMPLATES = [
   },
 ];
 
-export default function AppNotificationManager({ db, showToast }) {
+export default function AppNotificationManager({ db, showToast, customers = [] }) {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [category, setCategory] = useState('promo');
@@ -42,6 +43,86 @@ export default function AppNotificationManager({ db, showToast }) {
   const [targetTab, setTargetTab] = useState('shop');
   const [couponCode, setCouponCode] = useState('');
   const [sending, setSending] = useState(false);
+
+  // 📍 LINE OA Broadcast: Pin GPS Delivery Address campaign
+  const [testPinPhone, setTestPinPhone] = useState('');
+  const [pinSending, setPinSending] = useState(false);
+  const [pinProgress, setPinProgress] = useState({ sent: 0, total: 0 });
+  const [confirmPinBroadcast, setConfirmPinBroadcast] = useState(false);
+
+  const lineGpsStats = useMemo(() => {
+    const linked = [];
+    const needPin = [];
+    const seenUid = new Set();
+    (customers || []).forEach((c) => {
+      const uid = String(c.lineUid || c.col_35 || '').trim();
+      if (!uid || uid.includes('mock') || seenUid.has(uid)) return;
+      seenUid.add(uid);
+      const name = String(c.deliveryName || c.name || c['ชื่อ'] || c.col_1 || '').trim();
+      const phone = String(c.deliveryPhone || c.phone || c.cleanPhone || c['เบอร์โทร'] || c.col_3 || '').replace(/\D/g, '');
+      const hasGps = Boolean((c.deliveryLat != null && c.deliveryLng != null) || (c.lat != null && c.lng != null));
+      const rec = { uid, name, phone, hasGps };
+      linked.push(rec);
+      if (!hasGps) needPin.push(rec);
+    });
+    return {
+      linked,
+      needPin,
+      pinnedCount: linked.length - needPin.length,
+    };
+  }, [customers]);
+
+  const handleTestPinLine = async () => {
+    const cleanPhone = String(testPinPhone || '').replace(/\D/g, '');
+    if (!cleanPhone) {
+      showToast?.('กรุณากรอกเบอร์โทรลูกค้า (หรือเบอร์คุณเอง) ที่เชื่อม LINE แล้วเพื่อทดสอบส่งค่ะ', 'error');
+      return;
+    }
+    const found = lineGpsStats.linked.find((c) => c.phone && c.phone.endsWith(cleanPhone.slice(-9)));
+    if (!found) {
+      showToast?.('ไม่พบเบอร์นี้ในรายชื่อลูกค้าที่เชื่อม LINE OA ค่ะ', 'error');
+      return;
+    }
+    setPinSending(true);
+    try {
+      await sendPinAddressLineFlex(found.uid, found.name);
+      showToast?.(`✅ ส่งการ์ดทดสอบปักหมุดเข้า LINE ของ "${found.name || cleanPhone}" เรียบร้อยแล้ว!`, 'success');
+    } catch (err) {
+      showToast?.('ส่งทดสอบไม่สำเร็จ: ' + (err?.message || err), 'error');
+    } finally {
+      setPinSending(false);
+    }
+  };
+
+  const handleBroadcastPinLine = async () => {
+    const targets = lineGpsStats.needPin;
+    if (targets.length === 0) {
+      showToast?.('ลูกค้าที่เชื่อม LINE ทุกคนมีพิกัด GPS ครบแล้วค่ะ 🎉', 'success');
+      setConfirmPinBroadcast(false);
+      return;
+    }
+    setConfirmPinBroadcast(false);
+    setPinSending(true);
+    setPinProgress({ sent: 0, total: targets.length });
+    let okCount = 0;
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        try {
+          await sendPinAddressLineFlex(t.uid, t.name);
+          okCount += 1;
+        } catch {}
+        setPinProgress({ sent: i + 1, total: targets.length });
+        if (i < targets.length - 1) {
+          await new Promise((r) => setTimeout(r, 120));
+        }
+      }
+      showToast?.(`📍 ส่งบรอดแคสชวนปักหมุด GPS เข้า LINE สำเร็จ ${okCount}/${targets.length} คนแล้ว!`, 'success');
+    } finally {
+      setPinSending(false);
+      setPinProgress({ sent: 0, total: 0 });
+    }
+  };
 
   const [history, setHistory] = useState([]);
   const [tokenCount, setTokenCount] = useState(0);
@@ -204,6 +285,103 @@ export default function AppNotificationManager({ db, showToast }) {
           </div>
         </div>
       )}
+
+      {/* 📍 LINE OA Broadcast: ชวนลูกค้าปักหมุด GPS รับส่งด่วน */}
+      <div className="bg-gradient-to-br from-emerald-50 via-teal-50/70 to-white border border-emerald-200 rounded-3xl p-5 shadow-sm space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-[#00B900] text-white flex items-center justify-center shrink-0 shadow-sm">
+              <MapPin size={22} />
+            </div>
+            <div>
+              <h2 className="text-sm md:text-base font-black text-emerald-950 flex items-center gap-2 flex-wrap">
+                <span>บรอดแคสชวนลูกค้าปักหมุด GPS รับส่งด่วน (LINE OA)</span>
+                <span className="text-[10px] font-black bg-white border border-emerald-200 text-emerald-700 px-2 py-0.5 rounded-full">
+                  LINE Flex Card + เปิดหน้าปักหมุดอัตโนมัติ
+                </span>
+              </h2>
+              <p className="text-xs text-emerald-800/85 mt-0.5 leading-relaxed">
+                ส่งการ์ดสวยๆ เข้า LINE ให้ลูกค้าแตะ 1 ครั้งเพื่อเปิดหน้าปักหมุดพิกัด GPS และบันทึกลงฐานข้อมูลทันที (คัดกรองเฉพาะคนที่ยังไม่เคยปักหมุดเพื่อประหยัดโควต้า LINE OA)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <div className="bg-white border border-emerald-200 rounded-2xl px-3 py-1.5 text-center">
+              <div className="text-[10px] font-bold text-slate-500">เชื่อม LINE</div>
+              <div className="text-sm font-black text-slate-900">{lineGpsStats.linked.length} คน</div>
+            </div>
+            <div className="bg-white border border-emerald-200 rounded-2xl px-3 py-1.5 text-center">
+              <div className="text-[10px] font-bold text-emerald-600">มีหมุดแล้ว</div>
+              <div className="text-sm font-black text-emerald-700">{lineGpsStats.pinnedCount} คน</div>
+            </div>
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl px-3 py-1.5 text-center">
+              <div className="text-[10px] font-bold text-amber-700">ยังไม่ปักหมุด</div>
+              <div className="text-sm font-black text-amber-800">{lineGpsStats.needPin.length} คน</div>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          {/* ทดสอบส่งเข้า LINE ตัวเองก่อน */}
+          <div className="md:col-span-7 flex gap-2">
+            <input
+              type="tel"
+              value={testPinPhone}
+              onChange={(e) => setTestPinPhone(e.target.value)}
+              placeholder="กรอกเบอร์โทรคุณ (ที่เชื่อม LINE แล้ว) เพื่อทดสอบดูก่อนส่งจริง"
+              className="flex-1 min-w-0 bg-white border border-emerald-200 focus:border-[#00B900] rounded-xl px-3.5 py-2.5 text-xs outline-none"
+            />
+            <button
+              type="button"
+              disabled={pinSending}
+              onClick={handleTestPinLine}
+              className="px-4 py-2.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-black shrink-0 shadow-2xs disabled:opacity-50"
+            >
+              🧪 ทดสอบส่ง
+            </button>
+          </div>
+
+          {/* ปุ่มบรอดแคสจริง */}
+          <div className="md:col-span-5 flex justify-end">
+            <button
+              type="button"
+              disabled={pinSending || lineGpsStats.needPin.length === 0}
+              onClick={() => setConfirmPinBroadcast(true)}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#00B900] hover:bg-[#009E00] text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+            >
+              <Send size={14} />
+              {pinSending && pinProgress.total > 0
+                ? `กำลังส่ง ${pinProgress.sent}/${pinProgress.total} คน...`
+                : `📤 บรอดแคสคนที่ยังไม่ปักหมุด (${lineGpsStats.needPin.length} คน)`}
+            </button>
+          </div>
+        </div>
+
+        {confirmPinBroadcast && (
+          <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs font-bold text-amber-950">
+              ⚠️ ยืนยันส่ง LINE Flex ชวนปักหมุด GPS ให้ลูกค้าที่ยังไม่ปักหมุดทั้งหมด <b>{lineGpsStats.needPin.length} คน</b>? (จะใช้โควต้าข้อความ LINE OA {lineGpsStats.needPin.length} ข้อความ)
+            </p>
+            <div className="flex gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConfirmPinBroadcast(false)}
+                className="px-3.5 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-bold"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleBroadcastPinLine}
+                className="px-4 py-1.5 rounded-xl bg-[#00B900] hover:bg-[#009E00] text-white text-xs font-black"
+              >
+                ยืนยันส่งเลย
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Composer Form */}

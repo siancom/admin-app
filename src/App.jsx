@@ -8526,6 +8526,7 @@ const flexMessage = {
           <AppNotificationManager
             db={db}
             showToast={showToast}
+            customers={customersRaw}
           />
         )}
 

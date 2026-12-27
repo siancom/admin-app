@@ -20,6 +20,86 @@ export const sendLinePushMessage = async (lineUid, text) => {
     });
 };
 
+// 📍 LINE Flex Broadcast: Invite customer to pin GPS delivery address once (1-tap deep-link)
+export const sendPinAddressLineFlex = async (lineUid, customerName = '') => {
+    if (!lineUid || String(lineUid).includes('mock')) return false;
+    const greeting = customerName ? `สวัสดีคุณ ${customerName} ค่ะ 💚` : 'สวัสดีค่ะ 💚';
+    const flexPayload = {
+        to: lineUid,
+        messages: [{
+            type: 'flex',
+            altText: '📍 ปักหมุดที่อยู่รับส่งด่วน IRIS Clinic เกาะสมุย (ครั้งเดียวใช้ได้ตลอด)',
+            contents: {
+                type: 'bubble',
+                size: 'mega',
+                header: {
+                    type: 'box',
+                    layout: 'vertical',
+                    backgroundColor: '#009E60',
+                    paddingAll: '16px',
+                    contents: [
+                        { type: 'text', text: '📍 บริการส่งด่วน IRIS เกาะสมุย', color: '#D1FAE5', size: 'xs', weight: 'bold' },
+                        { type: 'text', text: 'ปักหมุดที่อยู่รับสินค้าล่วงหน้า', color: '#FFFFFF', size: 'lg', weight: 'bold', margin: 'xs', wrap: true }
+                    ]
+                },
+                body: {
+                    type: 'box',
+                    layout: 'vertical',
+                    spacing: 'md',
+                    paddingAll: '16px',
+                    contents: [
+                        { type: 'text', text: greeting, weight: 'bold', size: 'md', color: '#0F172A', wrap: true },
+                        {
+                            type: 'text',
+                            text: 'ตอนนี้น้องไอริสเปิดบริการ 🚗 ร้านจัดส่งเอง (นัดเวลาได้) และ 🛵 ส่งด่วน LINE MAN ภายใน 1 ชม. ในพื้นที่เกาะสมุยแล้วค่ะ!',
+                            size: 'sm',
+                            color: '#334155',
+                            wrap: true
+                        },
+                        {
+                            type: 'box',
+                            layout: 'vertical',
+                            backgroundColor: '#F0FDF4',
+                            cornerRadius: '12px',
+                            paddingAll: '12px',
+                            contents: [
+                                {
+                                    type: 'text',
+                                    text: '✨ แตะปักหมุด GPS ไว้เพียงครั้งเดียว ระบบจะบันทึกติดโปรไฟล์ให้ทันที คราวหน้าสั่งของไม่ต้องกรอกที่อยู่หรือส่งหมุดซ้ำค่ะ',
+                                    size: 'xs',
+                                    color: '#065F46',
+                                    weight: 'bold',
+                                    wrap: true
+                                }
+                            ]
+                        }
+                    ]
+                },
+                footer: {
+                    type: 'box',
+                    layout: 'vertical',
+                    paddingAll: '14px',
+                    contents: [
+                        {
+                            type: 'button',
+                            style: 'primary',
+                            color: '#00B900',
+                            height: 'md',
+                            action: {
+                                type: 'uri',
+                                label: '📍 แตะปักหมุดที่อยู่เลย (3 วินาที)',
+                                uri: 'https://iris-clinic-app.web.app/?openAddress=1'
+                            }
+                        }
+                    ]
+                }
+            }
+        }]
+    };
+    await sendToProxy(flexPayload);
+    return true;
+};
+
 // 1. Order / POS Notification (Legacy & Standard)
 export const sendOrderLineNotification = async (order, newStatus, lineUid, extraMeta = null) => {
     if (!lineUid || String(lineUid).includes('mock')) return;
