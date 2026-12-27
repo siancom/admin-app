@@ -137,7 +137,7 @@ import TreatmentJobSlipModal from './components/TreatmentJobSlipModal';
 import BookingCountdown from './components/BookingCountdown';
 import BookingSmsShareModal from './components/BookingSmsShareModal';
 import { getBookingTicketUrl, sendBookingSmsViaApi } from './utils/smsTicketUtils';
-import { sendOrderLineNotification, sendBookingLineNotification, sendPOSCheckoutNotification, sendCourseDeductionNotification, sendRewardLineNotification } from './utils/lineUtils';
+import { sendOrderLineNotification, sendBookingLineNotification, sendPOSCheckoutNotification, sendCourseDeductionNotification, sendRewardLineNotification, sendLinePushMessage } from './utils/lineUtils';
 import CustomerBedSession from './components/CustomerBedSession';
 import DailyBookingModal from './components/DailyBookingModal';
 import CreditManagementModal from './components/CreditManagementModal';
@@ -12191,46 +12191,55 @@ const flexMessage = {
                               return cleanPhoneOnly && cPhone && cPhone === cleanPhoneOnly;
                             });
                             const targetCustId = matchedCust?.id || lOrder.customerId || '';
-                            if (!targetCustId) {
-                              showToast('ไม่พบรหัสลูกค้าในระบบแชต กรุณาส่งลิงก์ผ่าน LINE ส่วนตัวแทนค่ะ', 'error');
+                            const targetLineUid = String(lOrder.lineUid || matchedCust?.lineUid || matchedCust?.col_35 || '').trim();
+                            if (!targetCustId && !targetLineUid) {
+                              showToast('ไม่พบรหัสแชตหรือ LINE ของลูกค้า กรุณาส่งลิงก์ผ่าน LINE ส่วนตัวแทนค่ะ', 'error');
                               setLinemanDispatchModal((p) => ({ ...p, sendingAddrLink: false }));
                               return;
                             }
-                            const roomId = `cust_${String(targetCustId)}`;
                             const nowIso = new Date().toISOString();
                             const extractedUrlMatch = linkRaw.match(/https?:\/\/\S+/i);
                             const cleanUrl = extractedUrlMatch ? extractedUrlMatch[0] : linkRaw;
                             const chatMsg = `🛵 จัดส่งด่วน LINE MAN สำหรับออเดอร์ #${lOrder.orderNo || lOrder.id} ค่ะ\nรบกวนแตะลิงก์ด้านล่างเพื่อปักหมุดจุดรับสินค้าให้ไรเดอร์ LINE MAN ได้เลยนะคะ 👇\n${cleanUrl}`;
 
-                            await setDoc(
-                              doc(db, 'chat_rooms', roomId),
-                              {
-                                customerId: String(targetCustId),
-                                customerName: custName,
-                                customerPhone: cleanPhoneOnly || custPhone,
-                                status: 'open',
-                                lastMessage: '📍 ส่งลิงก์ปักหมุดที่อยู่ LINE MAN',
-                                lastMessageType: 'text',
-                                lastSender: 'admin',
-                                lastMessageAtIso: nowIso,
-                                unreadByAdmin: 0,
-                                unreadByCustomer: firestoreIncrement(1),
-                                updatedAt: serverTimestamp(),
-                              },
-                              { merge: true }
-                            );
-                            await addDoc(collection(db, 'chat_rooms', roomId, 'messages'), {
-                              sender: 'admin',
-                              senderName: 'แอดมิน IRIS',
-                              type: 'text',
-                              text: chatMsg,
-                              imageUrl: '',
-                              audioUrl: '',
-                              durationSec: 0,
-                              card: null,
-                              createdAt: serverTimestamp(),
-                              createdAtIso: nowIso,
-                            });
+                            const sentChannels = [];
+                            if (targetCustId) {
+                              const roomId = `cust_${String(targetCustId)}`;
+                              await setDoc(
+                                doc(db, 'chat_rooms', roomId),
+                                {
+                                  customerId: String(targetCustId),
+                                  customerName: custName,
+                                  customerPhone: cleanPhoneOnly || custPhone,
+                                  status: 'open',
+                                  lastMessage: '📍 ส่งลิงก์ปักหมุดที่อยู่ LINE MAN',
+                                  lastMessageType: 'text',
+                                  lastSender: 'admin',
+                                  lastMessageAtIso: nowIso,
+                                  unreadByAdmin: 0,
+                                  unreadByCustomer: firestoreIncrement(1),
+                                  updatedAt: serverTimestamp(),
+                                },
+                                { merge: true }
+                              );
+                              await addDoc(collection(db, 'chat_rooms', roomId, 'messages'), {
+                                sender: 'admin',
+                                senderName: 'แอดมิน IRIS',
+                                type: 'text',
+                                text: chatMsg,
+                                imageUrl: '',
+                                audioUrl: '',
+                                durationSec: 0,
+                                card: null,
+                                createdAt: serverTimestamp(),
+                                createdAtIso: nowIso,
+                              });
+                              sentChannels.push('แชตในแอป');
+                            }
+                            if (targetLineUid && !targetLineUid.includes('mock')) {
+                              await sendLinePushMessage(targetLineUid, chatMsg);
+                              sentChannels.push('LINE ลูกค้า');
+                            }
                             await updateDoc(getDocRef('orders', lOrder.id), {
                               shippingMethod: 'lineman',
                               linemanInfo: {
@@ -12240,7 +12249,12 @@ const flexMessage = {
                               },
                               updatedAt: nowIso,
                             });
-                            showToast('✅ ส่งลิงก์ขอปักหมุด LINE MAN เข้าแชตลูกค้าในแอปเรียบร้อยแล้ว!', 'success');
+                            showToast(
+                              sentChannels.includes('LINE ลูกค้า')
+                                ? `✅ ส่งลิงก์ขอปักหมุดเข้า ${sentChannels.join(' + ')} เรียบร้อยแล้ว!`
+                                : `✅ ส่งเข้าแชตในแอปแล้ว (ลูกค้ายังไม่ได้เชื่อม LINE OA)`,
+                              'success'
+                            );
                           } catch (err) {
                             showToast('ส่งลิงก์ไม่สำเร็จ: ' + err.message, 'error');
                           } finally {
@@ -12297,11 +12311,16 @@ const flexMessage = {
                     type="button"
                     onClick={async () => {
                       try {
+                        const rawTrack = String(linemanDispatchModal.trackingUrl || '').trim();
+                        const trackMatch = rawTrack.match(/https?:\/\/\S+/i);
+                        const cleanTrackUrl = trackMatch ? trackMatch[0] : rawTrack;
+                        const rName = String(linemanDispatchModal.riderName || '').trim();
+                        const rPhone = String(linemanDispatchModal.riderPhone || '').trim();
                         const updatedLineman = {
                           ...(lOrder.linemanInfo || {}),
-                          trackingUrl: String(linemanDispatchModal.trackingUrl || '').trim(),
-                          riderName: String(linemanDispatchModal.riderName || '').trim(),
-                          riderPhone: String(linemanDispatchModal.riderPhone || '').trim(),
+                          trackingUrl: cleanTrackUrl,
+                          riderName: rName,
+                          riderPhone: rPhone,
                           dispatchedAt: new Date().toISOString(),
                         };
                         await updateDoc(getDocRef('orders', lOrder.id), {
@@ -12310,6 +12329,18 @@ const flexMessage = {
                           fulfillment: 'shipped',
                           updatedAt: new Date().toISOString(),
                         });
+                        if (cleanTrackUrl) {
+                          const matchedCust = customersRaw.find((c) => {
+                            if (lOrder.customerId && String(c.id) === String(lOrder.customerId)) return true;
+                            const cPhone = String(getFuzzyKey(c, ['เบอร์โทร', 'col_3']) || c.phone || '').replace(/\D/g, '');
+                            return cleanPhoneOnly && cPhone && cPhone === cleanPhoneOnly;
+                          });
+                          const targetLineUid = String(lOrder.lineUid || matchedCust?.lineUid || matchedCust?.col_35 || '').trim();
+                          if (targetLineUid && !targetLineUid.includes('mock')) {
+                            const trackMsg = `🛵 ไรเดอร์ LINE MAN กำลังนำส่งออเดอร์ #${lOrder.orderNo || lOrder.id} แล้วค่ะ!${rName ? `\n👤 ไรเดอร์: ${rName}${rPhone ? ` (${rPhone})` : ''}` : ''}\n📍 ติดตามตำแหน่งไรเดอร์สดได้ที่นี่:\n${cleanTrackUrl}`;
+                            await sendLinePushMessage(targetLineUid, trackMsg);
+                          }
+                        }
                         showToast('บันทึกข้อมูลจัดส่ง LINE MAN และส่งลิงก์ติดตามให้ลูกค้าแล้ว!', 'success');
                         setLinemanDispatchModal(null);
                       } catch (err) {
