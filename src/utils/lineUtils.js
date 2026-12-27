@@ -65,7 +65,7 @@ export const sendPinAddressLineFlex = async (lineUid, customerName = '') => {
                             contents: [
                                 {
                                     type: 'text',
-                                    text: '✨ แตะปักหมุด GPS ไว้เพียงครั้งเดียว ระบบจะบันทึกติดโปรไฟล์ให้ทันที คราวหน้าสั่งของไม่ต้องกรอกที่อยู่หรือส่งหมุดซ้ำค่ะ',
+                                    text: '✨ แตะปุ่ม "📍 แชร์พิกัดผ่าน LINE ทันที" ด้านล่างเพื่อปักหมุดจากแผนที่ LINE ได้เลย ระบบจะบันทึกพิกัดเข้าที่อยู่จัดส่งของคุณให้อัตโนมัติค่ะ',
                                     size: 'xs',
                                     color: '#065F46',
                                     weight: 'bold',
@@ -78,6 +78,7 @@ export const sendPinAddressLineFlex = async (lineUid, customerName = '') => {
                 footer: {
                     type: 'box',
                     layout: 'vertical',
+                    spacing: 'sm',
                     paddingAll: '14px',
                     contents: [
                         {
@@ -87,12 +88,23 @@ export const sendPinAddressLineFlex = async (lineUid, customerName = '') => {
                             height: 'md',
                             action: {
                                 type: 'uri',
-                                label: '📍 แตะปักหมุดที่อยู่เลย (3 วินาที)',
-                                uri: 'https://iris-clinic-app.web.app/?openAddress=1'
+                                label: '📝 แก้ไขที่อยู่ / ปักหมุดในแอป IRIS',
+                                uri: 'https://liff.line.me/1657901378-jqDBnplK?openAddress=1'
                             }
                         }
                     ]
                 }
+            },
+            quickReply: {
+                items: [
+                    {
+                        type: 'action',
+                        action: {
+                            type: 'location',
+                            label: '📍 แชร์พิกัดผ่าน LINE ทันที'
+                        }
+                    }
+                ]
             }
         }]
     };

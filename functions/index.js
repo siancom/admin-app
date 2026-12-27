@@ -2360,6 +2360,76 @@ exports.lineWebhook = functions.region('asia-southeast1').https.onRequest(async 
         continue;
       }
 
+      // 1.5) ลูกค้าแชร์พิกัด (location) ผ่าน LINE → บันทึกพิกัด GPS ลงที่อยู่ลูกค้าใน Firestore ทันที!
+      if (event.type === 'message' && event.message?.type === 'location' && isDirectUser) {
+        const lat = Number(Number(event.message.latitude).toFixed(6));
+        const lng = Number(Number(event.message.longitude).toFixed(6));
+        const locAddress = String(event.message.address || event.message.title || '').trim();
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          const mapsUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+          const nowIso = new Date().toISOString();
+          try {
+            let custDoc = null;
+            const q1 = await db.collection('customers').where('lineUid', '==', userId).limit(1).get();
+            if (!q1.empty) custDoc = q1.docs[0];
+            if (!custDoc) {
+              const q2 = await db.collection('customers').where('lineUserId', '==', userId).limit(1).get();
+              if (!q2.empty) custDoc = q2.docs[0];
+            }
+            if (!custDoc) {
+              const q3 = await db.collection('customers').where('col_35', '==', userId).limit(1).get();
+              if (!q3.empty) custDoc = q3.docs[0];
+            }
+
+            if (custDoc) {
+              await custDoc.ref.set(
+                {
+                  deliveryLat: lat,
+                  deliveryLng: lng,
+                  deliveryMapsUrl: mapsUrl,
+                  lat,
+                  lng,
+                  mapsUrl,
+                  ...(locAddress ? { lineSharedAddress: locAddress } : {}),
+                  gpsUpdatedVia: 'line_location_webhook',
+                  updatedAt: nowIso,
+                },
+                { merge: true }
+              );
+              const custName = String(custDoc.data()?.deliveryName || custDoc.data()?.name || custDoc.data()?.['ชื่อ'] || '').trim();
+              await sendLineWebhookMessages({
+                replyToken: event.replyToken,
+                targetId,
+                messages: [
+                  {
+                    type: 'text',
+                    text: `✅ บันทึกพิกัดรับสินค้า${custName ? `ของคุณ ${custName}` : ''}เรียบร้อยแล้วค่ะ!\n📍 พิกัด: ${lat}, ${lng}${locAddress ? `\n🏠 ${locAddress}` : ''}\n\nคราวหน้าสั่งสินค้ากับ IRIS Clinic เกาะสมุย สามารถเลือก 🚗 ร้านจัดส่งเอง หรือ 🛵 ส่งด่วน LINE MAN ได้ทันทีโดยไม่ต้องปักหมุดซ้ำค่ะ 💚`,
+                  },
+                ],
+              });
+            } else {
+              await db.collection('line_pending_locations').doc(userId).set(
+                { userId, lat, lng, mapsUrl, address: locAddress, updatedAt: nowIso },
+                { merge: true }
+              );
+              await sendLineWebhookMessages({
+                replyToken: event.replyToken,
+                targetId,
+                messages: [
+                  {
+                    type: 'text',
+                    text: `📍 ได้รับพิกัดของคุณแล้วค่ะ (${lat}, ${lng})\nรบกวนเชื่อมบัญชีสมาชิกในแอป IRIS เพื่อบันทึกพิกัดติดโปรไฟล์นะคะ 👇\nhttps://liff.line.me/1657901378-jqDBnplK?openAddress=1`,
+                  },
+                ],
+              });
+            }
+          } catch (locErr) {
+            console.error('lineWebhook location save error:', locErr?.message || locErr);
+          }
+        }
+        continue;
+      }
+
       let parsedReq = null;
       if (event.type === 'message' && event.message?.type === 'text') {
         parsedReq = parseSlotRequestFromText(event.message.text, branchList);
