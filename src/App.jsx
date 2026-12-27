@@ -12044,14 +12044,10 @@ const flexMessage = {
           const custPhone = lOrder.shippingDetails?.phone || lOrder.customerPhone || '-';
           const custAddr = lOrder.shippingAddress || lOrder.shippingDetails?.address || '-';
           const mapsLink = lm.mapsUrl || (lm.lat && lm.lng ? `https://www.google.com/maps?q=${lm.lat},${lm.lng}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(custAddr)}`);
-          const copyText = [
-            `ผู้รับ: ${custName} (${custPhone})`,
-            `ที่อยู่: ${custAddr}`,
-            lm.riderNote ? `จุดสังเกต: ${lm.riderNote}` : '',
-            lm.lat && lm.lng ? `พิกัด GPS: ${lm.lat}, ${lm.lng}` : '',
-            `แผนที่: ${mapsLink}`,
-            `ออเดอร์: #${lOrder.orderNo || lOrder.id}`,
-          ].filter(Boolean).join('\n');
+          const cleanCoords = lm.lat && lm.lng ? `${lm.lat}, ${lm.lng}` : '';
+          const cleanAddressOnly = String(lOrder.shippingDetails?.address || custAddr || '').replace(/\s+/g, ' ').trim();
+          const cleanPhoneOnly = String(custPhone || '').replace(/[^0-9]/g, '');
+          const linemanSearchText = cleanCoords || cleanAddressOnly;
 
           return (
             <div className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-in fade-in" onClick={() => setLinemanDispatchModal(null)}>
@@ -12075,7 +12071,12 @@ const flexMessage = {
                       <span>👤 {custName}</span>
                       <a href={`tel:${custPhone}`} className="font-mono text-emerald-700 underline">{custPhone}</a>
                     </div>
-                    <p className="text-gray-700 leading-snug">📍 {custAddr}</p>
+                    <p className="text-gray-700 leading-snug">📍 {cleanAddressOnly || '-'}</p>
+                    {cleanCoords && (
+                      <p className="text-[11px] font-mono font-black text-emerald-800 bg-white border border-emerald-200 rounded-lg px-2 py-1">
+                        🎯 พิกัด GPS: {cleanCoords}
+                      </p>
+                    )}
                     {lm.riderNote && (
                       <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 text-[11px] font-bold">
                         📝 จุดสังเกตไรเดอร์: {lm.riderNote}
@@ -12088,26 +12089,51 @@ const flexMessage = {
                     )}
                   </div>
 
-                  {/* ปุ่มดำเนินการ 1 คลิก */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(copyText);
-                        showToast('คัดลอกที่อยู่ + พิกัด GPS สำหรับ LINE MAN แล้ว!', 'success');
-                      }}
-                      className="py-2.5 px-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      📋 คัดลอกที่อยู่+พิกัด
-                    </button>
-                    <a
-                      href={mapsLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="py-2.5 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
-                    >
-                      🗺️ เปิด Google Maps
-                    </a>
+                  {/* ปุ่มคัดลอกแยกช่อง ให้วางลงช่องค้นหา LINE MAN ได้ตรงทันที */}
+                  <div className="space-y-1.5">
+                    <p className="text-[10.5px] font-bold text-gray-500">
+                      💡 แตะคัดลอกด้านล่างเพื่อวางลงช่อง <b>"ใส่ที่อยู่ผู้รับที่นี่"</b> ใน LINE MAN ได้ทันที (ไม่มีข้อความส่วนเกิน):
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(linemanSearchText);
+                          showToast(cleanCoords ? `คัดลอกพิกัด (${cleanCoords}) แล้ว! วางในช่องใส่ที่อยู่ผู้รับได้เลย` : 'คัดลอกที่อยู่ล้วนแล้ว! วางในช่องใส่ที่อยู่ผู้รับได้เลย', 'success');
+                        }}
+                        className="py-2.5 px-2.5 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 text-[11px] font-black flex items-center justify-center gap-1 transition-colors"
+                      >
+                        {cleanCoords ? '🎯 คัดลอกพิกัด GPS' : '📍 คัดลอกที่อยู่ล้วน'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(cleanAddressOnly);
+                          showToast('คัดลอกที่อยู่ล้วน (ไม่มีคำนำหน้า) แล้ว!', 'success');
+                        }}
+                        className="py-2.5 px-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-[11px] font-black flex items-center justify-center gap-1 transition-colors"
+                      >
+                        📋 คัดลอกที่อยู่ล้วน
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(cleanPhoneOnly || custPhone);
+                          showToast(`คัดลอกเบอร์โทร (${cleanPhoneOnly || custPhone}) แล้ว!`, 'success');
+                        }}
+                        className="py-2 px-2.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                      >
+                        📞 คัดลอกเบอร์โทร
+                      </button>
+                      <a
+                        href={mapsLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="py-2 px-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-[11px] font-bold flex items-center justify-center gap-1 transition-colors"
+                      >
+                        🗺️ ดูหมุด Maps
+                      </a>
+                    </div>
                   </div>
 
                   <a
