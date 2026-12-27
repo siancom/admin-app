@@ -5159,21 +5159,28 @@ exports.irisLotteryVoice = functions
       };
 
       const promptText = `${styleDirections[mood] || styleDirections.win}\n"${cleanText}"`;
-      const { GoogleGenAI } = require('@google/genai');
-      const ai = new GoogleGenAI({ apiKey });
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash-preview-tts',
-        contents: [{ role: 'user', parts: [{ text: promptText }] }],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: 'Aoede' },
+      const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const ttsRes = await fetch(ttsUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: promptText }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: 'Aoede' },
+              },
             },
           },
-        },
+        }),
       });
+
+      const response = await ttsRes.json().catch(() => ({}));
+      if (!ttsRes.ok) {
+        console.error('irisLotteryVoice Gemini v1beta error:', JSON.stringify(response).slice(0, 400));
+        return res.status(502).json({ ok: false, error: 'TTS model error' });
+      }
 
       const part = response?.candidates?.[0]?.content?.parts?.find((p) => p?.inlineData?.data);
       if (!part?.inlineData?.data) {
