@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Bell, Send, Sparkles, Users, Crown, Smartphone, CheckCircle2, Clock, KeyRound, Gift, Package, Calendar, MapPin } from 'lucide-react';
-import { addDoc, collection, doc, onSnapshot, orderBy, query, setDoc, limit } from 'firebase/firestore';
+import { Bell, Send, Sparkles, Users, Crown, Smartphone, CheckCircle2, Clock, KeyRound, Gift, Package, Calendar, MapPin, Trash2, X } from 'lucide-react';
+import { addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, setDoc, limit } from 'firebase/firestore';
 import { sendPinAddressLineFlex } from '../utils/lineUtils';
 
 const QUICK_TEMPLATES = [
@@ -126,9 +126,29 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
 
   const [history, setHistory] = useState([]);
   const [tokenCount, setTokenCount] = useState(0);
+  const [pushTokens, setPushTokens] = useState([]);
+  const [showDevicesModal, setShowDevicesModal] = useState(false);
   const [vapidKey, setVapidKey] = useState('');
   const [savingVapid, setSavingVapid] = useState(false);
   const [showVapidBox, setShowVapidBox] = useState(false);
+
+  const pushDeviceSummary = useMemo(() => {
+    const phones = new Set();
+    let ios = 0;
+    let android = 0;
+    let web = 0;
+    let guest = 0;
+    pushTokens.forEach((t) => {
+      const p = String(t.platform || t.os || '').toLowerCase();
+      if (p.includes('ios') || p.includes('iphone') || p.includes('ipad')) ios += 1;
+      else if (p.includes('android')) android += 1;
+      else web += 1;
+      const ph = String(t.phone || t.customerPhone || '').replace(/\D/g, '');
+      if (ph) phones.add(ph);
+      else guest += 1;
+    });
+    return { uniquePeople: phones.size, ios, android, web, guest };
+  }, [pushTokens]);
 
   useEffect(() => {
     if (!db) return undefined;
@@ -141,8 +161,12 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
     const unsubTokens = onSnapshot(
       collection(db, 'customer_push_tokens'),
       (snap) => {
-        const active = snap.docs.filter((d) => d.data()?.active !== false).length;
-        setTokenCount(active);
+        const activeDocs = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((x) => x.active !== false)
+          .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')));
+        setPushTokens(activeDocs);
+        setTokenCount(activeDocs.length);
       },
       () => {}
     );
@@ -237,10 +261,17 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
           </div>
         </div>
         <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="bg-white/10 border border-white/20 rounded-2xl px-4 py-2 text-center">
-            <div className="text-[10px] text-amber-200 font-bold">อุปกรณ์เปิดรับ Push</div>
-            <div className="text-lg font-black text-white">{tokenCount} เครื่อง</div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowDevicesModal(true)}
+            className="bg-white/10 hover:bg-white/20 border border-white/20 rounded-2xl px-4 py-2 text-center transition-all cursor-pointer active:scale-95"
+            title="แตะเพื่อดูรายชื่ออุปกรณ์และลูกค้าที่เปิดรับ Push"
+          >
+            <div className="text-[10px] text-amber-200 font-bold">อุปกรณ์เปิดรับ Push (กดดูรายชื่อ)</div>
+            <div className="text-base font-black text-white">
+              {tokenCount} เครื่อง <span className="text-xs font-bold text-emerald-300">({pushDeviceSummary.uniquePeople} คน)</span>
+            </div>
+          </button>
           <button
             type="button"
             onClick={() => setShowVapidBox((v) => !v)}
@@ -611,6 +642,117 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
           </div>
         </div>
       </div>
+      {/* 📱 Modal ดูรายชื่ออุปกรณ์ & ลูกค้าที่เปิดรับ Push */}
+      {showDevicesModal && (
+        <div
+          className="fixed inset-0 z-[120] bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+          onClick={() => setShowDevicesModal(false)}
+        >
+          <div
+            className="bg-white w-full max-w-xl rounded-3xl shadow-2xl border border-slate-200 overflow-hidden max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-gradient-to-r from-[#090e2c] to-[#16215a] p-4 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black flex items-center gap-2">
+                  <Smartphone size={17} className="text-amber-300" /> รายชื่ออุปกรณ์เปิดรับ Push ({tokenCount} เครื่อง)
+                </h3>
+                <p className="text-[11px] text-blue-200 mt-0.5">
+                  คนไม่ซ้ำ (ล็อกอินแล้ว) <b>{pushDeviceSummary.uniquePeople} คน</b> • Guest/ยังไม่ล็อกอิน <b>{pushDeviceSummary.guest} เครื่อง</b>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDevicesModal(false)}
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-50 border-b border-slate-200 grid grid-cols-4 gap-2 text-center">
+              <div className="bg-white rounded-xl p-2 border border-slate-200">
+                <div className="text-[10px] text-slate-500 font-bold">คนไม่ซ้ำ</div>
+                <div className="text-sm font-black text-emerald-700">{pushDeviceSummary.uniquePeople}</div>
+              </div>
+              <div className="bg-white rounded-xl p-2 border border-slate-200">
+                <div className="text-[10px] text-slate-500 font-bold">iPhone / iOS</div>
+                <div className="text-sm font-black text-slate-900">{pushDeviceSummary.ios}</div>
+              </div>
+              <div className="bg-white rounded-xl p-2 border border-slate-200">
+                <div className="text-[10px] text-slate-500 font-bold">Android</div>
+                <div className="text-sm font-black text-teal-700">{pushDeviceSummary.android}</div>
+              </div>
+              <div className="bg-white rounded-xl p-2 border border-slate-200">
+                <div className="text-[10px] text-slate-500 font-bold">เว็บ / LIFF</div>
+                <div className="text-sm font-black text-indigo-700">{pushDeviceSummary.web}</div>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {pushTokens.length === 0 ? (
+                <div className="text-center py-8 text-xs text-slate-400">ยังไม่มีอุปกรณ์ที่เปิดรับ Push</div>
+              ) : (
+                pushTokens.map((t) => {
+                  const ph = String(t.phone || t.customerPhone || '').replace(/\D/g, '');
+                  const matchedCust = ph
+                    ? (customers || []).find((c) => {
+                        const cp = String(c.phone || c.cleanPhone || c['เบอร์โทร'] || c.col_3 || '').replace(/\D/g, '');
+                        return cp && cp.endsWith(ph.slice(-9));
+                      })
+                    : null;
+                  const displayName =
+                    t.customerName ||
+                    t.name ||
+                    matchedCust?.name ||
+                    matchedCust?.['ชื่อ'] ||
+                    matchedCust?.col_1 ||
+                    (ph ? 'ลูกค้าสมาชิก' : 'ผู้เยี่ยมชม (Guest / เครื่องทดสอบ)');
+                  const plat = String(t.platform || t.os || 'web').toUpperCase();
+                  const dateStr = t.updatedAt || t.createdAt
+                    ? new Date(t.updatedAt || t.createdAt).toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' })
+                    : '-';
+                  return (
+                    <div
+                      key={t.id}
+                      className="rounded-2xl bg-slate-50/80 border border-slate-200/80 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-xs font-black text-slate-800 truncate">{displayName}</span>
+                          <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {plat}
+                          </span>
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+                          <span className="font-mono">{ph || 'ยังไม่ล็อกอิน'}</span>
+                          <span>•</span>
+                          <span>อัปเดต: {dateStr}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await deleteDoc(doc(db, 'customer_push_tokens', t.id));
+                            showToast?.('ลบ Token อุปกรณ์เก่าออกแล้ว', 'success');
+                          } catch (err) {
+                            showToast?.('ลบไม่สำเร็จ: ' + err.message, 'error');
+                          }
+                        }}
+                        className="p-2 rounded-xl bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 shrink-0 cursor-pointer"
+                        title="ลบ Token อุปกรณ์นี้"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
