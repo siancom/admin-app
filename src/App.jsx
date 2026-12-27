@@ -12198,7 +12198,9 @@ const flexMessage = {
                             }
                             const roomId = `cust_${String(targetCustId)}`;
                             const nowIso = new Date().toISOString();
-                            const chatMsg = `🛵 จัดส่งด่วน LINE MAN สำหรับออเดอร์ #${lOrder.orderNo || lOrder.id} ค่ะ\nรบกวนแตะลิงก์ด้านล่างเพื่อปักหมุดจุดรับสินค้าให้ไรเดอร์ LINE MAN ได้เลยนะคะ 👇\n${linkRaw}`;
+                            const extractedUrlMatch = linkRaw.match(/https?:\/\/\S+/i);
+                            const cleanUrl = extractedUrlMatch ? extractedUrlMatch[0] : linkRaw;
+                            const chatMsg = `🛵 จัดส่งด่วน LINE MAN สำหรับออเดอร์ #${lOrder.orderNo || lOrder.id} ค่ะ\nรบกวนแตะลิงก์ด้านล่างเพื่อปักหมุดจุดรับสินค้าให้ไรเดอร์ LINE MAN ได้เลยนะคะ 👇\n${cleanUrl}`;
 
                             await setDoc(
                               doc(db, 'chat_rooms', roomId),
@@ -12219,7 +12221,7 @@ const flexMessage = {
                             );
                             await addDoc(collection(db, 'chat_rooms', roomId, 'messages'), {
                               sender: 'admin',
-                              senderName: currentUser?.name || 'แอดมิน IRIS',
+                              senderName: 'แอดมิน IRIS',
                               type: 'text',
                               text: chatMsg,
                               imageUrl: '',
@@ -12233,7 +12235,7 @@ const flexMessage = {
                               shippingMethod: 'lineman',
                               linemanInfo: {
                                 ...(lOrder.linemanInfo || {}),
-                                addressRequestUrl: linkRaw,
+                                addressRequestUrl: cleanUrl,
                                 addressRequestedAt: nowIso,
                               },
                               updatedAt: nowIso,
