@@ -1122,6 +1122,7 @@ export default function App() {
   // 📮 Modal กรอกเลขพัสดุ (แทน window.prompt ที่ถูกเบราว์เซอร์บางตัวบล็อก)
   const [trackingInputModal, setTrackingInputModal] = useState(null); // { order, value }
   const [linemanDispatchModal, setLinemanDispatchModal] = useState(null); // { order, trackingUrl, riderName, riderPhone }
+  const [storeDeliveryModal, setStoreDeliveryModal] = useState(null); // { order, driverName, driverPhone, deliveryStatus }
   // แปลงสถานะ PascalCase ของ 17TRACK ("InTransit", "Not_found") → camelCase ที่ระบบใช้ ("inTransit", "notFound")
   const normTrackPhase = (s) => {
       const x = String(s || 'Pending');
@@ -9923,6 +9924,35 @@ const flexMessage = {
                                    )}
                                 </>
                              )}
+                             {(o.shippingMethod === 'store_delivery' || o.storeDeliveryInfo || o.itemType === 'product' || (Array.isArray(o.cartItems) && o.cartItems.some(c => c.type === 'product' || c.type === 'simple'))) && (
+                                <button
+                                  onClick={(e) => {
+                                     e.stopPropagation();
+                                     setStoreDeliveryModal({
+                                       order: o,
+                                       driverName: o.storeDeliveryInfo?.driverName || '',
+                                       driverPhone: o.storeDeliveryInfo?.driverPhone || '',
+                                       deliveryStatus: o.storeDeliveryInfo?.deliveryStatus || 'preparing',
+                                     });
+                                  }}
+                                  className={`px-1.5 py-0.5 rounded font-black flex items-center transition-colors shadow-sm border ${
+                                    o.shippingMethod === 'store_delivery'
+                                      ? o.storeDeliveryInfo?.deliveryStatus === 'delivered'
+                                        ? 'bg-emerald-600 text-white border-emerald-700'
+                                        : 'bg-indigo-600 text-white border-indigo-700 hover:bg-indigo-700 animate-pulse'
+                                      : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                                  }`}
+                                  title="จัดการจัดส่งโดยพนักงานร้าน (นำทาง Maps / ระบุผู้ส่ง / อัปเดตสถานะ)"
+                                >
+                                   🚗 {o.storeDeliveryInfo?.deliveryStatus === 'delivered'
+                                      ? 'ร้านส่งแล้ว'
+                                      : o.storeDeliveryInfo?.deliveryStatus === 'out_for_delivery'
+                                        ? 'กำลังไปส่ง'
+                                        : o.shippingMethod === 'store_delivery'
+                                          ? 'ร้านจัดส่งเอง!'
+                                          : 'ร้านส่งเอง'}
+                                </button>
+                             )}
                              {(o.shippingMethod === 'lineman' || o.linemanInfo || o.itemType === 'product' || (Array.isArray(o.cartItems) && o.cartItems.some(c => c.type === 'product' || c.type === 'simple'))) && (
                                 <button
                                   onClick={(e) => {
@@ -11846,6 +11876,165 @@ const flexMessage = {
           </div>
         </div>
       )}
+
+      {/* 🚗 Modal จัดส่งโดยพนักงานร้านเอง (Store Self-Delivery) */}
+      {storeDeliveryModal && (() => {
+          const sOrder = storeDeliveryModal.order;
+          const sd = sOrder.storeDeliveryInfo || {};
+          const custName = sOrder.shippingDetails?.name || sOrder.customerName || 'ลูกค้า';
+          const custPhone = sOrder.shippingDetails?.phone || sOrder.customerPhone || '-';
+          const custAddr = sOrder.shippingAddress || sOrder.shippingDetails?.address || '-';
+          const mapsLink = sd.mapsUrl || (sd.lat && sd.lng ? `https://www.google.com/maps/dir/?api=1&destination=${sd.lat},${sd.lng}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(custAddr)}`);
+          const copyText = [
+            `[จัดส่งโดยร้าน IRIS] ออเดอร์ #${sOrder.orderNo || sOrder.id}`,
+            `ผู้รับ: ${custName} (${custPhone})`,
+            `ที่อยู่: ${custAddr}`,
+            sd.timeSlot ? `ช่วงเวลาที่นัด: ${sd.timeSlot}` : '',
+            sd.note ? `จุดสังเกต: ${sd.note}` : '',
+            `แผนที่นำทาง: ${mapsLink}`,
+          ].filter(Boolean).join('\n');
+
+          return (
+            <div className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-in fade-in" onClick={() => setStoreDeliveryModal(null)}>
+              <div className="bg-white w-full max-w-md rounded-[28px] shadow-2xl flex flex-col p-5 border border-indigo-100 animate-in zoom-in-95 relative overflow-hidden max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
+                <div className="absolute top-0 left-0 w-full h-2 bg-indigo-600"></div>
+                <div className="flex items-center justify-between mb-3 pt-1">
+                  <div className="flex items-center gap-2">
+                    <div className="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center text-xl">🚗</div>
+                    <div>
+                      <h2 className="text-base font-black text-gray-900">จัดส่งโดยพนักงานร้าน (IRIS)</h2>
+                      <p className="text-[11px] text-gray-500">ออเดอร์ <b>#{sOrder.orderNo || sOrder.id}</b> • สาขา: {sd.originBranch || sOrder.branch || 'เฉวง'}</p>
+                    </div>
+                  </div>
+                  <button onClick={() => setStoreDeliveryModal(null)} className="p-2 bg-gray-100 hover:bg-gray-200 rounded-full text-gray-500"><X size={16} /></button>
+                </div>
+
+                <div className="overflow-y-auto space-y-3 pr-0.5">
+                  <div className="rounded-2xl bg-indigo-50/70 border border-indigo-200/80 p-3.5 space-y-1.5 text-xs">
+                    <div className="font-black text-indigo-950 flex items-center justify-between">
+                      <span>👤 {custName}</span>
+                      <a href={`tel:${custPhone}`} className="font-mono text-indigo-700 underline">{custPhone}</a>
+                    </div>
+                    <p className="text-gray-700 leading-snug">📍 {custAddr}</p>
+                    {sd.timeSlot && (
+                      <p className="text-indigo-800 bg-white border border-indigo-200 rounded-lg px-2 py-1 text-[11px] font-black">
+                        ⏰ ช่วงเวลาที่ลูกค้านัดรับ: {sd.timeSlot}
+                      </p>
+                    )}
+                    {sd.note && (
+                      <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 text-[11px] font-bold">
+                        📝 จุดสังเกต: {sd.note}
+                      </p>
+                    )}
+                    {sd.distanceKm != null && (
+                      <p className="text-[11px] font-bold text-indigo-700">📏 ห่างจากสาขาประมาณ {sd.distanceKm} กม.</p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(copyText);
+                        showToast('คัดลอกที่อยู่ + ลิงก์นำทางให้พนักงานส่งแล้ว!', 'success');
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      📋 คัดลอกส่งให้ผู้ส่ง
+                    </button>
+                    <a
+                      href={mapsLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                    >
+                      🗺️ เปิดนำทาง Maps
+                    </a>
+                  </div>
+
+                  <div className="pt-2 border-t border-gray-100 space-y-2">
+                    <label className="block text-[11px] font-black text-gray-700">🚦 สถานะการจัดส่งของร้าน</label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { key: 'preparing', label: '📦 เตรียมของ' },
+                        { key: 'out_for_delivery', label: '🚗 กำลังไปส่ง' },
+                        { key: 'delivered', label: '✅ ส่งสำเร็จ' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setStoreDeliveryModal((p) => ({ ...p, deliveryStatus: opt.key }))}
+                          className={`py-2 px-2 rounded-xl text-[11px] font-black border transition-all ${
+                            storeDeliveryModal.deliveryStatus === opt.key
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-indigo-50'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={storeDeliveryModal.driverName || ''}
+                        onChange={(e) => setStoreDeliveryModal((p) => ({ ...p, driverName: e.target.value }))}
+                        placeholder="ชื่อพนักงานจัดส่ง"
+                        className="w-full border border-gray-200 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs outline-none"
+                      />
+                      <input
+                        type="tel"
+                        value={storeDeliveryModal.driverPhone || ''}
+                        onChange={(e) => setStoreDeliveryModal((p) => ({ ...p, driverPhone: e.target.value }))}
+                        placeholder="เบอร์โทรพนักงานส่ง"
+                        className="w-full border border-gray-200 focus:border-indigo-500 rounded-xl px-3 py-2 text-xs outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex gap-2.5 mt-4 pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setStoreDeliveryModal(null)}
+                    className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-black"
+                  >
+                    ปิด
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const statusVal = storeDeliveryModal.deliveryStatus || 'preparing';
+                        const updatedInfo = {
+                          ...(sOrder.storeDeliveryInfo || {}),
+                          driverName: String(storeDeliveryModal.driverName || '').trim(),
+                          driverPhone: String(storeDeliveryModal.driverPhone || '').trim(),
+                          deliveryStatus: statusVal,
+                          updatedAt: new Date().toISOString(),
+                        };
+                        await updateDoc(getDocRef('orders', sOrder.id), {
+                          shippingMethod: 'store_delivery',
+                          storeDeliveryInfo: updatedInfo,
+                          fulfillment: statusVal === 'delivered' ? 'delivered' : statusVal === 'out_for_delivery' ? 'shipped' : 'preparing',
+                          updatedAt: new Date().toISOString(),
+                        });
+                        showToast('อัปเดตสถานะจัดส่งโดยร้านเรียบร้อยแล้ว!', 'success');
+                        setStoreDeliveryModal(null);
+                      } catch (err) {
+                        showToast('บันทึกไม่สำเร็จ: ' + err.message, 'error');
+                      }
+                    }}
+                    className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black shadow-sm"
+                  >
+                    ✅ บันทึกสถานะจัดส่ง
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+      })()}
 
       {/* 🛵 Modal จัดส่งด่วน LINE MAN Messenger (เกาะสมุย) */}
       {linemanDispatchModal && (() => {
