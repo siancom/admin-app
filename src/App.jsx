@@ -1121,6 +1121,7 @@ export default function App() {
   // 📦 ดึงสถานะพัสดุจาก 17TRACK → บันทึกลง order.trackingInfo (ฝั่งลูกค้าอ่านจาก Firestore โดยไม่ต้องใช้ token)
   // 📮 Modal กรอกเลขพัสดุ (แทน window.prompt ที่ถูกเบราว์เซอร์บางตัวบล็อก)
   const [trackingInputModal, setTrackingInputModal] = useState(null); // { order, value }
+  const [linemanDispatchModal, setLinemanDispatchModal] = useState(null); // { order, trackingUrl, riderName, riderPhone }
   // แปลงสถานะ PascalCase ของ 17TRACK ("InTransit", "Not_found") → camelCase ที่ระบบใช้ ("inTransit", "notFound")
   const normTrackPhase = (s) => {
       const x = String(s || 'Pending');
@@ -9922,6 +9923,27 @@ const flexMessage = {
                                    )}
                                 </>
                              )}
+                             {(o.shippingMethod === 'lineman' || o.linemanInfo || o.itemType === 'product' || (Array.isArray(o.cartItems) && o.cartItems.some(c => c.type === 'product' || c.type === 'simple'))) && (
+                                <button
+                                  onClick={(e) => {
+                                     e.stopPropagation();
+                                     setLinemanDispatchModal({
+                                       order: o,
+                                       trackingUrl: o.linemanInfo?.trackingUrl || '',
+                                       riderName: o.linemanInfo?.riderName || '',
+                                       riderPhone: o.linemanInfo?.riderPhone || '',
+                                     });
+                                  }}
+                                  className={`px-1.5 py-0.5 rounded font-black flex items-center transition-colors shadow-sm border ${
+                                    o.shippingMethod === 'lineman'
+                                      ? 'bg-[#00B900] text-white border-[#009E00] hover:bg-[#009E00] animate-pulse'
+                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                  }`}
+                                  title="เรียกไรเดอร์ LINE MAN และบันทึก/ส่งลิงก์ติดตาม"
+                                >
+                                   🛵 {o.linemanInfo?.trackingUrl ? 'LINE MAN (กำลังส่ง)' : o.shippingMethod === 'lineman' ? 'ส่งด่วน LINE MAN!' : 'ส่ง LINE MAN'}
+                                </button>
+                             )}
                              {o.itemType === 'product' && (
                                 <button
                                   onClick={(e) => {
@@ -11824,6 +11846,161 @@ const flexMessage = {
           </div>
         </div>
       )}
+
+      {/* 🛵 Modal จัดส่งด่วน LINE MAN Messenger (เกาะสมุย) */}
+      {linemanDispatchModal && (() => {
+          const lOrder = linemanDispatchModal.order;
+          const lm = lOrder.linemanInfo || {};
+          const custName = lOrder.shippingDetails?.name || lOrder.customerName || 'ลูกค้า';
+          const custPhone = lOrder.shippingDetails?.phone || lOrder.customerPhone || '-';
+          const custAddr = lOrder.shippingAddress || lOrder.shippingDetails?.address || '-';
+          const mapsLink = lm.mapsUrl || (lm.lat && lm.lng ? `https://www.google.com/maps?q=${lm.lat},${lm.lng}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(custAddr)}`);
+          const copyText = [
+            `ผู้รับ: ${custName} (${custPhone})`,
+            `ที่อยู่: ${custAddr}`,
+            lm.riderNote ? `จุดสังเกต: ${lm.riderNote}` : '',
+            lm.lat && lm.lng ? `พิกัด GPS: ${lm.lat}, ${lm.lng}` : '',
+            `แผนที่: ${mapsLink}`,
+            `ออเดอร์: #${lOrder.orderNo || lOrder.id}`,
+          ].filter(Boolean).join('\n');
+
+          return (
+            <div className="fixed inset-0 z-[105] flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-in fade-in" onClick={() => setLinemanDispatchModal(null)}>
+              <div className="bg-white w-full max-w-md rounded-[28px] shadow-2xl flex flex-col p-5 border border-emerald-100 animate-in zoom-in-95 relative overflow-hidden max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
+                <div className="absolute top-0 left-0 w-full h-2 bg-[#00B900]"></div>
+                <div className="flex items-center justify-between mb-3 pt-1">
+                  <div className="flex items-center gap-2">
+                    <div className="w-10 h-10 rounded-2xl bg-[#00B900]/15 text-[#008C00] flex items-center justify-center text-xl">🛵</div>
+                    <div>
+                      <h2 className="text-base font-black text-gray-900">ส่งด่วน LINE MAN Messenger</h2>
+                      <p className="text-[11px] text-gray-500">ออเดอร์ <b>#{lOrder.orderNo || lOrder.id}</b> • สาขาต้นทาง: {lm.originBranch || lOrder.branch || 'เฉวง'}</p>
+                    </div>
+                  </div>
+                  <button onClick={() => setLinemanDispatchModal(null)} className="p-2 bg-gray-100 hover:bg-gray-200 rounded-full text-gray-500"><X size={16} /></button>
+                </div>
+
+                <div className="overflow-y-auto space-y-3 pr-0.5">
+                  {/* ข้อมูลปลายทาง & พิกัด */}
+                  <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200/80 p-3.5 space-y-1.5 text-xs">
+                    <div className="font-black text-emerald-950 flex items-center justify-between">
+                      <span>👤 {custName}</span>
+                      <a href={`tel:${custPhone}`} className="font-mono text-emerald-700 underline">{custPhone}</a>
+                    </div>
+                    <p className="text-gray-700 leading-snug">📍 {custAddr}</p>
+                    {lm.riderNote && (
+                      <p className="text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 text-[11px] font-bold">
+                        📝 จุดสังเกตไรเดอร์: {lm.riderNote}
+                      </p>
+                    )}
+                    {lm.distanceKm != null && (
+                      <p className="text-[11px] font-bold text-emerald-700">
+                        📏 ระยะทางโดยประมาณ: {lm.distanceKm} กม. (ค่าส่งประมาณ ฿{lm.estimatedFee || '-'} • ลูกค้าจ่ายปลายทางกับไรเดอร์)
+                      </p>
+                    )}
+                  </div>
+
+                  {/* ปุ่มดำเนินการ 1 คลิก */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(copyText);
+                        showToast('คัดลอกที่อยู่ + พิกัด GPS สำหรับ LINE MAN แล้ว!', 'success');
+                      }}
+                      className="py-2.5 px-3 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      📋 คัดลอกที่อยู่+พิกัด
+                    </button>
+                    <a
+                      href={mapsLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="py-2.5 px-3 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 text-xs font-black flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      🗺️ เปิด Google Maps
+                    </a>
+                  </div>
+
+                  <a
+                    href="https://lineman.onelink.me/1N3T/messenger"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#00B900] hover:bg-[#009E00] text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                  >
+                    🛵 เปิดแอป LINE MAN Messenger เพื่อเรียกไรเดอร์
+                  </a>
+
+                  {/* บันทึกลิงก์ติดตามไรเดอร์ให้ลูกค้า */}
+                  <div className="pt-2 border-t border-gray-100 space-y-2">
+                    <label className="block text-[11px] font-black text-gray-700">
+                      🔗 วางลิงก์ติดตามไรเดอร์ LINE MAN (ส่งให้ลูกค้ากดดูสดในแอป)
+                    </label>
+                    <input
+                      type="url"
+                      value={linemanDispatchModal.trackingUrl || ''}
+                      onChange={(e) => setLinemanDispatchModal((p) => ({ ...p, trackingUrl: e.target.value }))}
+                      placeholder="https://lineman.wongnai.com/..."
+                      className="w-full border border-gray-200 focus:border-[#00B900] rounded-xl px-3 py-2 text-xs outline-none"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={linemanDispatchModal.riderName || ''}
+                        onChange={(e) => setLinemanDispatchModal((p) => ({ ...p, riderName: e.target.value }))}
+                        placeholder="ชื่อไรเดอร์ (ไม่บังคับ)"
+                        className="w-full border border-gray-200 focus:border-[#00B900] rounded-xl px-3 py-2 text-xs outline-none"
+                      />
+                      <input
+                        type="tel"
+                        value={linemanDispatchModal.riderPhone || ''}
+                        onChange={(e) => setLinemanDispatchModal((p) => ({ ...p, riderPhone: e.target.value }))}
+                        placeholder="เบอร์ไรเดอร์ (ไม่บังคับ)"
+                        className="w-full border border-gray-200 focus:border-[#00B900] rounded-xl px-3 py-2 text-xs outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex gap-2.5 mt-4 pt-3 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setLinemanDispatchModal(null)}
+                    className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-black"
+                  >
+                    ปิด
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const updatedLineman = {
+                          ...(lOrder.linemanInfo || {}),
+                          trackingUrl: String(linemanDispatchModal.trackingUrl || '').trim(),
+                          riderName: String(linemanDispatchModal.riderName || '').trim(),
+                          riderPhone: String(linemanDispatchModal.riderPhone || '').trim(),
+                          dispatchedAt: new Date().toISOString(),
+                        };
+                        await updateDoc(getDocRef('orders', lOrder.id), {
+                          shippingMethod: 'lineman',
+                          linemanInfo: updatedLineman,
+                          fulfillment: 'shipped',
+                          updatedAt: new Date().toISOString(),
+                        });
+                        showToast('บันทึกข้อมูลจัดส่ง LINE MAN และส่งลิงก์ติดตามให้ลูกค้าแล้ว!', 'success');
+                        setLinemanDispatchModal(null);
+                      } catch (err) {
+                        showToast('บันทึกไม่สำเร็จ: ' + err.message, 'error');
+                      }
+                    }}
+                    className="flex-1 py-2.5 bg-[#00B900] hover:bg-[#009E00] text-white rounded-xl text-xs font-black shadow-sm"
+                  >
+                    ✅ บันทึก &amp; แชร์ลิงก์ติดตามให้ลูกค้า
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+      })()}
 
       {/* 📮 Modal กรอกเลขพัสดุ (แทน window.prompt ที่เบราว์เซอร์ in-app บล็อก) */}
       {trackingInputModal && (() => {
