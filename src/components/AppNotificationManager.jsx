@@ -46,13 +46,43 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
 
   // 📍 LINE OA Broadcast: Pin GPS Delivery Address campaign
   const [testPinPhone, setTestPinPhone] = useState('');
+  const [pinAudienceFilter, setPinAudienceFilter] = useState('samui_only'); // 'samui_only' | 'samui_or_empty' | 'all_unpinned'
   const [pinSending, setPinSending] = useState(false);
   const [pinProgress, setPinProgress] = useState({ sent: 0, total: 0 });
   const [confirmPinBroadcast, setConfirmPinBroadcast] = useState(false);
 
+  const isSamuiAddressText = (c) => {
+    const joined = [
+      c.address,
+      c['ที่อยู่'],
+      c.col_4,
+      c.addressNo,
+      c.subDistrict,
+      c.district,
+      c.province,
+      c.zipcode,
+      c.defaultBranch,
+      c.branch,
+      c['สาขา'],
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    const hasAddressText = Boolean(
+      String(c.address || c['ที่อยู่'] || c.col_4 || c.district || c.province || c.zipcode || '').trim()
+    );
+    const samuiMatch =
+      /สมุย|samui|84140|84310|84320|84330|บ่อผุด|มะเร็ต|แม่น้ำ|อ่างทอง|ลิปะน้อย|ตลิ่งงาม|หน้าเมือง|เฉวง|หน้าทอน|ละไม|เชิงมน|บางรักษ์|ปลาแหลม/i.test(
+        joined
+      );
+    return { isSamui: samuiMatch, hasAddressText };
+  };
+
   const lineGpsStats = useMemo(() => {
     const linked = [];
-    const needPin = [];
+    const needPinAll = [];
+    const needPinSamui = [];
+    const needPinSamuiOrEmpty = [];
     const seenUid = new Set();
     (customers || []).forEach((c) => {
       const uid = String(c.lineUid || c.col_35 || '').trim();
@@ -61,16 +91,29 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
       const name = String(c.deliveryName || c.name || c['ชื่อ'] || c.col_1 || '').trim();
       const phone = String(c.deliveryPhone || c.phone || c.cleanPhone || c['เบอร์โทร'] || c.col_3 || '').replace(/\D/g, '');
       const hasGps = Boolean((c.deliveryLat != null && c.deliveryLng != null) || (c.lat != null && c.lng != null));
-      const rec = { uid, name, phone, hasGps };
+      const { isSamui, hasAddressText } = isSamuiAddressText(c);
+      const rec = { uid, name, phone, hasGps, isSamui, hasAddressText };
       linked.push(rec);
-      if (!hasGps) needPin.push(rec);
+      if (!hasGps) {
+        needPinAll.push(rec);
+        if (isSamui) needPinSamui.push(rec);
+        if (isSamui || !hasAddressText) needPinSamuiOrEmpty.push(rec);
+      }
     });
     return {
       linked,
-      needPin,
-      pinnedCount: linked.length - needPin.length,
+      needPin: needPinAll,
+      needPinSamui,
+      needPinSamuiOrEmpty,
+      pinnedCount: linked.length - needPinAll.length,
     };
   }, [customers]);
+
+  const activePinTargets = useMemo(() => {
+    if (pinAudienceFilter === 'samui_only') return lineGpsStats.needPinSamui;
+    if (pinAudienceFilter === 'samui_or_empty') return lineGpsStats.needPinSamuiOrEmpty;
+    return lineGpsStats.needPin;
+  }, [pinAudienceFilter, lineGpsStats]);
 
   const handleTestPinLine = async () => {
     const cleanPhone = String(testPinPhone || '').replace(/\D/g, '');
@@ -95,9 +138,9 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
   };
 
   const handleBroadcastPinLine = async () => {
-    const targets = lineGpsStats.needPin;
+    const targets = activePinTargets;
     if (targets.length === 0) {
-      showToast?.('ลูกค้าที่เชื่อม LINE ทุกคนมีพิกัด GPS ครบแล้วค่ะ 🎉', 'success');
+      showToast?.('ไม่มีรายชื่อลูกค้าในกลุ่มที่เลือกที่ยังไม่ปักหมุดค่ะ 🎉', 'success');
       setConfirmPinBroadcast(false);
       return;
     }
@@ -353,6 +396,32 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
           </div>
         </div>
 
+        {/* ตัวกรองกลุ่มเป้าหมาย (เฉพาะเกาะสมุย / สมุย+ยังไม่กรอกที่อยู่ / ทั้งหมด) */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-black text-emerald-900 mr-1">🎯 กลุ่มเป้าหมาย:</span>
+          {[
+            { key: 'samui_only', label: `🌴 เฉพาะเกาะสมุย (${lineGpsStats.needPinSamui.length} คน)` },
+            { key: 'samui_or_empty', label: `📍 สมุย + ยังไม่มีที่อยู่ (${lineGpsStats.needPinSamuiOrEmpty.length} คน)` },
+            { key: 'all_unpinned', label: `👥 ทั้งหมดที่ยังไม่ปักหมุด (${lineGpsStats.needPin.length} คน)` },
+          ].map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => {
+                setPinAudienceFilter(opt.key);
+                setConfirmPinBroadcast(false);
+              }}
+              className={`px-3 py-1.5 rounded-xl text-[11px] font-black border transition-all cursor-pointer ${
+                pinAudienceFilter === opt.key
+                  ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                  : 'bg-white text-emerald-900 border-emerald-200 hover:bg-emerald-50'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
           {/* ทดสอบส่งเข้า LINE ตัวเองก่อน */}
           <div className="md:col-span-7 flex gap-2">
@@ -377,14 +446,14 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
           <div className="md:col-span-5 flex justify-end">
             <button
               type="button"
-              disabled={pinSending || lineGpsStats.needPin.length === 0}
+              disabled={pinSending || activePinTargets.length === 0}
               onClick={() => setConfirmPinBroadcast(true)}
               className="w-full py-2.5 px-4 rounded-xl bg-[#00B900] hover:bg-[#009E00] text-white text-xs font-black flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
             >
               <Send size={14} />
               {pinSending && pinProgress.total > 0
                 ? `กำลังส่ง ${pinProgress.sent}/${pinProgress.total} คน...`
-                : `📤 บรอดแคสคนที่ยังไม่ปักหมุด (${lineGpsStats.needPin.length} คน)`}
+                : `📤 บรอดแคสกลุ่มที่เลือก (${activePinTargets.length} คน)`}
             </button>
           </div>
         </div>
@@ -392,7 +461,7 @@ export default function AppNotificationManager({ db, showToast, customers = [] }
         {confirmPinBroadcast && (
           <div className="rounded-2xl bg-amber-50 border border-amber-300 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs font-bold text-amber-950">
-              ⚠️ ยืนยันส่ง LINE Flex ชวนปักหมุด GPS ให้ลูกค้าที่ยังไม่ปักหมุดทั้งหมด <b>{lineGpsStats.needPin.length} คน</b>? (จะใช้โควต้าข้อความ LINE OA {lineGpsStats.needPin.length} ข้อความ)
+              ⚠️ ยืนยันส่ง LINE Flex ชวนปักหมุด GPS ให้ลูกค้ากลุ่มที่เลือกทั้งหมด <b>{activePinTargets.length} คน</b>? (จะใช้โควต้าข้อความ LINE OA {activePinTargets.length} ข้อความ)
             </p>
             <div className="flex gap-2 shrink-0">
               <button
