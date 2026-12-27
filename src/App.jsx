@@ -12009,20 +12009,84 @@ const flexMessage = {
                     onClick={async () => {
                       try {
                         const statusVal = storeDeliveryModal.deliveryStatus || 'preparing';
+                        const dName = String(storeDeliveryModal.driverName || '').trim();
+                        const dPhone = String(storeDeliveryModal.driverPhone || '').trim();
+                        const nowIso = new Date().toISOString();
                         const updatedInfo = {
                           ...(sOrder.storeDeliveryInfo || {}),
-                          driverName: String(storeDeliveryModal.driverName || '').trim(),
-                          driverPhone: String(storeDeliveryModal.driverPhone || '').trim(),
+                          driverName: dName,
+                          driverPhone: dPhone,
                           deliveryStatus: statusVal,
-                          updatedAt: new Date().toISOString(),
+                          updatedAt: nowIso,
                         };
                         await updateDoc(getDocRef('orders', sOrder.id), {
                           shippingMethod: 'store_delivery',
                           storeDeliveryInfo: updatedInfo,
                           fulfillment: statusVal === 'delivered' ? 'delivered' : statusVal === 'out_for_delivery' ? 'shipped' : 'preparing',
-                          updatedAt: new Date().toISOString(),
+                          updatedAt: nowIso,
                         });
-                        showToast('อัปเดตสถานะจัดส่งโดยร้านเรียบร้อยแล้ว!', 'success');
+
+                        // Notify customer via In-App Chat + LINE OA
+                        const cleanPhoneS = String(custPhone || '').replace(/\D/g, '');
+                        const matchedCustS = customersRaw.find((c) => {
+                          if (sOrder.customerId && String(c.id) === String(sOrder.customerId)) return true;
+                          const cPhone = String(getFuzzyKey(c, ['เบอร์โทร', 'col_3']) || c.phone || '').replace(/\D/g, '');
+                          return cleanPhoneS && cPhone && cPhone === cleanPhoneS;
+                        });
+                        const targetCustIdS = matchedCustS?.id || sOrder.customerId || '';
+                        const targetLineUidS = String(sOrder.lineUid || matchedCustS?.lineUid || matchedCustS?.col_35 || '').trim();
+                        const statusMsg =
+                          statusVal === 'delivered'
+                            ? `✅ ออเดอร์ #${sOrder.orderNo || sOrder.id} จัดส่งโดยพนักงานร้าน IRIS ถึงมือคุณเรียบร้อยแล้วค่ะ ขอบคุณที่ไว้วางใจ IRIS Clinic เกาะสมุยนะคะ 💖`
+                            : statusVal === 'out_for_delivery'
+                              ? `🚗 พนักงานร้าน IRIS กำลังออกเดินทางนำส่งออเดอร์ #${sOrder.orderNo || sOrder.id} ถึงคุณแล้วค่ะ!${dName ? `\n👤 ผู้จัดส่ง: ${dName}${dPhone ? ` (${dPhone})` : ''}` : dPhone ? `\n📞 โทรผู้จัดส่ง: ${dPhone}` : ''}`
+                              : `📦 ร้าน IRIS กำลังเตรียมสินค้าออเดอร์ #${sOrder.orderNo || sOrder.id} เพื่อจัดส่งโดยพนักงานร้านให้คุณแล้วค่ะ${sd.timeSlot ? `\n⏰ ช่วงเวลานัดรับ: ${sd.timeSlot}` : ''}`;
+
+                        const sentCh = [];
+                        if (targetCustIdS) {
+                          const roomIdS = `cust_${String(targetCustIdS)}`;
+                          await setDoc(
+                            doc(db, 'chat_rooms', roomIdS),
+                            {
+                              customerId: String(targetCustIdS),
+                              customerName: custName,
+                              customerPhone: cleanPhoneS || custPhone,
+                              status: 'open',
+                              lastMessage: statusMsg.slice(0, 120),
+                              lastMessageType: 'text',
+                              lastSender: 'admin',
+                              lastMessageAtIso: nowIso,
+                              unreadByAdmin: 0,
+                              unreadByCustomer: firestoreIncrement(1),
+                              updatedAt: serverTimestamp(),
+                            },
+                            { merge: true }
+                          );
+                          await addDoc(collection(db, 'chat_rooms', roomIdS, 'messages'), {
+                            sender: 'admin',
+                            senderName: 'แอดมิน IRIS',
+                            type: 'text',
+                            text: statusMsg,
+                            imageUrl: '',
+                            audioUrl: '',
+                            durationSec: 0,
+                            card: null,
+                            createdAt: serverTimestamp(),
+                            createdAtIso: nowIso,
+                          });
+                          sentCh.push('แชตในแอป');
+                        }
+                        if (targetLineUidS && !targetLineUidS.includes('mock')) {
+                          await sendLinePushMessage(targetLineUidS, statusMsg);
+                          sentCh.push('LINE ลูกค้า');
+                        }
+
+                        showToast(
+                          sentCh.length > 0
+                            ? `✅ อัปเดตสถานะและแจ้งเตือนทาง ${sentCh.join(' + ')} แล้ว!`
+                            : 'อัปเดตสถานะจัดส่งโดยร้านเรียบร้อยแล้ว!',
+                          'success'
+                        );
                         setStoreDeliveryModal(null);
                       } catch (err) {
                         showToast('บันทึกไม่สำเร็จ: ' + err.message, 'error');
@@ -12316,32 +12380,78 @@ const flexMessage = {
                         const cleanTrackUrl = trackMatch ? trackMatch[0] : rawTrack;
                         const rName = String(linemanDispatchModal.riderName || '').trim();
                         const rPhone = String(linemanDispatchModal.riderPhone || '').trim();
+                        const nowIso = new Date().toISOString();
                         const updatedLineman = {
                           ...(lOrder.linemanInfo || {}),
                           trackingUrl: cleanTrackUrl,
                           riderName: rName,
                           riderPhone: rPhone,
-                          dispatchedAt: new Date().toISOString(),
+                          dispatchedAt: nowIso,
                         };
                         await updateDoc(getDocRef('orders', lOrder.id), {
                           shippingMethod: 'lineman',
                           linemanInfo: updatedLineman,
                           fulfillment: 'shipped',
-                          updatedAt: new Date().toISOString(),
+                          updatedAt: nowIso,
                         });
-                        if (cleanTrackUrl) {
-                          const matchedCust = customersRaw.find((c) => {
-                            if (lOrder.customerId && String(c.id) === String(lOrder.customerId)) return true;
-                            const cPhone = String(getFuzzyKey(c, ['เบอร์โทร', 'col_3']) || c.phone || '').replace(/\D/g, '');
-                            return cleanPhoneOnly && cPhone && cPhone === cleanPhoneOnly;
+
+                        // Always notify customer via In-App Chat + LINE OA (even without tracking URL!)
+                        const matchedCust = customersRaw.find((c) => {
+                          if (lOrder.customerId && String(c.id) === String(lOrder.customerId)) return true;
+                          const cPhone = String(getFuzzyKey(c, ['เบอร์โทร', 'col_3']) || c.phone || '').replace(/\D/g, '');
+                          return cleanPhoneOnly && cPhone && cPhone === cleanPhoneOnly;
+                        });
+                        const targetCustId = matchedCust?.id || lOrder.customerId || '';
+                        const targetLineUid = String(lOrder.lineUid || matchedCust?.lineUid || matchedCust?.col_35 || '').trim();
+                        const trackMsg = cleanTrackUrl
+                          ? `🛵 ไรเดอร์ LINE MAN กำลังนำส่งออเดอร์ #${lOrder.orderNo || lOrder.id} แล้วค่ะ!${rName ? `\n👤 ไรเดอร์: ${rName}${rPhone ? ` (${rPhone})` : ''}` : rPhone ? `\n📞 เบอร์ไรเดอร์: ${rPhone}` : ''}\n📍 ติดตามตำแหน่งไรเดอร์สดได้ที่นี่:\n${cleanTrackUrl}`
+                          : `🛵 ร้าน IRIS เรียกไรเดอร์ LINE MAN นำส่งออเดอร์ #${lOrder.orderNo || lOrder.id} ให้คุณแล้วค่ะ!${rName ? `\n👤 ไรเดอร์: ${rName}${rPhone ? ` (${rPhone})` : ''}` : rPhone ? `\n📞 เบอร์ไรเดอร์: ${rPhone}` : ''}\nกำลังดำเนินการจัดส่งถึงคุณภายในประมาณ 1 ชม. นะคะ`;
+
+                        const sentCh = [];
+                        if (targetCustId) {
+                          const roomId = `cust_${String(targetCustId)}`;
+                          await setDoc(
+                            doc(db, 'chat_rooms', roomId),
+                            {
+                              customerId: String(targetCustId),
+                              customerName: custName,
+                              customerPhone: cleanPhoneOnly || custPhone,
+                              status: 'open',
+                              lastMessage: trackMsg.slice(0, 120),
+                              lastMessageType: 'text',
+                              lastSender: 'admin',
+                              lastMessageAtIso: nowIso,
+                              unreadByAdmin: 0,
+                              unreadByCustomer: firestoreIncrement(1),
+                              updatedAt: serverTimestamp(),
+                            },
+                            { merge: true }
+                          );
+                          await addDoc(collection(db, 'chat_rooms', roomId, 'messages'), {
+                            sender: 'admin',
+                            senderName: 'แอดมิน IRIS',
+                            type: 'text',
+                            text: trackMsg,
+                            imageUrl: '',
+                            audioUrl: '',
+                            durationSec: 0,
+                            card: null,
+                            createdAt: serverTimestamp(),
+                            createdAtIso: nowIso,
                           });
-                          const targetLineUid = String(lOrder.lineUid || matchedCust?.lineUid || matchedCust?.col_35 || '').trim();
-                          if (targetLineUid && !targetLineUid.includes('mock')) {
-                            const trackMsg = `🛵 ไรเดอร์ LINE MAN กำลังนำส่งออเดอร์ #${lOrder.orderNo || lOrder.id} แล้วค่ะ!${rName ? `\n👤 ไรเดอร์: ${rName}${rPhone ? ` (${rPhone})` : ''}` : ''}\n📍 ติดตามตำแหน่งไรเดอร์สดได้ที่นี่:\n${cleanTrackUrl}`;
-                            await sendLinePushMessage(targetLineUid, trackMsg);
-                          }
+                          sentCh.push('แชตในแอป');
                         }
-                        showToast('บันทึกข้อมูลจัดส่ง LINE MAN และส่งลิงก์ติดตามให้ลูกค้าแล้ว!', 'success');
+                        if (targetLineUid && !targetLineUid.includes('mock')) {
+                          await sendLinePushMessage(targetLineUid, trackMsg);
+                          sentCh.push('LINE ลูกค้า');
+                        }
+
+                        showToast(
+                          sentCh.length > 0
+                            ? `✅ บันทึกและแจ้งเตือนลูกค้าทาง ${sentCh.join(' + ')} แล้ว!`
+                            : 'บันทึกข้อมูลจัดส่ง LINE MAN เรียบร้อยแล้ว!',
+                          'success'
+                        );
                         setLinemanDispatchModal(null);
                       } catch (err) {
                         showToast('บันทึกไม่สำเร็จ: ' + err.message, 'error');
