@@ -5094,3 +5094,114 @@ exports.aiScanProductLabel = functions
       return res.status(500).json({ ok: false, error: 'เกิดข้อผิดพลาดในการสแกนฉลากสินค้า' });
     }
   });
+
+// ==================== LIFELIKE THAI AI VOICE TTS FOR LOTTERY (GEMINI 2.5 FLASH TTS) ====================
+const _lotteryVoiceCache = new Map();
+
+function wrapPcm16ToWav(pcmBuffer, sampleRate = 24000, numChannels = 1, bitsPerSample = 16) {
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const dataSize = pcmBuffer.length;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(dataSize, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+exports.irisLotteryVoice = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '512MB', timeoutSeconds: 30 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const { text = '', mood = 'win' } = req.body || {};
+      const cleanText = String(text || '').trim().slice(0, 260);
+      if (!cleanText) return res.status(400).json({ ok: false, error: 'Missing text' });
+
+      const cacheKey = `${mood}:${cleanText}`;
+      if (_lotteryVoiceCache.has(cacheKey)) {
+        const cached = _lotteryVoiceCache.get(cacheKey);
+        return res.status(200).json({ ok: true, audioBase64: cached.audioBase64, mimeType: cached.mimeType, cached: true });
+      }
+
+      const db = getFirestore('iris-care');
+      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(200).json({ ok: false, error: 'Missing Gemini API key' });
+      }
+
+      const styleDirections = {
+        mega: 'Speak in Thai as an overjoyed, super excited Thai woman who just witnessed a 6-million-baht lottery jackpot! Start with a genuine ecstatic happy scream/gasp, energetic laughter, sparkling joy, and natural expressive Thai intonation (never robotic):',
+        big: 'Speak in Thai as a thrilled, super happy Thai woman celebrating a big lottery win! Sound genuinely excited, joyful, lively, and natural like a close friend cheering loudly:',
+        win: 'Speak in Thai as a cheerful, bright, warm Thai woman congratulating a friend who just won the lottery! Sound genuinely happy, lively, and expressive:',
+        nearmiss: 'Speak in Thai as a playful, warm, empathetic Thai woman who is amazed at how close the lottery number was! Sound gently disappointed for a split second then encouraging, smiling, and supportive:',
+        miss: 'Speak in Thai as a gentle, warm, kind Thai woman comforting and cheering up a friend with a smile and positive energy:',
+      };
+
+      const promptText = `${styleDirections[mood] || styleDirections.win}\n"${cleanText}"`;
+      const { GoogleGenAI } = require('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash-preview-tts',
+        contents: [{ role: 'user', parts: [{ text: promptText }] }],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: 'Aoede' },
+            },
+          },
+        },
+      });
+
+      const part = response?.candidates?.[0]?.content?.parts?.find((p) => p?.inlineData?.data);
+      if (!part?.inlineData?.data) {
+        return res.status(502).json({ ok: false, error: 'No audio returned from TTS' });
+      }
+
+      const rawMime = String(part.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000');
+      let outBase64 = part.inlineData.data;
+      let outMime = rawMime;
+
+      if (/pcm|L16/i.test(rawMime)) {
+        const rateMatch = rawMime.match(/rate=(\d+)/i);
+        const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+        const pcmBuf = Buffer.from(part.inlineData.data, 'base64');
+        const wavBuf = wrapPcm16ToWav(pcmBuf, sampleRate, 1, 16);
+        outBase64 = wavBuf.toString('base64');
+        outMime = 'audio/wav';
+      }
+
+      if (_lotteryVoiceCache.size > 40) {
+        const firstKey = _lotteryVoiceCache.keys().next().value;
+        _lotteryVoiceCache.delete(firstKey);
+      }
+      _lotteryVoiceCache.set(cacheKey, { audioBase64: outBase64, mimeType: outMime });
+
+      return res.status(200).json({ ok: true, audioBase64: outBase64, mimeType: outMime });
+    } catch (err) {
+      console.error('irisLotteryVoice error:', err?.message || err);
+      return res.status(500).json({ ok: false, error: 'Voice synthesis temporarily unavailable' });
+    }
+  });
