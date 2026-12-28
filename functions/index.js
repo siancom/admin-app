@@ -5282,3 +5282,176 @@ exports.irisLotteryVoice = functions
       return res.status(500).json({ ok: false, error: 'Voice synthesis temporarily unavailable' });
     }
   });
+
+// ==================== AI FACIAL MOLE FORTUNE & PHYSIOGNOMY (โหงวเฮ้งไฝบนใบหน้าด้วย AI) ====================
+exports.irisMoleFortuneAI = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '512MB', timeoutSeconds: 45 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+    if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+
+    try {
+      const {
+        imageBase64 = '',
+        imageMimeType = 'image/jpeg',
+        gender = 'female',
+        spotLabel = '',
+        zone = '',
+        moleTypeLabel = '',
+        question = '',
+      } = req.body || {};
+
+      const rawImg = String(imageBase64 || '').trim();
+      const hasImage = rawImg.length > 50;
+      const genderThai = gender === 'male' ? 'ผู้ชาย' : 'ผู้หญิง';
+
+      if (!hasImage && !spotLabel) {
+        return res.status(400).json({ ok: false, error: 'กรุณาแนบรูปใบหน้าหรือเลือกตำแหน่งไฝที่ต้องการให้ AI ทำนายค่ะ' });
+      }
+
+      const db = getFirestore('iris-care');
+      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return res.status(200).json({ ok: false, error: 'ยังไม่ได้ตั้งค่า Gemini API Key ในระบบแอดมิน' });
+      }
+
+      const prompt = hasImage
+        ? `คุณคือซินแสโหงวเฮ้งและผู้เชี่ยวชาญด้านความงามประจำ IRIS Clinic เกาะสมุย (น้ำเสียงอบอุ่น สุภาพ เป็นกันเอง และให้กำลังใจ)
+จงวิเคราะห์ภาพใบหน้าของลูกค้า (${genderThai})${question ? ` โดยลูกค้าถาม/เน้นเรื่อง: "${question}"` : ''}
+1. ตรวจดูว่าในภาพมีใบหน้าคนจริงหรือไม่ (หากไม่ใช่ใบหน้าคน ให้ตอบ isFaceDetected: false พร้อมข้อความสุภาพแนะนำให้ถ่ายหน้าตรงแสงสว่าง)
+2. สังเกตตำแหน่งไฝ / ขี้แมลงวัน ที่มองเห็นได้ชัดเจนบนใบหน้า (สูงสุด 5 จุดที่เด่นที่สุด; หากผิวหน้าเนียนไม่ค่อยมีไฝเด่น ให้ชื่นชมโหงวเฮ้งผิวหน้าและระบุ detectedMoles เป็น [] พร้อมทำนายโหงวเฮ้งภาพรวมแทน)
+3. วิเคราะห์แต่ละจุดตามตำราโหงวเฮ้งไทย-จีน ระบุว่าจุดไหนเป็น "ไฝมงคล" (auspicious: true, แนะนำเก็บไว้เสริมดวง) หรือ "จุดควรระวัง" (auspicious: false, แนะนำจี้ไฝเปิดโหงวเฮ้ง)
+4. เขียนคำทำนายภาษาไทยที่อ่านสนุก แม่นยำเชิงบวก ครอบคลุม การงาน การเงิน ความรัก/เสน่ห์ เคล็ดลับเสริมดวง และคำแนะนำจาก IRIS Clinic เกาะสมุย (ห้ามวินิจฉัยโรคทางการแพทย์เด็ดขาด เป็นการดูโหงวเฮ้งเพื่อความเพลิดเพลินและดูแลความงามเท่านั้น)
+
+ตอบเป็น JSON เท่านั้น:
+{
+  "isFaceDetected": true,
+  "headline": "หัวข้อสรุปสั้นๆ ดึงดูดใจ",
+  "overallScore": 88,
+  "overallSummary": "สรุปโหงวเฮ้งภาพรวมของใบหน้าและไฝที่พบ 2-3 ประโยค",
+  "detectedMoles": [
+    {
+      "position": "ชื่อตำแหน่ง เช่น แก้มขวา / ใต้ตาซ้าย / เหนือริมฝีปาก",
+      "appearance": "ลักษณะที่เห็น เช่น ขี้แมลงวันเล็กสีน้ำตาลเข้ม",
+      "auspicious": true,
+      "badge": "ฉายาไฝสั้นๆ เช่น ไฝเสน่ห์เมตตา",
+      "meaning": "คำทำนายของไฝจุดนี้ 1-2 ประโยค",
+      "recommendation": "เก็บไว้เสริมดวง หรือ แนะนำจี้เปิดโหงวเฮ้ง"
+    }
+  ],
+  "work": "คำทำนายด้านการงาน",
+  "money": "คำทำนายด้านการเงินและโชคลาภ",
+  "love": "คำทำนายด้านความรักและเสน่ห์",
+  "luckyTip": "เคล็ดลับเสริมโหงวเฮ้งและความงามประจำตัว 1-2 ประโยค",
+  "clinicAdvice": "คำแนะนำการดูแลผิว/จี้ไฝเปิดโหงวเฮ้งจาก IRIS Clinic เกาะสมุย",
+  "recommendRemoval": false
+}`
+        : `คุณคือซินแสโหงวเฮ้งและผู้เชี่ยวชาญด้านความงามประจำ IRIS Clinic เกาะสมุย (น้ำเสียงอบอุ่น สุภาพ เป็นกันเอง)
+จงทำนายไฝบนใบหน้าแบบเจาะลึกให้ลูกค้า (${genderThai}):
+- ตำแหน่งไฝ: ${spotLabel} (โซน ${zone || 'ใบหน้า'})
+- ลักษณะไฝ: ${moleTypeLabel || 'ไฝปกติ'}
+${question ? `- คำถามเพิ่มเติมจากลูกค้า: "${question}"` : ''}
+
+ตอบเป็น JSON ภาษาไทยเท่านั้น (ใช้โหงวเฮ้งไทย-จีนอย่างละเมียดละไม ให้กำลังใจ และเชื่อมโยงคำแนะนำการดูแลความงาม/จี้ไฝเปิดโหงวเฮ้งของ IRIS Clinic อย่างเป็นธรรมชาติ):
+{
+  "isFaceDetected": true,
+  "headline": "หัวข้อคำทำนายสั้นๆ โดดเด่น",
+  "overallScore": 88,
+  "overallSummary": "คำทำนายภาพรวมแบบเจาะลึก 2-3 ประโยค",
+  "detectedMoles": [
+    {
+      "position": "${spotLabel}",
+      "appearance": "${moleTypeLabel || 'ไฝปกติ'}",
+      "auspicious": true,
+      "badge": "ฉายาไฝสั้นๆ",
+      "meaning": "ความหมายเจาะลึกของไฝตำแหน่งนี้",
+      "recommendation": "เก็บไว้เสริมดวง หรือ แนะนำจี้เปิดโหงวเฮ้ง"
+    }
+  ],
+  "work": "คำทำนายการงาน",
+  "money": "คำทำนายการเงินและโชคลาภ",
+  "love": "คำทำนายความรักและเสน่ห์",
+  "luckyTip": "เคล็ดลับเสริมดวงและออร่าความงาม",
+  "clinicAdvice": "คำแนะนำจาก IRIS Clinic เกาะสมุย",
+  "recommendRemoval": false
+}`;
+
+      const { GoogleGenAI } = require('@google/genai');
+      const ai = new GoogleGenAI({ apiKey });
+
+      const parts = [];
+      if (hasImage) {
+        const base64Data = rawImg.includes(',') ? rawImg.split(',')[1] : rawImg;
+        parts.push({ inlineData: { mimeType: imageMimeType || 'image/jpeg', data: base64Data } });
+      }
+      parts.push({ text: prompt });
+
+      let rawResult = null;
+      const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+      for (const modelName of modelsToTry) {
+        try {
+          rawResult = await ai.models.generateContent({
+            model: modelName,
+            contents: [{ role: 'user', parts }],
+            config: { responseMimeType: 'application/json' },
+          });
+          if (rawResult?.text) break;
+        } catch (mErr) {
+          console.warn(`irisMoleFortuneAI ${modelName} failed:`, mErr.message);
+        }
+      }
+
+      if (!rawResult?.text) {
+        return res.status(502).json({ ok: false, error: 'AI ไม่สามารถวิเคราะห์ภาพได้ชั่วคราว กรุณาลองใหม่อีกครั้งค่ะ' });
+      }
+
+      let parsed = null;
+      try {
+        parsed = JSON.parse(rawResult.text);
+      } catch {
+        parsed = JSON.parse(rawResult.text.replace(/```json|```/g, '').trim());
+      }
+
+      const detectedMoles = Array.isArray(parsed?.detectedMoles)
+        ? parsed.detectedMoles.slice(0, 6).map((m) => ({
+            position: String(m?.position || '').trim(),
+            appearance: String(m?.appearance || '').trim(),
+            auspicious: m?.auspicious !== false,
+            badge: String(m?.badge || '').trim(),
+            meaning: String(m?.meaning || '').trim(),
+            recommendation: String(m?.recommendation || '').trim(),
+          }))
+        : [];
+
+      const scoreNum = Number(parsed?.overallScore);
+      const safeScore = Number.isFinite(scoreNum) ? Math.max(40, Math.min(99, Math.round(scoreNum))) : 86;
+
+      return res.status(200).json({
+        ok: true,
+        data: {
+          isFaceDetected: parsed?.isFaceDetected !== false,
+          headline: String(parsed?.headline || '✨ ผลวิเคราะห์โหงวเฮ้งไฝด้วย AI').trim(),
+          overallScore: safeScore,
+          overallSummary: String(parsed?.overallSummary || '').trim(),
+          detectedMoles,
+          work: String(parsed?.work || '').trim(),
+          money: String(parsed?.money || '').trim(),
+          love: String(parsed?.love || '').trim(),
+          luckyTip: String(parsed?.luckyTip || '').trim(),
+          clinicAdvice: String(parsed?.clinicAdvice || '').trim(),
+          recommendRemoval: Boolean(parsed?.recommendRemoval || detectedMoles.some((m) => !m.auspicious)),
+        },
+      });
+    } catch (err) {
+      console.error('irisMoleFortuneAI error:', err?.message || err);
+      return res.status(500).json({ ok: false, error: 'เกิดข้อผิดพลาดในการวิเคราะห์ไฝด้วย AI กรุณาลองใหม่อีกครั้งค่ะ' });
+    }
+  });
