@@ -273,6 +273,7 @@ export default function DailySalesBannerChart({
   const [previewModalDate, setPreviewModalDate] = useState(null);
   const [viewOrdersModalDate, setViewOrdersModalDate] = useState(null);
   const [showEodReportModal, setShowEodReportModal] = useState(false);
+  const [showPendingCodModal, setShowPendingCodModal] = useState(false);
   const [showGrossProfitModal, setShowGrossProfitModal] = useState(false);
   const [showMonthlyEodPrint, setShowMonthlyEodPrint] = useState(false);
   const [previewReceiptImage, setPreviewReceiptImage] = useState(null);
@@ -645,6 +646,121 @@ export default function DailySalesBannerChart({
       return db.localeCompare(da);
     });
   }, [dailySales, selectedBranch, currentMonthPrefix]);
+
+  // 📦 รายการค้างชำระ / COD ประจำเดือน (สำหรับกดดูรายละเอียดจากการ์ด ค้างชำระ / COD)
+  const monthlyPendingCodItems = useMemo(() => {
+    const orderById = new Map();
+    const ordersByIso = {};
+    (orders || []).forEach(o => {
+      if (o?.id) orderById.set(String(o.id), o);
+      if (selectedBranch && selectedBranch !== 'ทั้งหมด') {
+        const oBranch = normalizeBranchName(o.branch || 'เฉวง');
+        const sBranch = normalizeBranchName(selectedBranch);
+        if (oBranch !== sBranch) return;
+      }
+      const dIso = extractIsoDate(o.date) || extractIsoDate(o.createdAt);
+      if (dIso && dIso.startsWith(currentMonthPrefix)) {
+        if (!ordersByIso[dIso]) ordersByIso[dIso] = [];
+        ordersByIso[dIso].push(o);
+      }
+    });
+
+    const items = [];
+    const seenKeys = new Set();
+
+    monthlyEods.forEach(eod => {
+      const dateIso = extractIsoDate(eod.date) || extractIsoDate(eod.createdAt) || '';
+      if (!dateIso || dateIso > todayIso) return;
+      const eodCodSales = parseNumber(eod.codSales || 0);
+      const rawPendingList = Array.isArray(eod.pendingDetails) ? eod.pendingDetails : [];
+      const nonShopeePending = rawPendingList.filter(p => {
+        const ch = String(p?.channel || p?.paymentMethod || '').toLowerCase();
+        return !ch.includes('shopee');
+      });
+
+      let addedForDay = 0;
+
+      if (nonShopeePending.length > 0) {
+        nonShopeePending.forEach((p, idx) => {
+          const amt = parseNumber(p?.amount || 0);
+          if (amt <= 0) return;
+          const liveOrder = p?.id ? orderById.get(String(p.id)) : null;
+          const key = p?.id ? `id:${p.id}` : `eod:${dateIso}:${idx}:${amt}:${p?.customer || ''}`;
+          if (seenKeys.has(key)) return;
+          seenKeys.add(key);
+          addedForDay += amt;
+          items.push({
+            key,
+            dateIso,
+            dateLabel: eod.date || dateIso,
+            time: p?.time || '-',
+            customer: p?.customer || liveOrder?.customerName || liveOrder?.deliveryName || 'ลูกค้าทั่วไป',
+            items: p?.items || liveOrder?.courseName || liveOrder?.itemName || '-',
+            channel: p?.channel || liveOrder?.paymentMethod || 'ค้างชำระ / COD',
+            amount: amt,
+            liveStatus: liveOrder?.status || '',
+            trackingNo: liveOrder?.trackingNo || '',
+            orderNo: liveOrder?.orderNo || '',
+          });
+        });
+      }
+
+      // Fallback: ถ้าใบส่งยอดเก่ามี codSales > 0 แต่ไม่ได้เก็บ pendingDetails ไว้ ให้ดึงจากบิลของวันนั้น
+      if (addedForDay === 0 && eodCodSales > 0) {
+        const dayOrders = (ordersByIso[dateIso] || []).filter(o => {
+          if (o.isCancelled || o.isRefunded) return false;
+          if (isShopeeOrder(o)) return false;
+          const pCod = getOrderPendingCodAmount(o);
+          const bCod = parsePaymentBreakdown(o).cod;
+          return pCod > 0 || bCod > 0;
+        });
+
+        dayOrders.forEach((o, idx) => {
+          const amt = getOrderPendingCodAmount(o) || parsePaymentBreakdown(o).cod || 0;
+          if (amt <= 0) return;
+          const key = o?.id ? `id:${o.id}` : `ord:${dateIso}:${idx}:${amt}`;
+          if (seenKeys.has(key)) return;
+          seenKeys.add(key);
+          addedForDay += amt;
+          const itemNames = Array.isArray(o.cartItems) && o.cartItems.length > 0
+            ? o.cartItems.map(it => `${it.name || 'สินค้า'} x${it.qty || 1}`).join(', ')
+            : (o.courseName || o.itemName || '-');
+          items.push({
+            key,
+            dateIso,
+            dateLabel: eod.date || dateIso,
+            time: o.time || (o.createdAt && String(o.createdAt).includes('T') ? String(o.createdAt).split('T')[1]?.slice(0, 5) : '-'),
+            customer: o.customerName || o.deliveryName || o.customerPhone || 'ลูกค้าทั่วไป',
+            items: itemNames,
+            channel: o.paymentMethod || 'ค้างชำระ / COD',
+            amount: amt,
+            liveStatus: o.status || '',
+            trackingNo: o.trackingNo || '',
+            orderNo: o.orderNo || '',
+          });
+        });
+
+        // ถ้าในวันนั้นยังหายอดรายบิลไม่เจอ ให้แสดงเป็นรายการสรุปประจำวันพร้อมปุ่มเปิดดูใบ A4
+        if (addedForDay === 0) {
+          items.push({
+            key: `summary:${dateIso}:${eodCodSales}`,
+            dateIso,
+            dateLabel: eod.date || dateIso,
+            time: '-',
+            customer: `สรุปยอดค้างชำระ/COD ประจำวันที่ ${eod.date || dateIso}`,
+            items: 'แตะ "ดูใบ A4" หรือ "ดูบิลวันนั้น" เพื่อตรวจสอบรายการบิล',
+            channel: 'ใบส่งยอด EOD',
+            amount: eodCodSales,
+            liveStatus: eod.status || 'ส่งยอดแล้ว',
+            trackingNo: '',
+            orderNo: '',
+          });
+        }
+      }
+    });
+
+    return items.sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+  }, [monthlyEods, orders, selectedBranch, currentMonthPrefix, todayIso]);
 
   // ค่าใช้จ่ายในร้านทั้งหมดประจำเดือน (เฉพาะรายการที่จ่ายแล้ว)
   const monthlyExpenses = useMemo(() => {
@@ -1584,13 +1700,25 @@ export default function DailySalesBannerChart({
                       ออนไลน์ ฿{mtdEodBreakdown.online.toLocaleString()} • บัตร ฿{mtdEodBreakdown.credit.toLocaleString()}
                     </span>
                   </div>
-                  <div className="bg-slate-900/70 p-3 rounded-xl border border-amber-500/25">
-                    <span className="text-[10px] font-bold text-amber-300 block">📦 ค้างชำระ / COD</span>
-                    <span className="text-base sm:text-lg font-black text-amber-200 block mt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowPendingCodModal(true)}
+                    className="text-left bg-slate-900/70 hover:bg-amber-950/40 p-3 rounded-xl border border-amber-500/25 hover:border-amber-400/70 transition-all cursor-pointer group active:scale-[0.99]"
+                    title="คลิกเพื่อดูรายการบิลค้างชำระ / COD ทั้งหมดในเดือนนี้"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold text-amber-300">📦 ค้างชำระ / COD</span>
+                      <span className="text-[9px] font-bold text-amber-400/90 group-hover:text-amber-200 flex items-center gap-0.5">
+                        ดูรายการ <ChevronRight size={10} className="group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </div>
+                    <span className="text-base sm:text-lg font-black text-amber-200 group-hover:text-white block mt-0.5">
                       ฿{mtdEodBreakdown.cod.toLocaleString()}
                     </span>
-                    <span className="text-[10px] text-slate-400 block mt-0.5">ไม่รวมในยอดนำฝาก</span>
-                  </div>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      ไม่รวมในยอดนำฝาก ({monthlyPendingCodItems.length} รายการ)
+                    </span>
+                  </button>
                 </div>
               </div>
 
@@ -1711,6 +1839,136 @@ export default function DailySalesBannerChart({
                 type="button"
                 onClick={() => setShowEodReportModal(false)}
                 className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                ปิดหน้าต่าง
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 📦 รายการค้างชำระ / COD ประจำเดือน (Pending / COD Details Modal) 📦 */}
+      {showPendingCodModal && (
+        <div
+          className="fixed inset-0 z-[220] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+          onClick={() => setShowPendingCodModal(false)}
+        >
+          <div
+            className="bg-slate-900 border border-amber-500/30 rounded-3xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden text-white"
+            onClick={e => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between gap-3 bg-slate-900/95">
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-amber-200 flex items-center gap-2">
+                  📦 รายการค้างชำระ / COD ประจำเดือน
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  เดือน {currentMonthNameThai} {currentYearThai} • สาขา: <span className="text-amber-300 font-bold">{selectedBranch}</span> • รวม <strong className="text-white">฿{mtdEodBreakdown.cod.toLocaleString()}</strong> ({monthlyPendingCodItems.length} รายการ)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPendingCodModal(false)}
+                className="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5 custom-scrollbar">
+              {monthlyPendingCodItems.length === 0 ? (
+                <div className="py-12 text-center text-slate-400 text-sm font-bold">
+                  ไม่มีรายการค้างชำระ / COD ในเดือนนี้ 🎉
+                </div>
+              ) : (
+                monthlyPendingCodItems.map((item) => {
+                  const statusStr = String(item.liveStatus || '').trim();
+                  const isPaidStatus = statusStr === 'ชำระเงินแล้ว' || statusStr === 'สำเร็จ' || statusStr === 'สำเร็จ (ชำระแล้ว)' || statusStr === 'อนุมัติแล้ว' || statusStr === 'จัดส่งแล้ว';
+                  return (
+                    <div
+                      key={item.key}
+                      className="bg-slate-800/60 hover:bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[11px] font-black text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-lg">
+                            {item.dateLabel}{item.time && item.time !== '-' ? ` • ${item.time}` : ''}
+                          </span>
+                          <span className="text-xs sm:text-sm font-bold text-white truncate">
+                            {item.customer}
+                          </span>
+                          {item.orderNo && (
+                            <span className="text-[10px] font-mono text-slate-400">#{item.orderNo}</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed break-words">
+                          {item.items}
+                        </p>
+                        <div className="flex items-center gap-2 flex-wrap text-[10px]">
+                          <span className="px-2 py-0.5 rounded-full bg-slate-900/80 text-slate-300 border border-slate-700 font-bold">
+                            {item.channel}
+                          </span>
+                          {statusStr && (
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-bold border ${
+                                isPaidStatus
+                                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              }`}
+                            >
+                              สถานะล่าสุด: {statusStr}
+                            </span>
+                          )}
+                          {item.trackingNo && (
+                            <span className="text-cyan-300 font-mono">พัสดุ: {item.trackingNo}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-700/60">
+                        <span className="text-base sm:text-lg font-black text-amber-300">
+                          ฿{item.amount.toLocaleString()}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowPendingCodModal(false);
+                              setViewOrdersModalDate(item.dateIso);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/30 text-[10px] font-bold cursor-pointer"
+                          >
+                            ดูบิลวันนั้น
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowPendingCodModal(false);
+                              setPreviewModalDate(item.dateIso);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 text-teal-200 border border-teal-500/30 text-[10px] font-bold cursor-pointer"
+                          >
+                            ดูใบ A4
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 border-t border-slate-800 bg-slate-900/95 flex items-center justify-between gap-3">
+              <span className="text-xs text-slate-400">
+                รวมยอดค้างชำระ / COD: <strong className="text-amber-300">฿{mtdEodBreakdown.cod.toLocaleString()}</strong>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPendingCodModal(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold cursor-pointer"
               >
                 ปิดหน้าต่าง
               </button>
