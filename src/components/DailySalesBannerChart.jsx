@@ -305,6 +305,7 @@ export default function DailySalesBannerChart({
     mtdEodTotal,
     mtdEodDaysCount,
     mtdDepositTotal,
+    mtdEodBreakdown = { cashSales: 0, cashRemitted: 0, cashDiff: 0, transfer: 0, online: 0, credit: 0, cod: 0, latestFloatCash: 0 },
     mtdDaysCount, 
     peakDay 
   } = useMemo(() => {
@@ -508,10 +509,20 @@ export default function DailySalesBannerChart({
     mtdPosSum = mtdInStorePosSum + mtdShopeeSum;
     mtdPosOrdersCount = mtdInStorePosOrdersCount + mtdShopeeOrdersCount;
 
-    // 2. ยอดสะสมจากการส่งยอด (ใบส่งยอดประจำวัน EOD)
+    // 2. ยอดสะสมจากการส่งยอด (ใบส่งยอดประจำวัน EOD — ปรับให้ตรงมาตรฐานใหม่: ส่งเงินสดเต็มจำนวน + คงเงินทอนตั้งต้นเท่าเดิมทุกวัน)
     let mtdEodSum = 0;
     let mtdEodDaysCount = 0;
     let mtdDepositSum = 0;
+    let mtdEodCashSales = 0;
+    let mtdEodCashRemitted = 0;
+    let mtdEodCashDiff = 0;
+    let mtdEodTransfer = 0;
+    let mtdEodOnline = 0;
+    let mtdEodCredit = 0;
+    let mtdEodCod = 0;
+    let latestFloatCash = 0;
+    let latestFloatDate = '';
+
     dailySales.forEach(ds => {
       if (selectedBranch && selectedBranch !== 'ทั้งหมด') {
         const dsBranch = normalizeBranchName(ds.branch || 'เฉวง');
@@ -520,17 +531,40 @@ export default function DailySalesBannerChart({
       }
       const dateIso = extractIsoDate(ds.date) || extractIsoDate(ds.createdAt);
       if (dateIso && dateIso.startsWith(currentMonthPrefix) && dateIso <= todayIso) {
+        const cashSales = parseNumber(ds.cashSales || ds.totalCash || 0);
+        const transferSales = parseNumber(ds.transferSales || ds.totalTransfer || 0);
+        const onlineSales = parseNumber(ds.onlineSales || 0);
+        const creditSales = parseNumber(ds.creditSales || 0);
         const rawCod = parseNumber(ds.codSales || 0);
-        const sumPaidChannels = parseNumber(ds.cashSales) + parseNumber(ds.transferSales) + parseNumber(ds.onlineSales || 0);
-        const rawTotal = parseNumber(ds.totalSales);
-        const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
         const manualTransfer = parseNumber(ds.manualTransfer || 0);
         const diff = parseNumber(ds.difference || 0);
+        const floatCash = parseNumber(ds.floatCash || 0);
+
+        const sumPaidChannels = cashSales + transferSales + onlineSales + creditSales;
+        const rawTotal = parseNumber(ds.totalSales);
+        const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
         const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
         const dayEod = Math.max(0, baseSales + diff);
+
+        // มาตรฐานแบบใหม่: เงินทอนตั้งต้นต้องเหลือเท่าเดิมทุกวัน -> เงินสดที่ส่งจริง = ขายเงินสด + ส่วนต่างเงินสด
+        const dayCashRemitted = Math.max(0, cashSales + diff);
+        const dayStandardDeposit = dayCashRemitted + transferSales + onlineSales + creditSales;
+
         mtdEodSum += dayEod;
-        mtdDepositSum += parseNumber(ds.totalDeposit || 0);
-        if (dayEod > 0) mtdEodDaysCount++;
+        mtdDepositSum += dayStandardDeposit > 0 ? dayStandardDeposit : parseNumber(ds.totalDeposit || 0);
+        mtdEodCashSales += cashSales;
+        mtdEodCashRemitted += dayCashRemitted;
+        mtdEodCashDiff += diff;
+        mtdEodTransfer += transferSales;
+        mtdEodOnline += onlineSales;
+        mtdEodCredit += creditSales;
+        mtdEodCod += rawCod;
+
+        if (floatCash > 0 && (!latestFloatDate || dateIso >= latestFloatDate)) {
+          latestFloatDate = dateIso;
+          latestFloatCash = floatCash;
+        }
+        if (dayEod > 0 || dayStandardDeposit > 0) mtdEodDaysCount++;
       }
     });
 
@@ -574,6 +608,16 @@ export default function DailySalesBannerChart({
       mtdEodTotal: mtdEodSum,
       mtdEodDaysCount,
       mtdDepositTotal: mtdDepositSum,
+      mtdEodBreakdown: {
+        cashSales: mtdEodCashSales,
+        cashRemitted: mtdEodCashRemitted,
+        cashDiff: mtdEodCashDiff,
+        transfer: mtdEodTransfer,
+        online: mtdEodOnline,
+        credit: mtdEodCredit,
+        cod: mtdEodCod,
+        latestFloatCash,
+      },
       mtdDaysCount: mtdCombinedCount > 0 ? mtdCombinedCount : 1,
       peakDay: peak
     };
@@ -1482,7 +1526,9 @@ export default function DailySalesBannerChart({
                 <div className="bg-slate-800/70 p-3.5 rounded-2xl border border-emerald-500/20">
                   <span className="text-[11px] font-bold text-emerald-300 block mb-1">ยอดนำฝากจริง (Deposit)</span>
                   <span className="text-xl sm:text-2xl font-black text-emerald-300">฿{mtdDepositTotal.toLocaleString()}</span>
-                  <span className="text-[10px] text-slate-400 block mt-1">เงินสด + โอนเข้าบัญชีร้าน</span>
+                  <span className="text-[10px] text-slate-400 block mt-1">
+                    ส่งสดเต็ม + โอน/ออนไลน์{mtdEodBreakdown.latestFloatCash > 0 ? ` • เงินทอนคงเดิม ฿${mtdEodBreakdown.latestFloatCash.toLocaleString()}` : ' • เงินทอนคงเดิม'}
+                  </span>
                 </div>
                 <div className="bg-slate-800/70 p-3.5 rounded-2xl border border-cyan-500/20">
                   <span className="text-[11px] font-bold text-cyan-300 block mb-1">ยอดบิลขาย POS หน้าร้าน</span>
@@ -1497,6 +1543,54 @@ export default function DailySalesBannerChart({
                   <span className="text-[10px] text-slate-400 block mt-1">
                     {Math.abs(inStoreDiff) === 0 ? '✓ ยอดตรงกันสมบูรณ์' : inStoreDiff > 0 ? 'POS มากกว่าส่งยอด' : 'ส่งยอดมากกว่า POS'}
                   </span>
+                </div>
+              </div>
+
+              {/* แยกยอดที่ส่งตามประเภทการชำระเงิน (มาตรฐานใหม่: เงินทอนคงเหลือเท่าเดิมทุกวัน) */}
+              <div className="bg-slate-800/50 rounded-2xl border border-slate-700/80 p-3.5 sm:p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-200">
+                    💳 ยอดส่งแยกตามประเภทการชำระเงิน
+                  </span>
+                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                    มาตรฐานใหม่: ส่งเงินสดเต็มจำนวน • เงินทอนคงเหลือเท่าเดิมทุกวัน
+                    {mtdEodBreakdown.latestFloatCash > 0 ? ` (฿${mtdEodBreakdown.latestFloatCash.toLocaleString()})` : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="bg-slate-900/70 p-3 rounded-xl border border-emerald-500/25">
+                    <span className="text-[10px] font-bold text-emerald-300 block">💵 เงินสดที่ส่งจริง</span>
+                    <span className="text-base sm:text-lg font-black text-white block mt-0.5">
+                      ฿{mtdEodBreakdown.cashRemitted.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      ขายสด ฿{mtdEodBreakdown.cashSales.toLocaleString()}
+                      {mtdEodBreakdown.cashDiff !== 0 ? ` (${mtdEodBreakdown.cashDiff > 0 ? '+' : ''}฿${mtdEodBreakdown.cashDiff.toLocaleString()})` : ''}
+                    </span>
+                  </div>
+                  <div className="bg-slate-900/70 p-3 rounded-xl border border-cyan-500/25">
+                    <span className="text-[10px] font-bold text-cyan-300 block">🏦 โอนเงินเข้าบัญชี</span>
+                    <span className="text-base sm:text-lg font-black text-cyan-200 block mt-0.5">
+                      ฿{mtdEodBreakdown.transfer.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">เข้าบัญชีร้านโดยตรง</span>
+                  </div>
+                  <div className="bg-slate-900/70 p-3 rounded-xl border border-violet-500/25">
+                    <span className="text-[10px] font-bold text-violet-300 block">🌐 ออนไลน์ / บัตร</span>
+                    <span className="text-base sm:text-lg font-black text-violet-200 block mt-0.5">
+                      ฿{(mtdEodBreakdown.online + mtdEodBreakdown.credit).toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      ออนไลน์ ฿{mtdEodBreakdown.online.toLocaleString()} • บัตร ฿{mtdEodBreakdown.credit.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="bg-slate-900/70 p-3 rounded-xl border border-amber-500/25">
+                    <span className="text-[10px] font-bold text-amber-300 block">📦 ค้างชำระ / COD</span>
+                    <span className="text-base sm:text-lg font-black text-amber-200 block mt-0.5">
+                      ฿{mtdEodBreakdown.cod.toLocaleString()}
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">ไม่รวมในยอดนำฝาก</span>
+                  </div>
                 </div>
               </div>
 
@@ -1517,10 +1611,10 @@ export default function DailySalesBannerChart({
                         <th className="py-3 px-3.5 font-bold">วันที่</th>
                         <th className="py-3 px-3 font-bold text-right">ยอดส่งรวม</th>
                         <th className="py-3 px-3 font-bold text-right">โอนเงิน</th>
-                        <th className="py-3 px-3 font-bold text-right">เงินสด</th>
-                        <th className="py-3 px-3 font-bold text-right">ยอดคอร์ส</th>
-                        <th className="py-3 px-3 font-bold text-right">ยอดสินค้า</th>
-                        <th className="py-3 px-3 font-bold text-right">นำฝาก</th>
+                        <th className="py-3 px-3 font-bold text-right">เงินสดส่งจริง</th>
+                        <th className="py-3 px-3 font-bold text-right">ออนไลน์/บัตร</th>
+                        <th className="py-3 px-3 font-bold text-right">เงินทอนคงเดิม</th>
+                        <th className="py-3 px-3 font-bold text-right">นำฝากรวม</th>
                         <th className="py-3 px-3 font-bold">ผู้ส่งยอด</th>
                         <th className="py-3 px-3 font-bold text-center">สถานะ</th>
                         <th className="py-3 px-3.5 font-bold text-center">เอกสาร A4</th>
@@ -1536,11 +1630,21 @@ export default function DailySalesBannerChart({
                       ) : (
                         monthlyEods.map((eod, idx) => {
                           const dateIso = extractIsoDate(eod.date) || extractIsoDate(eod.createdAt);
-                          const tSales = parseNumber(eod.totalSales);
+                          const cashSales = parseNumber(eod.cashSales || eod.totalCash || 0);
+                          const transferSales = parseNumber(eod.transferSales || eod.totalTransfer || 0);
+                          const onlineSales = parseNumber(eod.onlineSales || 0);
+                          const creditSales = parseNumber(eod.creditSales || 0);
+                          const rawCod = parseNumber(eod.codSales || 0);
                           const manualTransfer = parseNumber(eod.manualTransfer || 0);
                           const diff = parseNumber(eod.difference || 0);
-                          const baseSales = tSales > 0 ? tSales : (parseNumber(eod.cashSales) + parseNumber(eod.transferSales) + manualTransfer);
+                          const floatCash = parseNumber(eod.floatCash || 0);
+                          const sumPaidChannels = cashSales + transferSales + onlineSales + creditSales;
+                          const rawTotal = parseNumber(eod.totalSales);
+                          const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
+                          const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
                           const dayTotal = Math.max(0, baseSales + diff);
+                          const cashRemitted = Math.max(0, cashSales + diff);
+                          const standardDeposit = cashRemitted + transferSales + onlineSales + creditSales;
 
                           return (
                             <tr key={idx} className="hover:bg-slate-800/60 transition-colors">
@@ -1551,22 +1655,22 @@ export default function DailySalesBannerChart({
                                 ฿{dayTotal.toLocaleString()}
                               </td>
                               <td className="py-3 px-3 text-right text-cyan-300 font-medium">
-                                ฿{parseNumber(eod.transferSales || eod.totalTransfer || 0).toLocaleString()}
+                                ฿{transferSales.toLocaleString()}
                               </td>
                               <td className="py-3 px-3 text-right text-emerald-300 font-medium">
-                                ฿{parseNumber(eod.cashSales || eod.totalCash || 0).toLocaleString()}
+                                ฿{cashRemitted.toLocaleString()}
                               </td>
-                              <td className="py-3 px-3 text-right text-pink-300 font-medium">
-                                ฿{parseNumber(eod.courseSales || 0).toLocaleString()}
+                              <td className="py-3 px-3 text-right text-violet-300 font-medium">
+                                ฿{(onlineSales + creditSales).toLocaleString()}
                               </td>
                               <td className="py-3 px-3 text-right text-indigo-300 font-medium">
-                                ฿{parseNumber(eod.productSales || 0).toLocaleString()}
+                                ฿{floatCash.toLocaleString()}
                               </td>
                               <td className="py-3 px-3 text-right text-emerald-400 font-bold">
-                                ฿{parseNumber(eod.totalDeposit || eod.expectedDeposit || 0).toLocaleString()}
+                                ฿{(standardDeposit > 0 ? standardDeposit : parseNumber(eod.totalDeposit || eod.expectedDeposit || 0)).toLocaleString()}
                               </td>
                               <td className="py-3 px-3 text-slate-300 whitespace-nowrap">
-                                {eod.staffName || eod.employeeName || eod.updatedBy || 'ไม่ระบุ'}
+                                {eod.submittedByName || eod.staffName || eod.employeeName || eod.updatedBy || 'ไม่ระบุ'}
                               </td>
                               <td className="py-3 px-3 text-center whitespace-nowrap">
                                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
