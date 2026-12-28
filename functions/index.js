@@ -5395,7 +5395,7 @@ ${question ? `- คำถามเพิ่มเติมจากลูกค�
       parts.push({ text: prompt });
 
       let rawResult = null;
-      const modelsToTry = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+      const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-2.5-flash'];
       for (const modelName of modelsToTry) {
         try {
           rawResult = await ai.models.generateContent({
