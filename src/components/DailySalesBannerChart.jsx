@@ -306,7 +306,21 @@ export default function DailySalesBannerChart({
     mtdEodTotal,
     mtdEodDaysCount,
     mtdDepositTotal,
-    mtdEodBreakdown = { cashSales: 0, cashRemitted: 0, cashDiff: 0, transfer: 0, online: 0, credit: 0, cod: 0, latestFloatCash: 0 },
+    mtdEodBreakdown = {
+      cashSales: 0,
+      cashRemitted: 0,
+      cashDiff: 0,
+      cashRetainedInFloat: 0,
+      transfer: 0,
+      online: 0,
+      credit: 0,
+      cod: 0,
+      firstFloatCash: 0,
+      latestFloatCash: 0,
+      latestEndingFloat: 0,
+      floatChange: 0,
+      legacyFloatDaysCount: 0,
+    },
     mtdDaysCount, 
     peakDay 
   } = useMemo(() => {
@@ -510,19 +524,24 @@ export default function DailySalesBannerChart({
     mtdPosSum = mtdInStorePosSum + mtdShopeeSum;
     mtdPosOrdersCount = mtdInStorePosOrdersCount + mtdShopeeOrdersCount;
 
-    // 2. ยอดสะสมจากการส่งยอด (ใบส่งยอดประจำวัน EOD — ปรับให้ตรงมาตรฐานใหม่: ส่งเงินสดเต็มจำนวน + คงเงินทอนตั้งต้นเท่าเดิมทุกวัน)
+    // 2. ยอดสะสมจากการส่งยอด (รองรับทั้งช่วงรอยต่อระบบเดิมปัดเศษ และระบบใหม่ที่คงเงินทอนตั้งต้นเท่าเดิมทุกวัน)
     let mtdEodSum = 0;
     let mtdEodDaysCount = 0;
     let mtdDepositSum = 0;
     let mtdEodCashSales = 0;
     let mtdEodCashRemitted = 0;
     let mtdEodCashDiff = 0;
+    let mtdEodCashRetainedInFloat = 0;
     let mtdEodTransfer = 0;
     let mtdEodOnline = 0;
     let mtdEodCredit = 0;
     let mtdEodCod = 0;
+    let firstFloatCash = 0;
+    let firstFloatDate = '';
     let latestFloatCash = 0;
+    let latestEndingFloat = 0;
     let latestFloatDate = '';
+    let legacyFloatDaysCount = 0;
 
     dailySales.forEach(ds => {
       if (selectedBranch && selectedBranch !== 'ทั้งหมด') {
@@ -540,6 +559,8 @@ export default function DailySalesBannerChart({
         const manualTransfer = parseNumber(ds.manualTransfer || 0);
         const diff = parseNumber(ds.difference || 0);
         const floatCash = parseNumber(ds.floatCash || 0);
+        const hasNextFloat = ds.nextDayFloat !== undefined && ds.nextDayFloat !== null && ds.nextDayFloat !== '';
+        const nextDayFloat = hasNextFloat ? parseNumber(ds.nextDayFloat) : floatCash;
 
         const sumPaidChannels = cashSales + transferSales + onlineSales + creditSales;
         const rawTotal = parseNumber(ds.totalSales);
@@ -547,27 +568,52 @@ export default function DailySalesBannerChart({
         const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
         const dayEod = Math.max(0, baseSales + diff);
 
-        // มาตรฐานแบบใหม่: เงินทอนตั้งต้นต้องเหลือเท่าเดิมทุกวัน -> เงินสดที่ส่งจริง = ขายเงินสด + ส่วนต่างเงินสด
-        const dayCashRemitted = Math.max(0, cashSales + diff);
-        const dayStandardDeposit = dayCashRemitted + transferSales + onlineSales + creditSales;
+        // ยึดยอดนำส่งจริงที่บันทึกไว้ในใบส่งยอด (รองรับทั้งวันเก่าที่ปัดเศษหลักร้อย และวันใหม่ที่คงเงินทอนเท่าเดิม)
+        const expectedFullCashRemit = Math.max(0, cashSales + diff);
+        const hasStoredRemit = ds.remitAmount !== undefined && ds.remitAmount !== null && ds.remitAmount !== '';
+        const storedDeposit = parseNumber(ds.totalDeposit || ds.expectedDeposit || 0);
+        const nonCashPaid = transferSales + onlineSales + creditSales;
+
+        let dayCashRemitted = expectedFullCashRemit;
+        let dayDeposit = expectedFullCashRemit + nonCashPaid;
+        if (hasStoredRemit) {
+          dayCashRemitted = Math.max(0, parseNumber(ds.remitAmount));
+          dayDeposit = dayCashRemitted + nonCashPaid;
+        } else if (storedDeposit > 0) {
+          dayDeposit = storedDeposit;
+          dayCashRemitted = Math.max(0, storedDeposit - nonCashPaid);
+        }
+
+        const dayRetainedInFloat = expectedFullCashRemit - dayCashRemitted;
+        if (Math.abs(dayRetainedInFloat) >= 1 || (hasNextFloat && floatCash > 0 && Math.abs(nextDayFloat - floatCash) >= 1)) {
+          legacyFloatDaysCount += 1;
+        }
 
         mtdEodSum += dayEod;
-        mtdDepositSum += dayStandardDeposit > 0 ? dayStandardDeposit : parseNumber(ds.totalDeposit || 0);
+        mtdDepositSum += dayDeposit;
         mtdEodCashSales += cashSales;
         mtdEodCashRemitted += dayCashRemitted;
         mtdEodCashDiff += diff;
+        mtdEodCashRetainedInFloat += dayRetainedInFloat;
         mtdEodTransfer += transferSales;
         mtdEodOnline += onlineSales;
         mtdEodCredit += creditSales;
         mtdEodCod += rawCod;
 
-        if (floatCash > 0 && (!latestFloatDate || dateIso >= latestFloatDate)) {
+        if (floatCash > 0 && (!firstFloatDate || dateIso < firstFloatDate)) {
+          firstFloatDate = dateIso;
+          firstFloatCash = floatCash;
+        }
+        if ((floatCash > 0 || nextDayFloat > 0) && (!latestFloatDate || dateIso >= latestFloatDate)) {
           latestFloatDate = dateIso;
           latestFloatCash = floatCash;
+          latestEndingFloat = nextDayFloat > 0 ? nextDayFloat : floatCash;
         }
-        if (dayEod > 0 || dayStandardDeposit > 0) mtdEodDaysCount++;
+        if (dayEod > 0 || dayDeposit > 0) mtdEodDaysCount++;
       }
     });
+
+    const floatChange = (firstFloatCash > 0 && latestEndingFloat > 0) ? (latestEndingFloat - firstFloatCash) : 0;
 
     // 3. ยอดรวมผสมสำหรับภาพรวม (Combined MTD)
     let mtdCombinedSum = 0;
@@ -613,11 +659,16 @@ export default function DailySalesBannerChart({
         cashSales: mtdEodCashSales,
         cashRemitted: mtdEodCashRemitted,
         cashDiff: mtdEodCashDiff,
+        cashRetainedInFloat: mtdEodCashRetainedInFloat,
         transfer: mtdEodTransfer,
         online: mtdEodOnline,
         credit: mtdEodCredit,
         cod: mtdEodCod,
+        firstFloatCash,
         latestFloatCash,
+        latestEndingFloat,
+        floatChange,
+        legacyFloatDaysCount,
       },
       mtdDaysCount: mtdCombinedCount > 0 ? mtdCombinedCount : 1,
       peakDay: peak
@@ -1720,6 +1771,51 @@ export default function DailySalesBannerChart({
                     </span>
                   </button>
                 </div>
+
+                {/* 🔄 แถบกระทบยอดเงินทอน (ช่วงรอยต่อระบบเดิมปัดเศษ → ระบบใหม่คงเงินทอนเท่าเดิม) */}
+                {(mtdEodBreakdown.legacyFloatDaysCount > 0 ||
+                  Math.abs(mtdEodBreakdown.cashRetainedInFloat) >= 1 ||
+                  Math.abs(mtdEodBreakdown.floatChange) >= 1) && (
+                  <div className="mt-2 rounded-xl bg-indigo-950/60 border border-indigo-400/30 p-3 space-y-1.5 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold text-indigo-200">
+                        🔄 กระทบยอดเงินทอนช่วงรอยต่อ (ระบบเดิมปัดเศษ {mtdEodBreakdown.legacyFloatDaysCount} วัน → ระบบใหม่คงเงินทอนเดิม)
+                      </span>
+                      {mtdEodBreakdown.firstFloatCash > 0 && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-900/80 text-indigo-200 border border-indigo-500/30">
+                          เงินทอนต้นเดือน ฿{mtdEodBreakdown.firstFloatCash.toLocaleString()} → ล่าสุด ฿{(mtdEodBreakdown.latestEndingFloat || mtdEodBreakdown.latestFloatCash).toLocaleString()}
+                          {mtdEodBreakdown.floatChange !== 0
+                            ? ` (${mtdEodBreakdown.floatChange > 0 ? '+' : ''}฿${mtdEodBreakdown.floatChange.toLocaleString()})`
+                            : ''}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-300">
+                      <span>
+                        ยอดนำฝากจริง <strong className="text-emerald-300">฿{mtdDepositTotal.toLocaleString()}</strong>
+                      </span>
+                      <span>
+                        {mtdEodBreakdown.cashRetainedInFloat >= 0 ? '+' : '−'} เศษเงินสดค้าง/ปรับในลิ้นชัก{' '}
+                        <strong className="text-amber-300">
+                          ฿{Math.abs(mtdEodBreakdown.cashRetainedInFloat).toLocaleString()}
+                        </strong>
+                      </span>
+                      <span>
+                        = ยอดส่งยอดรวม{' '}
+                        <strong className="text-white">
+                          ฿{(mtdDepositTotal + mtdEodBreakdown.cashRetainedInFloat).toLocaleString()}
+                        </strong>
+                      </span>
+                    </div>
+                    {Math.abs(mtdEodBreakdown.cashRetainedInFloat) >= 1 && (
+                      <p className="text-[10px] text-indigo-200/85 leading-relaxed">
+                        💡 {mtdEodBreakdown.cashRetainedInFloat > 0
+                          ? `มีเศษเงินขายสดจากช่วงปัดเศษเดิมค้างอยู่ในลิ้นชักเงินทอน ฿${mtdEodBreakdown.cashRetainedInFloat.toLocaleString()} แนะนำหยิบส่วนเกินออกส่งยอดเพื่อให้ลิ้นชักกลับมาเท่าฐานมาตรฐาน จากนั้นเงินทอนจะนิ่งเท่าเดิมทุกวัน 100% ค่ะ`
+                          : `มีการนำเงินทอนไปรวมส่งยอดเกินไว้ ฿${Math.abs(mtdEodBreakdown.cashRetainedInFloat).toLocaleString()} แนะนำเติมเงินทอนคืนให้เท่าฐานมาตรฐาน จากนั้นเงินทอนจะนิ่งเท่าเดิมทุกวัน 100% ค่ะ`}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Submissions Table */}
@@ -1741,7 +1837,7 @@ export default function DailySalesBannerChart({
                         <th className="py-3 px-3 font-bold text-right">โอนเงิน</th>
                         <th className="py-3 px-3 font-bold text-right">เงินสดส่งจริง</th>
                         <th className="py-3 px-3 font-bold text-right">ออนไลน์/บัตร</th>
-                        <th className="py-3 px-3 font-bold text-right">เงินทอนคงเดิม</th>
+                        <th className="py-3 px-3 font-bold text-right">เงินทอนยกไป</th>
                         <th className="py-3 px-3 font-bold text-right">นำฝากรวม</th>
                         <th className="py-3 px-3 font-bold">ผู้ส่งยอด</th>
                         <th className="py-3 px-3 font-bold text-center">สถานะ</th>
@@ -1766,13 +1862,26 @@ export default function DailySalesBannerChart({
                           const manualTransfer = parseNumber(eod.manualTransfer || 0);
                           const diff = parseNumber(eod.difference || 0);
                           const floatCash = parseNumber(eod.floatCash || 0);
+                          const hasNextFloat = eod.nextDayFloat !== undefined && eod.nextDayFloat !== null && eod.nextDayFloat !== '';
+                          const nextDayFloat = hasNextFloat ? parseNumber(eod.nextDayFloat) : floatCash;
                           const sumPaidChannels = cashSales + transferSales + onlineSales + creditSales;
                           const rawTotal = parseNumber(eod.totalSales);
                           const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
                           const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
                           const dayTotal = Math.max(0, baseSales + diff);
-                          const cashRemitted = Math.max(0, cashSales + diff);
-                          const standardDeposit = cashRemitted + transferSales + onlineSales + creditSales;
+                          const expectedFullCashRemit = Math.max(0, cashSales + diff);
+                          const hasStoredRemit = eod.remitAmount !== undefined && eod.remitAmount !== null && eod.remitAmount !== '';
+                          const storedDeposit = parseNumber(eod.totalDeposit || eod.expectedDeposit || 0);
+                          const nonCashPaid = transferSales + onlineSales + creditSales;
+                          const cashRemitted = hasStoredRemit
+                            ? Math.max(0, parseNumber(eod.remitAmount))
+                            : storedDeposit > 0
+                              ? Math.max(0, storedDeposit - nonCashPaid)
+                              : expectedFullCashRemit;
+                          const dayDeposit = hasStoredRemit
+                            ? (cashRemitted + nonCashPaid)
+                            : (storedDeposit > 0 ? storedDeposit : (expectedFullCashRemit + nonCashPaid));
+                          const isLegacyFloatDay = Math.abs(expectedFullCashRemit - cashRemitted) >= 1 || (hasNextFloat && floatCash > 0 && Math.abs(nextDayFloat - floatCash) >= 1);
 
                           return (
                             <tr key={idx} className="hover:bg-slate-800/60 transition-colors">
@@ -1791,11 +1900,16 @@ export default function DailySalesBannerChart({
                               <td className="py-3 px-3 text-right text-violet-300 font-medium">
                                 ฿{(onlineSales + creditSales).toLocaleString()}
                               </td>
-                              <td className="py-3 px-3 text-right text-indigo-300 font-medium">
-                                ฿{floatCash.toLocaleString()}
+                              <td className="py-3 px-3 text-right text-indigo-300 font-medium whitespace-nowrap">
+                                <span>฿{(nextDayFloat || floatCash).toLocaleString()}</span>
+                                {isLegacyFloatDay && floatCash > 0 && (
+                                  <span className="block text-[9px] text-amber-300/90">
+                                    แบบเดิม (ต้น ฿{floatCash.toLocaleString()})
+                                  </span>
+                                )}
                               </td>
                               <td className="py-3 px-3 text-right text-emerald-400 font-bold">
-                                ฿{(standardDeposit > 0 ? standardDeposit : parseNumber(eod.totalDeposit || eod.expectedDeposit || 0)).toLocaleString()}
+                                ฿{dayDeposit.toLocaleString()}
                               </td>
                               <td className="py-3 px-3 text-slate-300 whitespace-nowrap">
                                 {eod.submittedByName || eod.staffName || eod.employeeName || eod.updatedBy || 'ไม่ระบุ'}
