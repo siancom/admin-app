@@ -9,9 +9,14 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
   const [isDownloading, setIsDownloading] = useState(false);
 
   const parseNumber = (val) => {
-    if (typeof val === 'number') return val;
+    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
     if (!val) return 0;
     return Number(val.toString().replace(/,/g, '')) || 0;
+  };
+
+  const normalizeBranchName = (b) => {
+    if (!b) return '';
+    return String(b).replace(/^สาขา/g, '').replace(/\s+/g, '').trim().toLowerCase();
   };
 
   const getIsoDateStr = (dateInput) => {
@@ -24,11 +29,11 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     if (typeof dateInput === 'string' && dateInput.includes('/')) {
         const parts = dateInput.split('/');
         if (parts.length === 3) {
-            let [day, month, year] = parts;
+            let [day, m, y] = parts;
             day = day.padStart(2, '0');
-            month = month.padStart(2, '0');
-            year = String(parseInt(year) > 2500 ? parseInt(year) - 543 : year);
-            return `${year}-${month}-${day}`;
+            m = m.padStart(2, '0');
+            y = String(parseInt(y, 10) > 2500 ? parseInt(y, 10) - 543 : parseInt(y, 10));
+            return `${y}-${m}-${day}`;
         }
     }
     try {
@@ -42,33 +47,57 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     return String(dateInput);
   };
 
+  const monthStr = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const normLocalBranch = localBranch && localBranch !== 'ทั้งหมด' ? normalizeBranchName(localBranch) : '';
+
   const dailyBreakdown = useMemo(() => {
      if (!orders) return {};
      const breakdown = {};
+     const UNPAID_STATUSES = ['รอชำระเงิน', 'รอตรวจสอบ', 'รอตรวจสอบยอดโอน', 'รอดำเนินการ', 'รอประเมินราคา', 'ยกเลิก', 'คืนเงินแล้ว', 'ยกเลิก/คืนเงิน'];
      orders.forEach(o => {
-        const isOldPO = (o.courseName || '').includes('[ซื้อเข้า') || (o.courseName || '').includes('[เบิกจาก');
-        if (o.transactionType === 'owner_purchase' || o.transactionType === 'branch_requisition' || isOldPO || (o.status && o.status !== 'อนุมัติแล้ว')) return;
+        const isOldPO = (o.courseName || '').includes('[ซื้อเข้า') || (o.courseName || '').includes('[เบิกจาก') || (o.courseName || '').includes('[เบิกใช้');
+        const st = String(o.status || '').trim();
+        if (
+          o.isCancelled ||
+          o.isRefunded ||
+          o.transactionType === 'owner_purchase' ||
+          o.transactionType === 'branch_requisition' ||
+          isOldPO ||
+          UNPAID_STATUSES.includes(st)
+        ) return;
+
+        if (normLocalBranch) {
+          const ob = normalizeBranchName(o.branch || 'เฉวง');
+          if (ob && ob !== normLocalBranch) return;
+        }
         
-        const oDate = getIsoDateStr(o.createdAt || o.วันที่);
-        if (!oDate) return;
+        const oDate = getIsoDateStr(o.date || o.createdAt || o.วันที่);
+        if (!oDate || !oDate.startsWith(monthStr)) return;
         
         if (!breakdown[oDate]) {
            breakdown[oDate] = { course: 0, cream: 0, manual: 0, cogs: 0 };
         }
         
-        let orderTotal = parseNumber(o.price);
+        let orderTotal = parseNumber(o.price ?? o.totalPrice ?? o.total ?? 0);
         if (o.orderChannel === 'shopee' && o.shopeeNetReceived !== undefined) {
             orderTotal = parseNumber(o.shopeeNetReceived);
         }
+        const creditPaid = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
+        const pendingCod = parseNumber(o.splitPayment?.cod || o.pendingAmount || o.unpaidAmount || 0);
+        orderTotal = Math.max(0, orderTotal - creditPaid - pendingCod);
         
         if (o.cartItems && Array.isArray(o.cartItems) && o.cartItems.length > 0) {
             let rawPSum = 0;
             let rawMSum = 0;
             let totalRaw = 0;
+            let itemCogs = 0;
             
             o.cartItems.forEach(item => {
-                const lineTotal = parseNumber(item.price) * parseNumber(item.qty);
+                const qty = parseNumber(item.qty || 1);
+                const lineTotal = parseNumber(item.price) * qty;
                 totalRaw += lineTotal;
+                const unitCost = parseNumber(item.costPrice ?? item.cost ?? item.unitCost ?? 0);
+                if (unitCost > 0) itemCogs += unitCost * qty;
                 
                 if (item.type === 'service') {
                     rawMSum += lineTotal;
@@ -87,22 +116,25 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
                 actualCream = orderTotal;
             }
             
-            const actualCourse = orderTotal - actualCream;
+            const actualCourse = Math.max(0, orderTotal - actualCream);
             
             breakdown[oDate].cream += actualCream;
             breakdown[oDate].course += actualCourse;
             breakdown[oDate].manual += actualManual;
+            if (o.totalCost !== undefined && parseNumber(o.totalCost) > 0) {
+              breakdown[oDate].cogs += parseNumber(o.totalCost);
+            } else if (itemCogs > 0) {
+              breakdown[oDate].cogs += itemCogs;
+            }
         } else if (o.courseName) {
             breakdown[oDate].course += orderTotal;
-        } else {
-        }
-        
-        if (o.totalCost !== undefined) {
-           breakdown[oDate].cogs += parseNumber(o.totalCost);
+            if (o.totalCost !== undefined && parseNumber(o.totalCost) > 0) {
+              breakdown[oDate].cogs += parseNumber(o.totalCost);
+            }
         }
      });
      return breakdown;
-  }, [orders]);
+  }, [orders, monthStr, normLocalBranch]);
 
   // Reset localBranch when filterBranch changes or modal opens
   useEffect(() => {
@@ -147,70 +179,125 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
 
   if (!isOpen) return null;
 
-  const filteredEods = localBranch === 'ทั้งหมด' ? eods : eods.filter(e => e.branch === localBranch);
+  // กรอง EOD เฉพาะเดือนที่เลือก + สาขาที่เลือก (normalize ชื่อสาขา)
+  const filteredEods = (eods || []).filter(e => {
+    const iso = getIsoDateStr(e.date || e.createdAt);
+    if (!iso || !iso.startsWith(monthStr)) return false;
+    if (normLocalBranch) {
+      const eb = normalizeBranchName(e.branch || 'เฉวง');
+      if (eb && eb !== normLocalBranch) return false;
+    }
+    return true;
+  });
 
   const monthNamesThai = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
 
-  const parseDateStr = (dateStr) => {
-    if (!dateStr) return 0;
-    const parts = dateStr.split('/');
-    if (parts.length === 3) {
-      let [d, m, y] = parts;
-      return parseInt(y) * 10000 + parseInt(m) * 100 + parseInt(d);
-    }
-    return 0;
-  };
-  
-  const monthStr = `${year}-${String(month + 1).padStart(2, '0')}`;
-  
-  // OPEX Expenses (excluding inventory purchases from HQ to avoid double-counting with COGS)
-  const monthlyExpenses = expenses.filter(e => {
+  // รายจ่ายจริงประจำเดือน (กรองเฉพาะเดือน + สาขาที่เลือก และตัดรายการยังไม่จ่าย/เงินทุนตั้งต้น)
+  const allPaidMonthlyExpenses = (expenses || []).filter(e => {
       const status = String(e?.status || e?.paymentStatus || '').trim().toLowerCase();
-      if (status === 'ยังไม่จ่าย' || status === 'unpaid' || status === 'รอจ่าย' || status === 'ค้างจ่าย' || status === 'pending') return false;
-      if (localBranch !== 'ทั้งหมด' && e.branch !== localBranch) return false;
-      if (e.category === 'สั่งซื้อสินค้าจากศูนย์ใหญ่') return false; 
+      if (status === 'ยังไม่จ่าย' || status === 'unpaid' || status === 'รอจ่าย' || status === 'ค้างจ่าย' || status === 'pending' || status === 'ยกเลิก') return false;
+      if (e?.type === 'treasury' || e?.category === 'เงินทุนตั้งต้น' || e?.category === 'รับเงินกู้ยืม' || e?.category === 'เงินสด' || e?.category === 'ทองคำ') return false;
+      if (normLocalBranch) {
+        const eb = normalizeBranchName(e.branch || '');
+        if (eb && eb !== normLocalBranch) return false;
+      }
       const eDate = getIsoDateStr(e.date || e.createdAt);
       return eDate.startsWith(monthStr);
   });
-  const sumOpex = monthlyExpenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
-  
-  const sumTotalSales = filteredEods.reduce((sum, e) => {
-      const iso = getIsoDateStr(e.date || e.createdAt);
-      const hasBd = iso in dailyBreakdown;
-      const bd = dailyBreakdown[iso];
-      const c = hasBd ? bd.course : (e.courseSales || 0);
-      const p = hasBd ? bd.cream : (e.productSales || 0);
-      const t = hasBd ? (c + p) : Number(e.totalSales || 0);
-      return sum + t;
-  }, 0);
-  
-  const sumCogs = filteredEods.reduce((sum, e) => {
-      const iso = getIsoDateStr(e.date || e.createdAt);
-      const hasBd = iso in dailyBreakdown;
-      return sum + (hasBd ? dailyBreakdown[iso].cogs : 0);
-  }, 0);
-  
-  const netProfit = sumTotalSales - sumCogs - sumOpex;
+
+  const isStockPurchaseExpense = (e) => {
+    const cat = String(e?.category || '').trim();
+    return cat === 'สั่งซื้อสินค้าจากศูนย์ใหญ่' || cat.includes('สั่งซื้อสินค้า') || cat.includes('ซื้อสินค้าเข้าคลัง');
+  };
+
+  const sumStockPurchaseExp = allPaidMonthlyExpenses
+    .filter(isStockPurchaseExpense)
+    .reduce((sum, e) => sum + parseNumber(e.amount), 0);
+
+  const sumOpex = allPaidMonthlyExpenses
+    .filter(e => !isStockPurchaseExpense(e))
+    .reduce((sum, e) => sum + parseNumber(e.amount), 0);
+
+  const computeRowMetrics = (eod) => {
+    const iso = getIsoDateStr(eod.date || eod.createdAt);
+    const hasBd = iso in dailyBreakdown;
+    const bd = dailyBreakdown[iso] || { course: 0, cream: 0, manual: 0, cogs: 0 };
+
+    const cashSales = parseNumber(eod.cashSales || eod.totalCash || 0);
+    const transferSales = parseNumber(eod.transferSales || eod.totalTransfer || 0);
+    const onlineSales = parseNumber(eod.onlineSales || 0);
+    const creditSales = parseNumber(eod.creditSales || 0);
+    const codSales = parseNumber(eod.codSales || 0);
+    const diff = parseNumber(eod.difference || 0);
+    const sumPaid = cashSales + transferSales + onlineSales + creditSales;
+    const rawTotal = parseNumber(eod.totalSales);
+    const eodSales = Math.max(0, ((codSales > 0 && Math.abs(rawTotal - (sumPaid + codSales)) <= 2) ? sumPaid : (rawTotal > 0 ? rawTotal : sumPaid)) + diff);
+
+    const bdCourse = hasBd ? bd.course : parseNumber(eod.courseSales || 0);
+    const bdCream = hasBd ? bd.cream : parseNumber(eod.productSales || 0);
+    const bdManual = hasBd ? bd.manual : parseNumber(eod.manualSales || 0);
+    const finalTotalSales = hasBd && (bdCourse + bdCream) > 0 ? (bdCourse + bdCream) : eodSales;
+    const finalCream = bdCream;
+    const finalCourse = Math.max(0, finalTotalSales - finalCream);
+    const finalManual = bdManual;
+
+    const hasStoredRemit = eod.remitAmount !== undefined && eod.remitAmount !== null && eod.remitAmount !== '';
+    const storedDeposit = parseNumber(eod.totalDeposit || eod.expectedDeposit || 0);
+    const nonCashPaid = transferSales + onlineSales + creditSales;
+    const finalDeposit = hasStoredRemit
+      ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid)
+      : (storedDeposit > 0 ? storedDeposit : (Math.max(0, cashSales + diff) + nonCashPaid));
+
+    const pendingAmt = codSales;
+
+    return {
+      iso,
+      finalTotalSales,
+      finalCourse,
+      finalCream,
+      finalManual,
+      finalDeposit,
+      pendingAmt,
+      cogs: hasBd ? bd.cogs : 0,
+    };
+  };
+
+  const sortedRows = [...filteredEods]
+    .sort((a, b) => getIsoDateStr(a.date || a.createdAt).localeCompare(getIsoDateStr(b.date || b.createdAt)))
+    .map(eod => ({ eod, ...computeRowMetrics(eod) }));
+
+  const sumTotalSales = sortedRows.reduce((s, r) => s + r.finalTotalSales, 0);
+  const sumCourse = sortedRows.reduce((s, r) => s + r.finalCourse, 0);
+  const sumCream = sortedRows.reduce((s, r) => s + r.finalCream, 0);
+  const sumManual = sortedRows.reduce((s, r) => s + r.finalManual, 0);
+  const sumDeposit = sortedRows.reduce((s, r) => s + r.finalDeposit, 0);
+  const sumPending = sortedRows.reduce((s, r) => s + r.pendingAmt, 0);
+  const rawOrderCogs = sortedRows.reduce((s, r) => s + r.cogs, 0);
+
+  // หากออเดอร์ไม่ได้บันทึกต้นทุนรายชิ้น (COGS = 0) ให้ใช้ยอดสั่งซื้อสินค้าเข้าคลังจริงของเดือนนี้แทนเพื่อไม่ให้กำไรสูงเกินจริง
+  const useStockPurchaseAsCogs = rawOrderCogs <= 0 && sumStockPurchaseExp > 0;
+  const effectiveCogs = useStockPurchaseAsCogs ? sumStockPurchaseExp : rawOrderCogs;
+  const netProfit = sumTotalSales - effectiveCogs - sumOpex;
 
   return (
-    <div className={`fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex justify-center p-4 sm:p-6 ${isDownloading ? 'items-start overflow-auto z-[200]' : 'items-center z-[100]'}`}>
-      <div className={`bg-white rounded-3xl shadow-2xl w-full flex flex-col overflow-hidden transition-all ${isDownloading ? 'max-h-none min-w-max w-fit' : 'max-h-[90vh] max-w-5xl'}`}>
+    <div className={`fixed inset-0 bg-slate-900/70 backdrop-blur-sm flex justify-center p-4 sm:p-6 text-slate-900 ${isDownloading ? 'items-start overflow-auto z-[240]' : 'items-center z-[240]'}`}>
+      <div className={`bg-white text-slate-900 rounded-3xl shadow-2xl w-full flex flex-col overflow-hidden transition-all ${isDownloading ? 'max-h-none min-w-max w-fit' : 'max-h-[92vh] max-w-5xl'}`}>
         
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between bg-slate-50/50 gap-4">
+        <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between bg-slate-50 gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
               <Printer size={20} />
             </div>
             <div>
-              <h2 className="text-xl font-bold text-slate-800">พรีวิวรายงานยอดประจำเดือน</h2>
-              <div className="text-sm font-medium text-slate-500">{monthNamesThai[month]} {year + 543}</div>
+              <h2 className="text-xl font-black text-slate-900">พรีวิวรายงานยอดประจำเดือน</h2>
+              <div className="text-sm font-semibold text-slate-600">{monthNamesThai[month]} {year + 543}</div>
             </div>
           </div>
           <div className="flex items-center gap-3 ml-auto">
-            <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-200">
-              <Store size={16} className="text-slate-500" />
-              <select value={localBranch} onChange={(e) => setLocalBranch(e.target.value)} className="bg-transparent border-none outline-none text-sm font-medium text-slate-700">
+            <div className="flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-slate-300">
+              <Store size={16} className="text-slate-600" />
+              <select value={localBranch} onChange={(e) => setLocalBranch(e.target.value)} className="bg-transparent border-none outline-none text-sm font-bold text-slate-800">
                 {branchOptions.map(b => <option key={b} value={b}>{b}</option>)}
               </select>
             </div>
@@ -220,154 +307,124 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
             <button onClick={handlePrint} disabled={isDownloading} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl transition-colors flex items-center gap-2">
               <Printer size={16} /> พิมพ์ตาราง
             </button>
-            <button onClick={onClose} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+            <button onClick={onClose} className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-200/70 rounded-xl transition-colors">
               <X size={24} />
             </button>
           </div>
         </div>
 
         {/* Content Preview */}
-        <div className={`flex-1 bg-slate-100 p-4 sm:p-8 ${isDownloading ? 'overflow-visible' : 'overflow-y-auto overflow-x-auto'}`}>
-          <div ref={printRef} className={`bg-white p-8 mx-auto shadow-sm print:shadow-none print:p-0 ${isDownloading ? 'w-max min-w-max' : 'max-w-4xl'}`}>
+        <div className={`flex-1 bg-slate-200/70 p-4 sm:p-8 ${isDownloading ? 'overflow-visible' : 'overflow-y-auto overflow-x-auto'}`}>
+          <div ref={printRef} className={`bg-white text-slate-900 p-8 mx-auto shadow-sm print:shadow-none print:p-0 ${isDownloading ? 'w-max min-w-max' : 'max-w-4xl'}`}>
             <div className="text-center mb-6">
-              <h1 className="text-2xl font-bold mb-2">ตารางสรุปยอดขายและนำฝากประจำเดือน</h1>
-              <h2 className="text-lg font-medium text-slate-600">เดือน {monthNamesThai[month]} {year + 543} {localBranch !== 'ทั้งหมด' && `(สาขา: ${localBranch})`}</h2>
+              <h1 className="text-2xl font-black text-slate-950 mb-1.5">ตารางสรุปยอดขายและนำฝากประจำเดือน</h1>
+              <h2 className="text-base font-bold text-slate-700">เดือน {monthNamesThai[month]} {year + 543} {localBranch !== 'ทั้งหมด' && `(สาขา: ${localBranch})`}</h2>
             </div>
 
-            <table className="w-full text-sm border-collapse border border-slate-300">
+            <table className="w-full text-sm border-collapse border border-slate-400 text-slate-900">
               <thead>
-                <tr className="bg-slate-100">
-                  <th className="border border-slate-300 p-2 text-center">วันที่</th>
-                  <th className="border border-slate-300 p-2 text-right">รวมยอดขาย</th>
-                  <th className="border border-slate-300 p-2 text-right">ยอดคอส</th>
-                  <th className="border border-slate-300 p-2 text-right">ยอดครีม</th>
-                  <th className="border border-slate-300 p-2 text-right">ยอดมือ</th>
-                  <th className="border border-slate-300 p-2 text-right">ยอดรับจริง (เงินสด+โอน)</th>
-                  <th className="border border-slate-300 p-2 text-right">ยอดค้าง (COD/Online)</th>
-                  <th className="border border-slate-300 p-2 text-center">สถานะ</th>
+                <tr className="bg-slate-200 text-slate-950">
+                  <th className="border border-slate-400 p-2.5 text-center font-extrabold">วันที่</th>
+                  <th className="border border-slate-400 p-2.5 text-right font-extrabold">รวมยอดขาย</th>
+                  <th className="border border-slate-400 p-2.5 text-right font-extrabold">ยอดคอร์ส</th>
+                  <th className="border border-slate-400 p-2.5 text-right font-extrabold">ยอดครีม</th>
+                  <th className="border border-slate-400 p-2.5 text-right font-extrabold">ยอดมือ</th>
+                  <th className="border border-slate-400 p-2.5 text-right font-extrabold">ยอดรับจริง (นำฝาก)</th>
+                  <th className="border border-slate-400 p-2.5 text-right font-extrabold">ค้างชำระ/COD</th>
+                  <th className="border border-slate-400 p-2.5 text-center font-extrabold">สถานะ</th>
                 </tr>
               </thead>
               <tbody>
-                {[...filteredEods].sort((a,b) => parseDateStr(a.date) - parseDateStr(b.date)).map((eod, idx) => {
-                  const eodIsoDate = getIsoDateStr(eod.date || eod.createdAt);
-                  const hasBd = eodIsoDate in dailyBreakdown;
-                  const bd = dailyBreakdown[eodIsoDate] || { course: 0, cream: 0, manual: 0 };
-                  const bdCourse = hasBd ? bd.course : (eod.courseSales || 0);
-                  const bdCream = hasBd ? bd.cream : (eod.productSales || 0);
-                  
-                  // If we have live data, it's more accurate than eod.totalSales because historical eod missed Shopee imports
-                  const finalTotalSales = hasBd ? (bdCourse + bdCream) : Number(eod.totalSales || 0);
-                  
-                  const finalCream = bdCream;
-                  const finalManual = hasBd ? bd.manual : (eod.manualSales || 0);
-                  const finalCourse = finalTotalSales - finalCream;
-                  return (
-                  <tr key={idx} className="hover:bg-slate-50">
-                    <td className="border border-slate-300 p-2 text-center">{eod.date}</td>
-                    <td className="border border-slate-300 p-2 text-right font-bold text-emerald-700">
+                {sortedRows.map(({ eod, finalTotalSales, finalCourse, finalCream, finalManual, finalDeposit, pendingAmt }, idx) => (
+                  <tr key={idx} className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}>
+                    <td className="border border-slate-300 p-2.5 text-center font-semibold text-slate-900 whitespace-nowrap">{eod.date}</td>
+                    <td className="border border-slate-300 p-2.5 text-right font-extrabold text-emerald-800">
                       {Math.round(finalTotalSales).toLocaleString()}
                     </td>
-                    <td className="border border-slate-300 p-2 text-right text-pink-700 font-medium">{Math.round(finalCourse).toLocaleString()}</td>
-                    <td className="border border-slate-300 p-2 text-right text-indigo-700 font-medium">{Math.round(finalCream).toLocaleString()}</td>
-                    <td className="border border-slate-300 p-2 text-right text-amber-700 font-medium">{Math.round(finalManual).toLocaleString()}</td>
-                    <td className="border border-slate-300 p-2 text-right font-medium">{Number(eod.totalDeposit || eod.expectedDeposit || 0).toLocaleString()}</td>
-                    <td className="border border-slate-300 p-2 text-right text-slate-500">
-                      {Number((eod.onlineSales || 0) + (eod.codSales || 0) + (eod.creditSales || 0)).toLocaleString()}
+                    <td className="border border-slate-300 p-2.5 text-right text-rose-800 font-semibold">{Math.round(finalCourse).toLocaleString()}</td>
+                    <td className="border border-slate-300 p-2.5 text-right text-indigo-800 font-semibold">{Math.round(finalCream).toLocaleString()}</td>
+                    <td className="border border-slate-300 p-2.5 text-right text-amber-800 font-semibold">{Math.round(finalManual).toLocaleString()}</td>
+                    <td className="border border-slate-300 p-2.5 text-right font-bold text-slate-900">{Math.round(finalDeposit).toLocaleString()}</td>
+                    <td className="border border-slate-300 p-2.5 text-right font-semibold text-slate-700">
+                      {Math.round(pendingAmt).toLocaleString()}
                     </td>
-                    <td className="border border-slate-300 p-2 text-center text-xs">
+                    <td className="border border-slate-300 p-2.5 text-center text-xs font-bold text-slate-800 whitespace-nowrap">
                       {eod.status || 'รอตรวจสอบ'}
                     </td>
                   </tr>
-                  );
-                })}
-                {filteredEods.length === 0 && (
+                ))}
+                {sortedRows.length === 0 && (
                   <tr>
-                    <td colSpan="6" className="border border-slate-300 p-4 text-center text-slate-500">ไม่มีข้อมูลการส่งยอดในเดือนนี้</td>
+                    <td colSpan="8" className="border border-slate-300 p-6 text-center text-slate-600 font-semibold">ไม่มีข้อมูลการส่งยอดในเดือนนี้</td>
                   </tr>
                 )}
               </tbody>
-              {filteredEods.length > 0 && (
+              {sortedRows.length > 0 && (
                 <tbody>
-                  <tr className="bg-slate-50 font-bold">
-                    <td className="border border-slate-300 p-2 text-right">รวมทั้งสิ้น</td>
-                    <td className="border border-slate-300 p-2 text-right text-emerald-700">
+                  <tr className="bg-slate-200/80 font-black text-slate-950 border-t-2 border-slate-500">
+                    <td className="border border-slate-400 p-2.5 text-right text-slate-950">รวมทั้งสิ้น ({sortedRows.length} วัน)</td>
+                    <td className="border border-slate-400 p-2.5 text-right text-emerald-900">
                       {Math.round(sumTotalSales).toLocaleString()}
                     </td>
-                    <td className="border border-slate-300 p-2 text-right text-pink-700">
-                      {Math.round(filteredEods.reduce((sum, e) => {
-                          const iso = getIsoDateStr(e.date || e.createdAt);
-                          const hasBd = iso in dailyBreakdown;
-                          const bd = dailyBreakdown[iso];
-                          const c = hasBd ? bd.course : (e.courseSales || 0);
-                          const p = hasBd ? bd.cream : (e.productSales || 0);
-                          const t = hasBd ? (c + p) : Number(e.totalSales || 0);
-                          return sum + (t - p);
-                      }, 0)).toLocaleString()}
+                    <td className="border border-slate-400 p-2.5 text-right text-rose-900">
+                      {Math.round(sumCourse).toLocaleString()}
                     </td>
-                    <td className="border border-slate-300 p-2 text-right text-indigo-700">
-                      {Math.round(filteredEods.reduce((sum, e) => {
-                          const iso = getIsoDateStr(e.date || e.createdAt);
-                          const hasBd = iso in dailyBreakdown;
-                          const bd = dailyBreakdown[iso];
-                          const p = hasBd ? bd.cream : (e.productSales || 0);
-                          return sum + p;
-                      }, 0)).toLocaleString()}
+                    <td className="border border-slate-400 p-2.5 text-right text-indigo-900">
+                      {Math.round(sumCream).toLocaleString()}
                     </td>
-                    <td className="border border-slate-300 p-2 text-right text-amber-700">
-                      {Math.round(filteredEods.reduce((sum, e) => {
-                          const iso = getIsoDateStr(e.date || e.createdAt);
-                          const hasBd = iso in dailyBreakdown;
-                          const bd = dailyBreakdown[iso];
-                          const m = hasBd ? bd.manual : (e.manualSales || 0);
-                          return sum + m;
-                      }, 0)).toLocaleString()}
+                    <td className="border border-slate-400 p-2.5 text-right text-amber-900">
+                      {Math.round(sumManual).toLocaleString()}
                     </td>
-                    <td className="border border-slate-300 p-2 text-right text-slate-700">
-                      {filteredEods.reduce((sum, e) => sum + Number(e.totalDeposit || e.expectedDeposit || 0), 0).toLocaleString()}
+                    <td className="border border-slate-400 p-2.5 text-right text-slate-950">
+                      {Math.round(sumDeposit).toLocaleString()}
                     </td>
-                    <td className="border border-slate-300 p-2 text-right text-slate-600">
-                      {filteredEods.reduce((sum, e) => sum + Number((e.onlineSales || 0) + (e.codSales || 0) + (e.creditSales || 0)), 0).toLocaleString()}
+                    <td className="border border-slate-400 p-2.5 text-right text-slate-800">
+                      {Math.round(sumPending).toLocaleString()}
                     </td>
-                    <td className="border border-slate-300 p-2"></td>
+                    <td className="border border-slate-400 p-2.5"></td>
                   </tr>
                   
-                  {/* COGS Row */}
-                  <tr className="bg-orange-50 text-orange-700 font-bold border-t-2 border-slate-300">
-                    <td className="border border-slate-300 p-2 text-right">หัก ต้นทุนสินค้าที่ขายได้ (COGS)</td>
-                    <td className="border border-slate-300 p-2 text-right">
-                      - {Math.round(sumCogs).toLocaleString()}
+                  {/* COGS / Stock Purchase Row */}
+                  <tr className="bg-amber-50 text-amber-950 font-bold border-t-2 border-slate-400">
+                    <td className="border border-slate-400 p-2.5 text-right">
+                      {useStockPurchaseAsCogs ? 'หัก ต้นทุนสั่งซื้อสินค้า/ครีม' : 'หัก ต้นทุนสินค้าที่ขายได้ (COGS)'}
                     </td>
-                    <td colSpan="6" className="border border-slate-300 p-2 text-sm font-normal text-orange-600">
-                      (คำนวณจาก ต้นทุน x จำนวนสินค้าที่ขายออกไปจริงในเดือนนี้)
+                    <td className="border border-slate-400 p-2.5 text-right text-amber-900 font-black">
+                      - {Math.round(effectiveCogs).toLocaleString()}
+                    </td>
+                    <td colSpan="6" className="border border-slate-400 p-2.5 text-xs font-semibold text-amber-900">
+                      {useStockPurchaseAsCogs
+                        ? '(รวมบิลสั่งซื้อสินค้า/ครีมเข้าคลังที่ชำระแล้วในเดือนนี้ เนื่องจากออเดอร์ไม่ได้ระบุต้นทุนรายชิ้น)'
+                        : '(คำนวณจาก ต้นทุนสินค้า x จำนวนที่ขายออกไปจริงในเดือนนี้)'}
                     </td>
                   </tr>
                   
                   {/* Expense Row */}
-                  <tr className="bg-rose-50 text-rose-700 font-bold">
-                    <td className="border border-slate-300 p-2 text-right">หัก ค่าใช้จ่ายดำเนินงาน (OPEX)</td>
-                    <td className="border border-slate-300 p-2 text-right">
+                  <tr className="bg-rose-50 text-rose-950 font-bold">
+                    <td className="border border-slate-400 p-2.5 text-right">หัก ค่าใช้จ่ายดำเนินงาน (OPEX)</td>
+                    <td className="border border-slate-400 p-2.5 text-right text-rose-900 font-black">
                       - {Math.round(sumOpex).toLocaleString()}
                     </td>
-                    <td colSpan="6" className="border border-slate-300 p-2 text-sm font-normal text-rose-500">
-                      (ค่าใช้จ่ายประจำเดือน ไม่รวมบิลสั่งซื้อครีม/สินค้าจากศูนย์ใหญ่)
+                    <td colSpan="6" className="border border-slate-400 p-2.5 text-xs font-semibold text-rose-900">
+                      (ค่าใช้จ่ายดำเนินงานที่ชำระแล้วในเดือนนี้ ไม่รวมบิลสั่งซื้อสินค้าจากศูนย์ใหญ่)
                     </td>
                   </tr>
                   
                   {/* Net Profit Row */}
-                  <tr className={`font-black text-lg ${netProfit >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
-                    <td className="border border-slate-300 p-3 text-right">กำไรสุทธิเบื้องต้น</td>
-                    <td className="border border-slate-300 p-3 text-right">
+                  <tr className={`font-black text-lg ${netProfit >= 0 ? 'bg-emerald-100 text-emerald-950' : 'bg-rose-100 text-rose-950'}`}>
+                    <td className="border border-slate-400 p-3 text-right">กำไรสุทธิเบื้องต้น</td>
+                    <td className="border border-slate-400 p-3 text-right">
                       {Math.round(netProfit).toLocaleString()}
                     </td>
-                    <td colSpan="6" className="border border-slate-300 p-3 text-sm font-normal opacity-80">
-                      (กำไร/ขาดทุน สุทธิหลังหักค่าใช้จ่ายทั้งหมดของเดือนนี้)
+                    <td colSpan="6" className="border border-slate-400 p-3 text-xs font-bold">
+                      (ยอดขายรวมเดือนนี้ {Math.round(sumTotalSales).toLocaleString()} − ต้นทุน/สินค้า {Math.round(effectiveCogs).toLocaleString()} − ค่าใช้จ่าย {Math.round(sumOpex).toLocaleString()})
                     </td>
                   </tr>
                 </tbody>
               )}
             </table>
             
-            <div className="mt-8 text-xs text-slate-400 text-right">
+            <div className="mt-6 text-xs font-semibold text-slate-600 text-right">
               พิมพ์เมื่อ: {new Date().toLocaleString('th-TH')}
             </div>
           </div>
