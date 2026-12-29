@@ -261,7 +261,8 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     const diff = parseNumber(eod.difference || 0);
     const sumPaid = cashSales + transferSales + onlineSales + creditSales;
     const rawTotal = parseNumber(eod.totalSales);
-    const eodSales = Math.max(0, ((codSales > 0 && Math.abs(rawTotal - (sumPaid + codSales)) <= 2) ? sumPaid : (rawTotal > 0 ? rawTotal : sumPaid)) + diff);
+    const eodBaseTotal = rawTotal > 0 ? (codSales > 0 && Math.abs(rawTotal - sumPaid) <= 2 ? sumPaid + codSales : rawTotal) : (sumPaid + codSales);
+    const eodSales = Math.max(0, eodBaseTotal + diff);
 
     const bdCourse = hasBd ? bd.course : parseNumber(eod.courseSales || 0);
     const bdCream = hasBd ? bd.cream : parseNumber(eod.productSales || 0);

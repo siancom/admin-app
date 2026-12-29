@@ -295,11 +295,9 @@ export default function SalesHistoryModal({
                 const expectedCash = (todaySalesBreakdown?.cash || 0) + (Number(String(eodData?.floatCash).replace(/,/g, '')) || 0);
                 const shopeeSales = todaySalesBreakdown?.online || 0;
                 const pureCodSales = Math.max(0, (todaySalesBreakdown?.cod || 0) - shopeeSales);
-                const regularCodSales = todaySalesBreakdown?.regularCod ?? pureCodSales;
-                const splitPendingSales = todaySalesBreakdown?.splitPending || 0;
                 const nonCashSales = (todaySalesBreakdown?.transfer || 0) + shopeeSales;
-                // 🌟 ยอดขายจริงวันนี้ รวมยอดค้าง/COD ปกติด้วย (ยกเว้นยอดค้างจากการแบ่งจ่ายและเบิกเครดิต)
-                const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + shopeeSales + regularCodSales;
+                // 🌟 ยอดขายจริงวันนี้ รวมยอดค้าง/COD ทั้งหมดด้วย (ไม่รวมเบิกเครดิต)
+                const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + shopeeSales + pureCodSales;
                 
                 const floatCashNum = Number(String(eodData?.floatCash).replace(/,/g, '')) || 0;
                 const expectedDeposit = (todaySalesBreakdown?.cash || 0) + nonCashSales;
@@ -325,14 +323,9 @@ export default function SalesHistoryModal({
                                 รวม Shopee ฿{shopeeSales.toLocaleString()}
                               </span>
                             )}
-                            {regularCodSales > 0 && (
+                            {pureCodSales > 0 && (
                               <span className="text-[10px] text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full font-bold">
-                                รวมยอดค้าง/COD ฿{regularCodSales.toLocaleString()}
-                              </span>
-                            )}
-                            {splitPendingSales > 0 && (
-                              <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-bold">
-                                ค้างแบ่งจ่าย ฿{splitPendingSales.toLocaleString()} (ไม่รวมยอดขาย)
+                                รวมยอดค้าง/COD ฿{pureCodSales.toLocaleString()}
                               </span>
                             )}
                             {todaySalesBreakdown?.credit > 0 && (

@@ -217,10 +217,9 @@ export const getEffectiveOrderPrice = (o) => {
   }
   const rawPrice = parseNumber(o?.price ?? o?.total ?? o?.totalPrice ?? o?.netPrice ?? 0);
   const creditPaid = parseNumber(o?.splitPayment?.credit || o?.creditPaidAmount || 0);
-  // 🌟 ยอดค้าง/COD ปกติรวมเป็นยอดขายทันที | ยกเว้นเฉพาะยอดค้างจากการแบ่งจ่าย/ผ่อนชำระที่ไม่รวมเป็นยอดขาย
-  const excludedPending = isOrderSplitInstallment(o) ? getOrderPendingCodAmount(o) : 0;
-  if (creditPaid + excludedPending >= rawPrice && rawPrice > 0) return 0;
-  return Math.max(0, rawPrice - creditPaid - excludedPending);
+  // 🌟 นำยอดค้าง/COD มารวมคิดเป็นยอดขายทั้งหมด (หักออกเฉพาะเบิกใช้เครดิตเท่านั้น)
+  if (creditPaid >= rawPrice && rawPrice > 0) return 0;
+  return Math.max(0, rawPrice - creditPaid);
 };
 
 export const parsePaymentBreakdown = (o) => {
@@ -416,7 +415,7 @@ export default function DailySalesBannerChart({
       const sumPaidChannels = parseNumber(ds.cashSales) + parseNumber(ds.transferSales) + parseNumber(ds.onlineSales || 0);
       const rawTotal = parseNumber(ds.totalSales);
       // หัก codSales ออกหากใบส่งยอดเก่าเคยรวมยอดค้างชำระไว้ใน totalSales
-      const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
+      const tSales = rawTotal > 0 ? (rawCod > 0 && Math.abs(rawTotal - sumPaidChannels) <= 2 ? sumPaidChannels + rawCod : rawTotal) : (sumPaidChannels + rawCod);
       const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
       const dayEod = Math.max(0, baseSales + diff);
       
@@ -582,7 +581,7 @@ export default function DailySalesBannerChart({
 
         const sumPaidChannels = cashSales + transferSales + onlineSales + creditSales;
         const rawTotal = parseNumber(ds.totalSales);
-        const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
+        const tSales = rawTotal > 0 ? (rawCod > 0 && Math.abs(rawTotal - sumPaidChannels) <= 2 ? sumPaidChannels + rawCod : rawTotal) : (sumPaidChannels + rawCod);
         const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
         const dayEod = Math.max(0, baseSales + diff);
 
@@ -1888,7 +1887,7 @@ export default function DailySalesBannerChart({
                           const nextDayFloat = hasNextFloat ? parseNumber(eod.nextDayFloat) : floatCash;
                           const sumPaidChannels = cashSales + transferSales + onlineSales + creditSales;
                           const rawTotal = parseNumber(eod.totalSales);
-                          const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
+                          const tSales = rawTotal > 0 ? (rawCod > 0 && Math.abs(rawTotal - sumPaidChannels) <= 2 ? sumPaidChannels + rawCod : rawTotal) : (sumPaidChannels + rawCod);
                           const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
                           const dayTotal = Math.max(0, baseSales + diff);
                           const eodIso = extractIsoDate(eod.date || eod.createdAt);

@@ -3367,10 +3367,10 @@ export default function POSSystem({
          }
          
          let orderTotal = isShopeeOrder ? shopeeAmt : resolvedOrderPrice;
-         // 🌟 ยอดค้าง/COD ปกติรวมในยอดขายรายวัน ยกเว้นยอดค้างจากการแบ่งจ่าย (currentSplitPending) และยอดเบิกเครดิต
+         // 🌟 นำยอดค้าง/COD มารวมคิดเป็นยอดขายทั้งหมด (หักออกเฉพาะเบิกใช้เครดิตเท่านั้น)
          const orderCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
          const baseAfterCredit = o.price !== undefined ? Math.max(0, orderTotal - (o.isCreditPaid ? orderTotal : 0)) : Math.max(0, orderTotal - orderCredit);
-         const nonCreditOrderTotal = isShopeeOrder ? baseAfterCredit : Math.max(0, baseAfterCredit - currentSplitPending);
+         const nonCreditOrderTotal = baseAfterCredit;
 
          let pSum = 0;
          let cSum = 0;
@@ -3448,9 +3448,10 @@ export default function POSSystem({
     return { cash, transfer, totalTransferTip, cod, regularCod, splitPending, credit, transferDetails, pendingDetails, shopeeDetails, allSalesDetails, productSalesAmt, courseSalesAmt, manualSalesAmt, online };
   }, [orders, histories, globalBranch, posFilterDate]);
 
-  // 🌟 คำนวณยอดขายรวมจริงวันนี้ (สด + โอน + Shopee สุทธิ + ค้าง/COD ปกติ | ไม่รวมค้างจากการแบ่งจ่าย และไม่รวมเบิกเครดิต)
+  // 🌟 คำนวณยอดขายรวมจริงวันนี้ (สด + โอน + Shopee สุทธิ + ยอดค้าง/COD ทั้งหมด | ไม่รวมเบิกเครดิต)
   const totalTodayRevenue = useMemo(() => {
-    const fromBreakdown = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.online || 0) + (todaySalesBreakdown?.regularCod || 0);
+    const pureCod = Math.max(0, (todaySalesBreakdown?.cod || 0) - (todaySalesBreakdown?.online || 0));
+    const fromBreakdown = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.online || 0) + pureCod;
     return fromBreakdown > 0 ? fromBreakdown : (todaySales || 0);
   }, [todaySalesBreakdown, todaySales]);
 
