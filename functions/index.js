@@ -5244,6 +5244,14 @@ exports.irisLotteryVoice = functions
           targetLangName === 'Thai'
             ? 'Speak in Thai as a warm, gracious, smiling luxury beauty clinic receptionist confirming an appointment for a valued guest with genuine Thai hospitality and elegance (never robotic):'
             : `Speak in fluent, natural ${targetLangName} as a warm, gracious, smiling luxury beauty clinic receptionist at IRIS Clinic Koh Samui confirming an appointment for a valued international guest with elegance and genuine hospitality (never robotic):`,
+        skin_advisor:
+          targetLangName === 'Thai'
+            ? 'Speak in Thai as a warm, enthusiastic, caring luxury beauty specialist at IRIS Clinic Koh Samui presenting an AI facial skin analysis result! Sound genuinely admiring, lively, encouraging, and naturally expressive like a friendly beauty expert sharing exciting skincare insights (never robotic):'
+            : `Speak in fluent, natural ${targetLangName} as a warm, enthusiastic, caring luxury beauty specialist at IRIS Clinic Koh Samui presenting an AI facial skin analysis result with genuine warmth, liveliness, and encouragement (never robotic):`,
+        tarot_reader:
+          targetLangName === 'Thai'
+            ? 'Speak in Thai as a charming, mystical, warm Thai tarot fortune teller unveiling a destiny reading! Sound enchanting, captivating, gently dramatic yet deeply comforting and joyful with expressive natural Thai intonation (never robotic):'
+            : `Speak in fluent, natural ${targetLangName} as a charming, mystical, warm tarot fortune teller unveiling a destiny reading with enchanting, expressive, comforting intonation (never robotic):`,
       };
 
       const promptText = `${styleDirections[mood] || styleDirections.win}\n"${cleanText}"`;
