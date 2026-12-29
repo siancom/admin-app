@@ -346,9 +346,9 @@ export default function DailySalesPreviewModal({
         if (!h || h.isCancelled || h.isRefunded) return;
         const st = String(h['สถานะ'] || h.status || '').trim();
         if (st === 'ยกเลิก' || st === 'คืนเงินแล้ว') return;
-        if (normBranch) {
+        if (branch && branch !== 'ทั้งหมด') {
           const hb = normalizeBranchName(h['สาขา'] || h.branch || 'เฉวง');
-          if (hb && hb !== normBranch) return;
+          if (hb && hb !== normTargetBranch) return;
         }
         const hIso = extractIsoDate(h['วันที่'] || h.col_1 || h.createdAt);
         if (hIso !== dateIso) return;
