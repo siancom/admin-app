@@ -9,8 +9,9 @@ import {
   Camera, Image as ImageIcon, ShieldCheck, ShieldAlert, RefreshCcw, PenTool, Edit3,
   Bell, List, LayoutGrid, ScanLine, CalendarDays, ChevronLeft, ChevronUp, ChevronDown, BarChart3, Store, UserCheck, Wallet, Loader2, Scissors, Ticket, Gift, CreditCard, RefreshCw, Bot, Key, EyeOff,
   Send, MessageSquare, ToggleLeft, ToggleRight, TestTube, ExternalLink, Zap, Target, Droplet, Syringe, Pill, Truck, Star,
-  Filter, RotateCcw, Lock, Unlock, CalendarClock, Save, FileCheck, Copy, BookOpen, Scale
+  Filter, RotateCcw, Lock, Unlock, CalendarClock, Save, FileCheck, Copy, BookOpen, Scale, Volume2, VolumeX
 } from 'lucide-react';
+import { speakBookingAlert, formatAdminBookingSpeech, unlockBookingAudio } from './utils/bookingVoiceAlert';
 
 // --- SERVICE TYPE HELPER ---
 export const getServiceIcons = (courseName) => {
@@ -883,6 +884,25 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('adminNotifConfig', JSON.stringify(adminNotifConfig));
   }, [adminNotifConfig]);
+
+  const [bookingVoiceEnabled, setBookingVoiceEnabled] = useState(() => {
+    try {
+      const v = localStorage.getItem('iris_admin_booking_voice');
+      return v === null ? true : v === '1';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('iris_admin_booking_voice', bookingVoiceEnabled ? '1' : '0');
+    } catch {}
+  }, [bookingVoiceEnabled]);
+  useEffect(() => {
+    const onFirstGesture = () => unlockBookingAudio();
+    window.addEventListener('pointerdown', onFirstGesture, { once: true });
+    return () => window.removeEventListener('pointerdown', onFirstGesture);
+  }, []);
 
   const [notifToast, setNotifToast] = useState({ show: false, title: '', message: '', type: 'info' });
 
@@ -4264,28 +4284,65 @@ export default function App() {
       }
 
       const prevBookings = prevBookingsRef.current;
+      const shouldSpeak = bookingVoiceEnabled && adminNotifConfig.soundAlert !== false;
+      const newlyAdded = [];
       
       bookings.forEach(curr => {
           const prev = prevBookings.find(b => b.id === curr.id);
-          if (prev) {
-              const prevSt = getBookingStatus(prev);
-              const currSt = getBookingStatus(curr);
-              const prevDt = getSafeDateTime(prev);
-              const currDt = getSafeDateTime(curr);
-              
-              if (prevSt !== 'ยกเลิก' && currSt === 'ยกเลิก') {
-                  triggerToast('❌ คิวถูกยกเลิก!', `คิวนัดหมายของ ${curr.customerName || 'ลูกค้า'} ถูกยกเลิก`, 'alert');
+          if (!prev) {
+              newlyAdded.push(curr);
+              return;
+          }
+          const prevSt = getBookingStatus(prev);
+          const currSt = getBookingStatus(curr);
+          const prevDt = getSafeDateTime(prev);
+          const currDt = getSafeDateTime(curr);
+          
+          if (prevSt !== 'ยกเลิก' && currSt === 'ยกเลิก') {
+              triggerToast('❌ คิวถูกยกเลิก!', `คิวนัดหมายของ ${curr.customerName || 'ลูกค้า'} ถูกยกเลิก`, 'alert');
+              if (shouldSpeak) {
+                  speakBookingAlert({
+                      text: formatAdminBookingSpeech(curr, 'cancel'),
+                      mood: 'booking_admin',
+                      chimeType: 'cancel',
+                  }).catch(() => {});
               }
-              
-              if (prevDt && currDt && prevDt !== currDt) {
-                  triggerToast('🗓️ มีการเลื่อนคิว!', `คิวของ ${curr.customerName || 'ลูกค้า'} เลื่อนไปเป็น ${formatDateTimeStr(currDt)}`, 'alert');
+          }
+          
+          if (prevDt && currDt && prevDt !== currDt) {
+              triggerToast('🗓️ มีการเลื่อนคิว!', `คิวของ ${curr.customerName || 'ลูกค้า'} เลื่อนไปเป็น ${formatDateTimeStr(currDt)}`, 'alert');
+              if (shouldSpeak) {
+                  speakBookingAlert({
+                      text: formatAdminBookingSpeech(curr, 'reschedule'),
+                      mood: 'booking_admin',
+                      chimeType: 'reschedule',
+                  }).catch(() => {});
               }
           }
       });
 
+      if (newlyAdded.length > 0 && newlyAdded.length <= 3) {
+          const latestNew = newlyAdded[0];
+          const newSt = getBookingStatus(latestNew);
+          if (newSt !== 'ยกเลิก') {
+              triggerToast(
+                  '📅 มีคิวจองใหม่เข้ามา!',
+                  `${latestNew.customerName || 'ลูกค้า'} • ${latestNew.serviceName || latestNew.courseName || 'จองคิว'} ${latestNew.time ? `เวลา ${latestNew.time}` : ''}`,
+                  'alert'
+              );
+              if (shouldSpeak) {
+                  speakBookingAlert({
+                      text: formatAdminBookingSpeech(latestNew, 'new'),
+                      mood: 'booking_admin',
+                      chimeType: 'new',
+                  }).catch(() => {});
+              }
+          }
+      }
+
       prevPendingCount.current = totalPendingCount;
       prevBookingsRef.current = JSON.parse(JSON.stringify(bookings));
-  }, [bookings, totalPendingCount, isDbConnected, isCloudLoading, adminNotifConfig.soundAlert]);
+  }, [bookings, totalPendingCount, isDbConnected, isCloudLoading, adminNotifConfig.soundAlert, bookingVoiceEnabled]);
 
   // 🌟 ฟังก์ชันเลื่อนไปวันที่ต้องการใน Timeline 🌟
   const jumpToDate = (dateStr) => {
@@ -8399,6 +8456,48 @@ const flexMessage = {
             >
               <Store size={16} /> {globalBranch}
             </button>
+            {/* 🔊 ปุ่มเปิด-ปิด & ทดสอบเสียงพูด AI แจ้งเตือนจองคิว */}
+            <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl p-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  unlockBookingAudio();
+                  const next = !bookingVoiceEnabled;
+                  setBookingVoiceEnabled(next);
+                  triggerToast(
+                    next ? '🔊 เปิดเสียงประกาศคิว AI แล้ว' : '🔇 ปิดเสียงประกาศคิวชั่วคราว',
+                    next ? 'เมื่อมีคิวจองใหม่ เลื่อนคิว หรือยกเลิก ระบบจะประกาศเสียงให้อัตโนมัติ' : 'จะยังแสดงแจ้งเตือนบนหน้าจอตามปกติ',
+                    'info'
+                  );
+                }}
+                className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${
+                  bookingVoiceEnabled
+                    ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                    : 'bg-slate-200 text-slate-500 hover:bg-slate-300'
+                }`}
+                title="เปิด/ปิดเสียงพูด AI แจ้งเตือนเมื่อมีคิวจองใหม่"
+              >
+                {bookingVoiceEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                <span className="hidden md:inline">{bookingVoiceEnabled ? 'เสียงคิว' : 'ปิดเสียง'}</span>
+              </button>
+              {bookingVoiceEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockBookingAudio();
+                    speakBookingAlert({
+                      text: `ทดสอบเสียงแจ้งเตือนคิวจองค่ะ มีคิวจองใหม่ คุณลูกค้าไอริส เวลา 14 นาฬิกา สาขา${String(globalBranch || 'เฉวง').replace(/^สาขา/, '')} ค่ะ`,
+                      mood: 'booking_admin',
+                      chimeType: 'new',
+                    }).catch(() => {});
+                  }}
+                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-teal-700 hover:bg-teal-100 transition-colors cursor-pointer"
+                  title="ทดสอบเสียงกระดิ่งและเสียงพูด AI แจ้งเตือนจองคิว"
+                >
+                  ทดสอบ
+                </button>
+              )}
+            </div>
             <div className="relative shrink-0">
                <button onClick={() => setIsNotificationOpen(!isNotificationOpen)} className="p-2 relative text-gray-500 hover:text-teal-600 hover:bg-teal-50 rounded-xl transition-colors">
                   <Bell size={20} />

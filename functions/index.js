@@ -5226,6 +5226,8 @@ exports.irisLotteryVoice = functions
         win: 'Speak in Thai as a cheerful, bright, warm Thai woman congratulating a friend who just won the lottery! Sound genuinely happy, lively, and expressive:',
         nearmiss: 'Speak in Thai as a playful, warm, empathetic Thai woman who is amazed at how close the lottery number was! Sound gently disappointed for a split second then encouraging, smiling, and supportive:',
         miss: 'Speak in Thai as a gentle, warm, kind Thai woman comforting and cheering up a friend with a smile and positive energy:',
+        booking_admin: 'Speak in Thai as a polite, bright, clear luxury beauty clinic receptionist announcing a customer appointment notification at the front desk counter! Sound attentive, warm, articulate, and completely natural (never robotic):',
+        booking_customer: 'Speak in Thai as a warm, gracious, smiling luxury beauty clinic receptionist confirming an appointment for a valued guest with genuine Thai hospitality and elegance (never robotic):',
       };
 
       const promptText = `${styleDirections[mood] || styleDirections.win}\n"${cleanText}"`;
