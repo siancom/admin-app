@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { X, Printer, Store, Download } from 'lucide-react';
 import { useReactToPrint } from 'react-to-print';
 import { toPng } from 'html-to-image';
-import { isShopeeOrder, getEffectiveOrderPrice } from './DailySalesBannerChart';
+import { isShopeeOrder, getEffectiveOrderPrice, getEodIncludedCodSales, computeEodBaseSales } from './DailySalesBannerChart';
 
 export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eods, filterBranch, branchOptions = [], orders = [], expenses = [] }) {
   const printRef = useRef();
@@ -248,6 +248,14 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     .filter(e => !isStockPurchaseExpense(e))
     .reduce((sum, e) => sum + parseNumber(e.amount), 0);
 
+  const ordersByIdMap = useMemo(() => {
+    const map = new Map();
+    (orders || []).forEach((o) => {
+      if (o?.id) map.set(String(o.id), o);
+    });
+    return map;
+  }, [orders]);
+
   const computeRowMetrics = (eod) => {
     const iso = getIsoDateStr(eod.date || eod.createdAt);
     const hasBd = iso in dailyBreakdown;
@@ -257,11 +265,10 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     const transferSales = parseNumber(eod.transferSales || eod.totalTransfer || 0);
     const onlineSales = parseNumber(eod.onlineSales || 0);
     const creditSales = parseNumber(eod.creditSales || 0);
-    const codSales = parseNumber(eod.codSales || 0);
+    const includedCod = getEodIncludedCodSales(eod, ordersByIdMap);
     const diff = parseNumber(eod.difference || 0);
     const sumPaid = cashSales + transferSales + onlineSales + creditSales;
-    const rawTotal = parseNumber(eod.totalSales);
-    const eodBaseTotal = rawTotal > 0 ? (codSales > 0 && Math.abs(rawTotal - sumPaid) <= 2 ? sumPaid + codSales : rawTotal) : (sumPaid + codSales);
+    const eodBaseTotal = computeEodBaseSales(eod, sumPaid, includedCod);
     const eodSales = Math.max(0, eodBaseTotal + diff);
 
     const bdCourse = hasBd ? bd.course : parseNumber(eod.courseSales || 0);
@@ -284,11 +291,11 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
       ? (storedDeposit > 0
           ? storedDeposit
           : hasStoredRemit
-            ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid + codSales)
-            : (expectedFullCashRemit + nonCashPaid + codSales))
-      : (expectedFullCashRemit + nonCashPaid + codSales);
+            ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid + includedCod)
+            : (expectedFullCashRemit + nonCashPaid + includedCod))
+      : (expectedFullCashRemit + nonCashPaid + includedCod);
 
-    const pendingAmt = codSales;
+    const pendingAmt = includedCod;
 
     return {
       iso,
