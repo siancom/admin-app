@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { X, Printer, Store, Download } from 'lucide-react';
 import { useReactToPrint } from 'react-to-print';
 import { toPng } from 'html-to-image';
-import { isShopeeOrder, getEffectiveOrderPrice, getEodIncludedCodSales, computeEodBaseSales } from './DailySalesBannerChart';
+import { isShopeeOrder, getEffectiveOrderPrice, getEodIncludedCodSales, computeEodBaseSales, getOrderCreditCreamShiftAmount } from './DailySalesBannerChart';
 
 export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eods, filterBranch, branchOptions = [], orders = [], expenses = [] }) {
   const printRef = useRef();
@@ -86,7 +86,13 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
         if (!oDate || !oDate.startsWith(monthStr)) return;
         
         if (!breakdown[oDate]) {
-           breakdown[oDate] = { course: 0, cream: 0, manual: 0, cogs: 0 };
+           breakdown[oDate] = { course: 0, cream: 0, manual: 0, cogs: 0, creditCreamShift: 0 };
+        }
+
+        // เก็บมูลค่าครีมที่เบิกจากเครดิตคอร์ส เพื่อโยกจากฝั่งคอร์ส → ฝั่งครีม (ไม่เพิ่มยอดขายรวม)
+        const creditShift = getOrderCreditCreamShiftAmount(o);
+        if (creditShift > 0) {
+          breakdown[oDate].creditCreamShift += creditShift;
         }
         
         // 🌟 ใช้สูตรเดียวกับกราฟยอดขายรายวัน (รวมยอดค้าง/COD ปกติ ยกเว้นเฉพาะยอดค้างแบ่งจ่ายและเบิกเครดิต)
@@ -162,6 +168,14 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
               breakdown[oDate].cogs += parseNumber(o.totalCost);
             }
         }
+     });
+     // โยกมูลค่าครีมที่เบิกจากเครดิตคอร์สในแต่ละวัน ออกจากยอดคอร์ส → ไปรวมฝั่งครีม (ยอดรวมวันนั้นคงเดิมเป๊ะ)
+     Object.keys(breakdown).forEach((d) => {
+       const shift = Math.min(breakdown[d].creditCreamShift || 0, breakdown[d].course || 0);
+       if (shift > 0) {
+         breakdown[d].course -= shift;
+         breakdown[d].cream += shift;
+       }
      });
      return breakdown;
   }, [orders, monthStr, normLocalBranch]);

@@ -285,6 +285,26 @@ export const getEffectiveOrderPrice = (o) => {
   return Math.max(0, rawPrice - creditPaid - excludedPending);
 };
 
+// มูลค่าครีม/สินค้าที่ลูกค้าเบิกด้วยเครดิตคอร์สในวันนั้น (โยกจากฝั่งคอร์ส → ฝั่งสินค้า/ครีม โดยไม่เพิ่มยอดขายรวม)
+export const getOrderCreditCreamShiftAmount = (o) => {
+  if (!o || isShopeeOrder(o)) return 0;
+  const creditPaid = parseNumber(o?.splitPayment?.credit || o?.creditPaidAmount || 0);
+  if (creditPaid <= 0) return 0;
+  if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
+    let rawCourse = 0;
+    let rawProduct = 0;
+    o.cartItems.forEach((it) => {
+      const line = parseNumber(it.price) * parseNumber(it.qty || 1);
+      if (it.type === 'course' || it.type === 'service') rawCourse += line;
+      else rawProduct += line;
+    });
+    const totalRaw = rawCourse + rawProduct;
+    if (totalRaw <= 0) return 0;
+    return creditPaid * (rawProduct / totalRaw);
+  }
+  return isCourseOrder(o) ? 0 : creditPaid;
+};
+
 export const parsePaymentBreakdown = (o) => {
   let cash = 0;
   let transfer = 0;
@@ -799,10 +819,17 @@ export default function DailySalesBannerChart({
       }
       const iso = extractIsoDate(o.orderDateIso || o.date || o.createdAt);
       if (!iso || !iso.startsWith(currentMonthPrefix)) return;
+
+      if (!orderSplitByIso[iso]) orderSplitByIso[iso] = { course: 0, product: 0, creditCreamShift: 0 };
+
+      // เก็บมูลค่าครีมที่เบิกจากเครดิตคอร์ส เพื่อโยกจากฝั่งคอร์ส → ฝั่งสินค้า/ครีม (ไม่เพิ่มยอดขายรวม)
+      const creditShift = getOrderCreditCreamShiftAmount(o);
+      if (creditShift > 0) {
+        orderSplitByIso[iso].creditCreamShift += creditShift;
+      }
+
       const eff = getEffectiveOrderPrice(o);
       if (eff <= 0) return;
-
-      if (!orderSplitByIso[iso]) orderSplitByIso[iso] = { course: 0, product: 0 };
 
       if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
         let rawCourse = 0;
@@ -867,6 +894,14 @@ export default function DailySalesBannerChart({
           dayProduct = Math.floor(dayProduct * ratio);
           dayCourse = Math.max(0, Math.floor(dayTotal - dayProduct));
         }
+      }
+
+      // โยกมูลค่าครีมที่เบิกจากเครดิตคอร์สในวันนั้น ออกจากยอดคอร์ส → ไปเพิ่มยอดสินค้า/ครีม (ผลรวมคงเดิมเป๊ะ)
+      const rawCreditShift = Math.round(orderSplitByIso[dateIso]?.creditCreamShift || 0);
+      const actualShift = Math.min(rawCreditShift, dayCourse);
+      if (actualShift > 0) {
+        dayCourse -= actualShift;
+        dayProduct += actualShift;
       }
 
       cappedByIso[dateIso] = { course: dayCourse, product: dayProduct };
