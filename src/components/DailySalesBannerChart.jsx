@@ -586,7 +586,9 @@ export default function DailySalesBannerChart({
         const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
         const dayEod = Math.max(0, baseSales + diff);
 
-        // ยึดยอดนำส่งจริงที่บันทึกไว้ในใบส่งยอด (รองรับทั้งวันเก่าที่ปัดเศษหลักร้อย และวันใหม่ที่คงเงินทอนเท่าเดิม)
+        // 📅 วันที่ 7 ธ.ค. 2569 (2026-12-07) เป็นวันสุดท้ายของระบบส่งยอดแบบเดิม (ปัดเศษเงินทอน)
+        // ตั้งแต่วันที่ 8 ธ.ค. 2569 เป็นต้นไปใช้ระบบใหม่ (เงินทอนคงที่ ส่งเงินสดเต็มจำนวน)
+        const isLegacyCutoffDay = dIso && dIso <= '2026-12-07';
         const expectedFullCashRemit = Math.max(0, cashSales + diff);
         const hasStoredRemit = ds.remitAmount !== undefined && ds.remitAmount !== null && ds.remitAmount !== '';
         const storedDeposit = parseNumber(ds.totalDeposit || ds.expectedDeposit || 0);
@@ -594,16 +596,18 @@ export default function DailySalesBannerChart({
 
         let dayCashRemitted = expectedFullCashRemit;
         let dayDeposit = expectedFullCashRemit + nonCashPaid;
-        if (hasStoredRemit) {
-          dayCashRemitted = Math.max(0, parseNumber(ds.remitAmount));
-          dayDeposit = dayCashRemitted + nonCashPaid;
-        } else if (storedDeposit > 0) {
-          dayDeposit = storedDeposit;
-          dayCashRemitted = Math.max(0, storedDeposit - nonCashPaid);
+        if (isLegacyCutoffDay) {
+          if (hasStoredRemit) {
+            dayCashRemitted = Math.max(0, parseNumber(ds.remitAmount));
+            dayDeposit = dayCashRemitted + nonCashPaid;
+          } else if (storedDeposit > 0) {
+            dayDeposit = storedDeposit;
+            dayCashRemitted = Math.max(0, storedDeposit - nonCashPaid);
+          }
         }
 
         const dayRetainedInFloat = expectedFullCashRemit - dayCashRemitted;
-        if (Math.abs(dayRetainedInFloat) >= 1 || (hasNextFloat && floatCash > 0 && Math.abs(nextDayFloat - floatCash) >= 1)) {
+        if (isLegacyCutoffDay || Math.abs(dayRetainedInFloat) >= 1) {
           legacyFloatDaysCount += 1;
         }
 
@@ -1887,19 +1891,21 @@ export default function DailySalesBannerChart({
                           const tSales = (rawCod > 0 && Math.abs(rawTotal - (sumPaidChannels + rawCod)) <= 2) ? sumPaidChannels : rawTotal;
                           const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
                           const dayTotal = Math.max(0, baseSales + diff);
+                          const eodIso = extractIsoDate(eod.date || eod.createdAt);
+                          const isLegacyCutoffDay = eodIso && eodIso <= '2026-12-07';
                           const expectedFullCashRemit = Math.max(0, cashSales + diff);
                           const hasStoredRemit = eod.remitAmount !== undefined && eod.remitAmount !== null && eod.remitAmount !== '';
                           const storedDeposit = parseNumber(eod.totalDeposit || eod.expectedDeposit || 0);
                           const nonCashPaid = transferSales + onlineSales + creditSales;
-                          const cashRemitted = hasStoredRemit
-                            ? Math.max(0, parseNumber(eod.remitAmount))
-                            : storedDeposit > 0
-                              ? Math.max(0, storedDeposit - nonCashPaid)
-                              : expectedFullCashRemit;
-                          const dayDeposit = hasStoredRemit
-                            ? (cashRemitted + nonCashPaid)
-                            : (storedDeposit > 0 ? storedDeposit : (expectedFullCashRemit + nonCashPaid));
-                          const isLegacyFloatDay = Math.abs(expectedFullCashRemit - cashRemitted) >= 1 || (hasNextFloat && floatCash > 0 && Math.abs(nextDayFloat - floatCash) >= 1);
+                          const cashRemitted = isLegacyCutoffDay
+                            ? (hasStoredRemit
+                                ? Math.max(0, parseNumber(eod.remitAmount))
+                                : storedDeposit > 0
+                                  ? Math.max(0, storedDeposit - nonCashPaid)
+                                  : expectedFullCashRemit)
+                            : expectedFullCashRemit;
+                          const dayDeposit = cashRemitted + nonCashPaid;
+                          const isLegacyFloatDay = isLegacyCutoffDay;
 
                           return (
                             <tr key={idx} className="hover:bg-slate-800/60 transition-colors">

@@ -272,12 +272,18 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     const finalManual = bdManual;
     const finalCourse = hasBd && bdTotal > 0 ? bdCourse : Math.max(0, finalTotalSales - finalCream - finalManual);
 
+    // 📅 วันที่ 7 ธ.ค. 2569 (2026-12-07) เป็นวันสุดท้ายของระบบส่งยอดแบบเดิม (ปัดเศษเงินทอน)
+    // ตั้งแต่วันที่ 8 ธ.ค. 2569 เป็นต้นไปใช้ระบบใหม่ (เงินทอนคงที่ นำฝากสดเต็มจำนวน + โอน/ออนไลน์)
+    const isLegacyCutoffDay = iso && iso <= '2026-12-07';
     const hasStoredRemit = eod.remitAmount !== undefined && eod.remitAmount !== null && eod.remitAmount !== '';
     const storedDeposit = parseNumber(eod.totalDeposit || eod.expectedDeposit || 0);
     const nonCashPaid = transferSales + onlineSales + creditSales;
-    const finalDeposit = hasStoredRemit
-      ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid)
-      : (storedDeposit > 0 ? storedDeposit : (Math.max(0, cashSales + diff) + nonCashPaid));
+    const expectedFullCashRemit = Math.max(0, cashSales + diff);
+    const finalDeposit = isLegacyCutoffDay
+      ? (hasStoredRemit
+          ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid)
+          : (storedDeposit > 0 ? storedDeposit : (expectedFullCashRemit + nonCashPaid)))
+      : (expectedFullCashRemit + nonCashPaid);
 
     const pendingAmt = codSales;
 
