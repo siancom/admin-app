@@ -280,9 +280,11 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     const nonCashPaid = transferSales + onlineSales + creditSales;
     const expectedFullCashRemit = Math.max(0, cashSales + diff);
     const finalDeposit = isLegacyCutoffDay
-      ? (hasStoredRemit
-          ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid)
-          : (storedDeposit > 0 ? storedDeposit : (expectedFullCashRemit + nonCashPaid)))
+      ? (storedDeposit > 0
+          ? storedDeposit
+          : hasStoredRemit
+            ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid)
+            : (expectedFullCashRemit + nonCashPaid))
       : (expectedFullCashRemit + nonCashPaid);
 
     const pendingAmt = codSales;

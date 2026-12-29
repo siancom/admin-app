@@ -597,12 +597,12 @@ export default function DailySalesBannerChart({
         let dayCashRemitted = expectedFullCashRemit;
         let dayDeposit = expectedFullCashRemit + nonCashPaid;
         if (isLegacyCutoffDay) {
-          if (hasStoredRemit) {
-            dayCashRemitted = Math.max(0, parseNumber(ds.remitAmount));
-            dayDeposit = dayCashRemitted + nonCashPaid;
-          } else if (storedDeposit > 0) {
+          if (storedDeposit > 0) {
             dayDeposit = storedDeposit;
             dayCashRemitted = Math.max(0, storedDeposit - nonCashPaid);
+          } else if (hasStoredRemit) {
+            dayCashRemitted = Math.max(0, parseNumber(ds.remitAmount));
+            dayDeposit = dayCashRemitted + nonCashPaid;
           }
         }
 
@@ -1897,14 +1897,20 @@ export default function DailySalesBannerChart({
                           const hasStoredRemit = eod.remitAmount !== undefined && eod.remitAmount !== null && eod.remitAmount !== '';
                           const storedDeposit = parseNumber(eod.totalDeposit || eod.expectedDeposit || 0);
                           const nonCashPaid = transferSales + onlineSales + creditSales;
+                          const dayDeposit = isLegacyCutoffDay
+                            ? (storedDeposit > 0
+                                ? storedDeposit
+                                : hasStoredRemit
+                                  ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid)
+                                  : (expectedFullCashRemit + nonCashPaid))
+                            : (expectedFullCashRemit + nonCashPaid);
                           const cashRemitted = isLegacyCutoffDay
-                            ? (hasStoredRemit
-                                ? Math.max(0, parseNumber(eod.remitAmount))
-                                : storedDeposit > 0
-                                  ? Math.max(0, storedDeposit - nonCashPaid)
+                            ? (storedDeposit > 0
+                                ? Math.max(0, storedDeposit - nonCashPaid)
+                                : hasStoredRemit
+                                  ? Math.max(0, parseNumber(eod.remitAmount))
                                   : expectedFullCashRemit)
                             : expectedFullCashRemit;
-                          const dayDeposit = cashRemitted + nonCashPaid;
                           const isLegacyFloatDay = isLegacyCutoffDay;
 
                           return (
