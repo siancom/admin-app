@@ -194,15 +194,33 @@ export const getOrderPendingCodAmount = (o) => {
   return 0;
 };
 
+export const isOrderSplitInstallment = (o) => {
+  if (!o) return false;
+  const methodStr = String(o?.paymentMethod || o?.method || o?.paymentType || '').trim();
+  if (o.isInstallment || methodStr.includes('แบ่งจ่าย') || methodStr.includes('ผ่อน')) return true;
+  const pendingCod = getOrderPendingCodAmount(o);
+  if (pendingCod <= 0) return false;
+  let paidCash = parseNumber(o?.splitPayment?.cash || 0);
+  let paidTransfer = parseNumber(o?.splitPayment?.transfer || 0);
+  if (methodStr.includes(':')) {
+    const mCash = methodStr.match(/เงินสด:\s*([\d,.]+)/);
+    const mTransfer = methodStr.match(/โอนเงิน:\s*([\d,.]+)/);
+    if (mCash) paidCash = Math.max(paidCash, parseNumber(mCash[1]));
+    if (mTransfer) paidTransfer = Math.max(paidTransfer, parseNumber(mTransfer[1]));
+  }
+  return (paidCash > 0 || paidTransfer > 0);
+};
+
 export const getEffectiveOrderPrice = (o) => {
   if (isShopeeOrder(o) && o?.shopeeNetReceived !== undefined && o?.shopeeNetReceived !== '') {
     return parseNumber(o.shopeeNetReceived);
   }
   const rawPrice = parseNumber(o?.price ?? o?.total ?? o?.totalPrice ?? o?.netPrice ?? 0);
   const creditPaid = parseNumber(o?.splitPayment?.credit || o?.creditPaidAmount || 0);
-  const pendingCod = getOrderPendingCodAmount(o);
-  if (creditPaid + pendingCod >= rawPrice && rawPrice > 0) return 0;
-  return Math.max(0, rawPrice - creditPaid - pendingCod);
+  // 🌟 ยอดค้าง/COD ปกติรวมเป็นยอดขายทันที | ยกเว้นเฉพาะยอดค้างจากการแบ่งจ่าย/ผ่อนชำระที่ไม่รวมเป็นยอดขาย
+  const excludedPending = isOrderSplitInstallment(o) ? getOrderPendingCodAmount(o) : 0;
+  if (creditPaid + excludedPending >= rawPrice && rawPrice > 0) return 0;
+  return Math.max(0, rawPrice - creditPaid - excludedPending);
 };
 
 export const parsePaymentBreakdown = (o) => {

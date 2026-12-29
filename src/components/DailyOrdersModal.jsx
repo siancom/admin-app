@@ -10,7 +10,8 @@ import {
   isShopeeOrder, 
   isOrderCompletedForRevenue, 
   getEffectiveOrderPrice, 
-  parsePaymentBreakdown 
+  parsePaymentBreakdown,
+  isOrderSplitInstallment
 } from './DailySalesBannerChart';
 import { normalizeBranchName, parseNumber } from '../utils/parse';
 import { cancelOrderAndRevertAll } from '../utils/orderCancellation';
@@ -408,8 +409,12 @@ export default function DailyOrdersModal({
                           ยกเลิกแล้ว
                         </span>
                       ) : breakdown.cod > 0 ? (
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
-                          {(String(order.paymentMethod || '').includes(':') || String(order.paymentMethod || '').includes('แบ่งจ่าย') || String(order.paymentMethod || '').includes('ผ่อน') || order.isInstallment)
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 ${
+                          isOrderSplitInstallment(order)
+                            ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                            : 'bg-teal-500/20 text-teal-300 border-teal-500/30'
+                        }`}>
+                          {isOrderSplitInstallment(order)
                             ? `ค้างแบ่งจ่าย ฿${breakdown.cod.toLocaleString()} (ไม่รวมยอดขาย)`
                             : `ค้างชำระ/COD ฿${breakdown.cod.toLocaleString()} (รวมยอดขาย)`}
                         </span>

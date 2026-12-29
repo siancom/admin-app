@@ -3279,17 +3279,14 @@ export default function POSSystem({
             }
          } else {
             const isCompositePayment = paymentStr.includes(':');
-            const isInstallmentOrSplit =
-              isCompositePayment ||
-              paymentStr.includes('แบ่งจ่าย') ||
-              paymentStr.includes('ผ่อน') ||
-              Boolean(o.isInstallment) ||
-              o.paymentMethod === 'split' ||
-              Boolean(o.splitPayment && ((parseNumber(o.splitPayment.cash) > 0 || parseNumber(o.splitPayment.transfer) > 0) && parseNumber(o.splitPayment.cod) > 0));
+            let orderCashAmt = 0;
             if (isCompositePayment) {
                if (paymentStr.includes('เงินสด:')) {
                   const match = paymentStr.match(/เงินสด:\s*([\d,.]+)/);
-                  if (match) cash += parseNumber(match[1]);
+                  if (match) {
+                    orderCashAmt = parseNumber(match[1]);
+                    cash += orderCashAmt;
+                  }
                }
                if (paymentStr.includes('โอนเงิน:')) {
                   const match = paymentStr.match(/โอนเงิน:\s*([\d,.]+)/);
@@ -3305,7 +3302,10 @@ export default function POSSystem({
                   currentCod += parseNumber(o.splitPayment?.cod || o.pendingAmount || o.unpaidAmount || 0);
                }
             } else {
-               if (paymentStr === 'เงินสด') cash += resolvedOrderPrice;
+               if (paymentStr === 'เงินสด') {
+                  orderCashAmt = resolvedOrderPrice;
+                  cash += resolvedOrderPrice;
+               }
                else if (paymentStr === 'โอนเงิน' || paymentStr === 'promptpay' || paymentStr === 'omise' || paymentStr.startsWith('omise_')) {
                   tAmt = resolvedOrderPrice;
                   transfer += tAmt;
@@ -3319,6 +3319,14 @@ export default function POSSystem({
                   currentCod += resolvedOrderPrice;
                }
             }
+
+            // 🌟 แบ่งจ่าย = มีการจ่ายบางส่วนวันนี้ (สดหรือโอน > 0) และมียอดค้างเหลืออยู่ หรือเป็นบิลผ่อน/แบ่งจ่ายชัดเจน
+            // ส่วนบิลที่ค้างทั้งบิล (เช่น "ค้าง/COD: 420" โดยไม่มียอดสด/โอน) = ยอดค้างปกติ ต้องรวมยอดขาย!
+            const isInstallmentOrSplit =
+              paymentStr.includes('แบ่งจ่าย') ||
+              paymentStr.includes('ผ่อน') ||
+              Boolean(o.isInstallment) ||
+              (currentCod > 0 && (orderCashAmt > 0 || tAmt > 0));
             
             if (currentCod > 0) {
                 cod += currentCod;
