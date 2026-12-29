@@ -166,6 +166,14 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
      return breakdown;
   }, [orders, monthStr, normLocalBranch]);
 
+  const ordersByIdMap = useMemo(() => {
+    const map = new Map();
+    (orders || []).forEach((o) => {
+      if (o?.id) map.set(String(o.id), o);
+    });
+    return map;
+  }, [orders]);
+
   // Reset localBranch when filterBranch changes or modal opens
   useEffect(() => {
     if (isOpen) {
@@ -247,14 +255,6 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
   const sumOpex = allPaidMonthlyExpenses
     .filter(e => !isStockPurchaseExpense(e))
     .reduce((sum, e) => sum + parseNumber(e.amount), 0);
-
-  const ordersByIdMap = useMemo(() => {
-    const map = new Map();
-    (orders || []).forEach((o) => {
-      if (o?.id) map.set(String(o.id), o);
-    });
-    return map;
-  }, [orders]);
 
   const computeRowMetrics = (eod) => {
     const iso = getIsoDateStr(eod.date || eod.createdAt);
