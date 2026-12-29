@@ -287,8 +287,11 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     const eodBaseTotal = computeEodBaseSales(eod, sumPaid, includedCod);
     const eodSales = Math.max(0, eodBaseTotal + diff);
 
-    const bdCourse = hasBd ? bd.course : parseNumber(eod.courseSales || 0);
-    const bdCream = hasBd ? bd.cream : parseNumber(eod.productSales || 0);
+    const bdCourseRaw = hasBd ? bd.course : parseNumber(eod.courseSales || 0);
+    const bdCreamRaw = hasBd ? bd.cream : parseNumber(eod.productSales || 0);
+    const eodManualCreamShift = hasBd ? Math.min(parseNumber(eod.courseCreamShift || 0), bdCourseRaw) : 0;
+    const bdCourse = Math.max(0, bdCourseRaw - eodManualCreamShift);
+    const bdCream = bdCreamRaw + eodManualCreamShift;
     const bdManual = hasBd ? bd.manual : parseNumber(eod.manualSales || 0);
     const bdTotal = bdCourse + bdCream + bdManual;
     const finalTotalSales = hasBd && bdTotal > 0 ? bdTotal : eodSales;

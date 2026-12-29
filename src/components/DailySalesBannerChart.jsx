@@ -967,8 +967,9 @@ export default function DailySalesBannerChart({
         }
       }
 
-      // โยกมูลค่าครีมที่เบิกจากเครดิตคอร์ส / เซตครีมในประวัติ (AppSheet) ออกจากยอดคอร์ส → ไปเพิ่มยอดสินค้า/ครีม (ผลรวมคงเดิมเป๊ะ)
-      const rawCreditShift = Math.round((orderSplitByIso[dateIso]?.creditCreamShift || 0) + (histShiftByIso[dateIso] || 0));
+      // โยกมูลค่าครีมที่เบิกจากเครดิตคอร์ส / เซตครีมในประวัติ (AppSheet) / ค่าที่บันทึกรายวัน ออกจากยอดคอร์ส → ไปเพิ่มยอดสินค้า/ครีม (ผลรวมคงเดิมเป๊ะ)
+      const eodManualCreamShift = parseNumber(eod.courseCreamShift || 0);
+      const rawCreditShift = Math.round((orderSplitByIso[dateIso]?.creditCreamShift || 0) + (histShiftByIso[dateIso] || 0) + eodManualCreamShift);
       const actualShift = Math.min(rawCreditShift, dayCourse);
       if (actualShift > 0) {
         dayCourse -= actualShift;
