@@ -5453,6 +5453,65 @@ const flexMessage = {
             showToast('⚠️ นี่คือคำสั่งซื้อ "เติมเครดิต" — อย่าอนุมัติผ่านปุ่มนี้ ให้ใช้หน้าเติมวงเงินเครดิต (Wallet) เพื่อเพิ่มเครดิตให้ลูกค้าแทน');
             return;
         }
+        // 💳 อนุมัติบิล "ชำระยอดค้าง (debt_payment)" จากแอปลูกค้า → หักยอดค้างบนคอร์สหรือออเดอร์ต้นทางอัตโนมัติ
+        if (order.itemType === 'debt_payment' || order.source === 'LIFF_DEBT_PAY' || String(order.orderNo || '').startsWith('DEBT-')) {
+            const cleanOrderPhoneDebt = String(order.customerPhone || order.cleanPhone || '').replace(/\D/g, '');
+            const matchedCustDebt = customersRaw.find(c => {
+                const cp = String(c.computedPhone || getFuzzyKey(c, ["เบอร์โทร", "col_3", "phone"]) || '').replace(/\D/g, '');
+                return cp && cleanOrderPhoneDebt && cp === cleanOrderPhoneDebt;
+            });
+            const paidAmt = parseNumber(order.price ?? order.totalPrice ?? order.itemPrice ?? 0);
+            const nowIso = new Date().toISOString();
+
+            if (!order.debtApplied && paidAmt > 0) {
+                if (order.debtTargetType === 'course' && order.targetCourseId) {
+                    const cRef = getDocRef('courses', order.targetCourseId);
+                    const cSnap = await getDoc(cRef);
+                    if (cSnap.exists()) {
+                        const cData = cSnap.data() || {};
+                        const curPending = parseNumber(cData['ยอดค้างชำระ'] ?? cData.pending ?? cData.col_pending ?? 0);
+                        const nextPending = Math.max(0, curPending - paidAmt);
+                        await updateDoc(cRef, {
+                            'ยอดค้างชำระ': String(nextPending),
+                            pending: nextPending,
+                            updatedAt: nowIso,
+                        });
+                    }
+                } else if (order.debtTargetType === 'order' && order.targetOrderId) {
+                    const oRef = getDocRef('orders', order.targetOrderId);
+                    const oSnap = await getDoc(oRef);
+                    if (oSnap.exists()) {
+                        const oData = oSnap.data() || {};
+                        const curPending = parseNumber(oData.pendingAmount ?? oData.unpaidAmount ?? oData.splitPayment?.cod ?? 0);
+                        const nextPending = Math.max(0, curPending - paidAmt);
+                        const patch = {
+                            pendingAmount: nextPending,
+                            unpaidAmount: nextPending,
+                            updatedAt: nowIso,
+                        };
+                        if (oData.splitPayment && typeof oData.splitPayment === 'object') {
+                            patch.splitPayment = { ...oData.splitPayment, cod: nextPending };
+                        }
+                        if (nextPending === 0) {
+                            patch.status = 'ชำระเงินแล้ว';
+                        }
+                        await updateDoc(oRef, patch);
+                    }
+                }
+            }
+
+            await updateDoc(getDocRef('orders', order.id), {
+                status: targetStatus,
+                debtApplied: true,
+                approvedAt: nowIso,
+                updatedAt: nowIso,
+            });
+            if (matchedCustDebt?.lineUid) {
+                sendOrderLineNotification(order, targetStatus, matchedCustDebt.lineUid).catch(() => {});
+            }
+            showToast(`✅ อนุมัติรับชำระยอดค้าง ฿${paidAmt.toLocaleString()} และหักยอดค้างให้ลูกค้าเรียบร้อยแล้ว!`);
+            return;
+        }
         const cleanOrderPhone = String(order.customerPhone || order.cleanPhone || '').replace(/\D/g, '');
         const matchedCustomer = customersRaw.find(c => {
             const cp = String(c.computedPhone || getFuzzyKey(c, ["เบอร์โทร", "col_3", "phone"]) || '').replace(/\D/g, '');
