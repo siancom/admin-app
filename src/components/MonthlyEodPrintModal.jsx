@@ -284,9 +284,9 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
       ? (storedDeposit > 0
           ? storedDeposit
           : hasStoredRemit
-            ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid)
-            : (expectedFullCashRemit + nonCashPaid))
-      : (expectedFullCashRemit + nonCashPaid);
+            ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid + codSales)
+            : (expectedFullCashRemit + nonCashPaid + codSales))
+      : (expectedFullCashRemit + nonCashPaid + codSales);
 
     const pendingAmt = codSales;
 

@@ -594,14 +594,14 @@ export default function DailySalesBannerChart({
         const nonCashPaid = transferSales + onlineSales + creditSales;
 
         let dayCashRemitted = expectedFullCashRemit;
-        let dayDeposit = expectedFullCashRemit + nonCashPaid;
+        let dayDeposit = expectedFullCashRemit + nonCashPaid + rawCod;
         if (isLegacyCutoffDay) {
           if (storedDeposit > 0) {
             dayDeposit = storedDeposit;
             dayCashRemitted = Math.max(0, storedDeposit - nonCashPaid);
           } else if (hasStoredRemit) {
             dayCashRemitted = Math.max(0, parseNumber(ds.remitAmount));
-            dayDeposit = dayCashRemitted + nonCashPaid;
+            dayDeposit = dayCashRemitted + nonCashPaid + rawCod;
           }
         }
 
@@ -1900,9 +1900,9 @@ export default function DailySalesBannerChart({
                             ? (storedDeposit > 0
                                 ? storedDeposit
                                 : hasStoredRemit
-                                  ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid)
-                                  : (expectedFullCashRemit + nonCashPaid))
-                            : (expectedFullCashRemit + nonCashPaid);
+                                  ? (Math.max(0, parseNumber(eod.remitAmount)) + nonCashPaid + rawCod)
+                                  : (expectedFullCashRemit + nonCashPaid + rawCod))
+                            : (expectedFullCashRemit + nonCashPaid + rawCod);
                           const cashRemitted = isLegacyCutoffDay
                             ? (storedDeposit > 0
                                 ? Math.max(0, storedDeposit - nonCashPaid)
