@@ -13245,12 +13245,16 @@ export default function POSSystem({
                    <table className="w-full text-base border-collapse border border-slate-300">
                      <tbody>
                        <tr>
-                         <td className="border border-slate-300 p-3 w-2/3">ยอดขายสินค้า</td>
+                         <td className="border border-slate-300 p-3 w-2/3">ยอดขายคอร์ส</td>
+                         <td className="border border-slate-300 p-3 text-right font-bold">฿{eodBreakdown.courseSalesAmt.toLocaleString()}</td>
+                       </tr>
+                       <tr>
+                         <td className="border border-slate-300 p-3">ยอดขายครีม / สินค้า</td>
                          <td className="border border-slate-300 p-3 text-right font-bold">฿{eodBreakdown.productSalesAmt.toLocaleString()}</td>
                        </tr>
                        <tr>
-                         <td className="border border-slate-300 p-3">ยอดขายคอร์ส/บริการ</td>
-                         <td className="border border-slate-300 p-3 text-right font-bold">฿{(eodBreakdown.courseSalesAmt + (eodBreakdown.manualSalesAmt || 0)).toLocaleString()}</td>
+                         <td className="border border-slate-300 p-3">ค่ามือ / บริการ</td>
+                         <td className="border border-slate-300 p-3 text-right font-bold">฿{(eodBreakdown.manualSalesAmt || 0).toLocaleString()}</td>
                        </tr>
                        {(eodBreakdown.online || 0) > 0 && (
                          <tr className="bg-orange-50/60">

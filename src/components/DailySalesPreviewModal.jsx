@@ -95,6 +95,7 @@ export default function DailySalesPreviewModal({
   onClose = () => {},
   dateIso = '',
   orders = [],
+  histories = [],
   dailySales = [],
   branch = 'เฉวง',
   employees = []
@@ -318,22 +319,76 @@ export default function DailySalesPreviewModal({
       });
     });
 
-    // 🌟 โยกมูลค่าครีมที่เบิกจากเครดิตคอร์สออกจากยอดคอร์ส → ไปเพิ่มยอดสินค้า/ครีม (ผลรวมคงเดิมเป๊ะ)
-    const totalCourseBeforeShift = courseSalesAmt + manualSalesAmt;
-    const actualCreditShift = Math.min(Math.round(creditCreamShift), Math.round(totalCourseBeforeShift));
+    // 🌟 โยกมูลค่าครีมที่เบิกจากเครดิตคอร์ส / ประวัติ AppSheet / ค่าที่บันทึกใน EOD ออกจากยอดคอร์ส → ไปเพิ่มยอดครีม/สินค้า (ผลรวมคงเดิมเป๊ะ)
+    let histCreamShift = 0;
+    if (Array.isArray(histories) && histories.length > 0 && dateIso) {
+      const hasCoursePkg = dayOrders.some((o) => {
+        const p = parseNumber(o.price ?? o.total ?? o.totalPrice ?? o.netPrice ?? 0);
+        if (p < 3000) return false;
+        if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
+          return o.cartItems.some((it) => it.type === 'course');
+        }
+        const lbl = String(o.courseName || o.itemName || '').toLowerCase();
+        return COURSE_KEYWORDS.some((kw) => lbl.includes(kw));
+      });
+      const posProdAmts = new Set();
+      const creditOrderNos = new Set();
+      dayOrders.forEach((o) => {
+        const cr = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
+        if (cr > 0 && o.orderNo) creditOrderNos.add(String(o.orderNo));
+        const p = parseNumber(o.price ?? o.total ?? o.totalPrice ?? o.netPrice ?? 0);
+        const isProd = Array.isArray(o.cartItems) && o.cartItems.length > 0
+          ? o.cartItems.every((it) => it.type !== 'course' && it.type !== 'service')
+          : !COURSE_KEYWORDS.some((kw) => String(o.courseName || o.itemName || '').toLowerCase().includes(kw));
+        if (isProd && p > 0) posProdAmts.add(Math.round(p));
+      });
+      histories.forEach((h) => {
+        if (!h || h.isCancelled || h.isRefunded) return;
+        const st = String(h['สถานะ'] || h.status || '').trim();
+        if (st === 'ยกเลิก' || st === 'คืนเงินแล้ว') return;
+        if (normBranch) {
+          const hb = normalizeBranchName(h['สาขา'] || h.branch || 'เฉวง');
+          if (hb && hb !== normBranch) return;
+        }
+        const hIso = extractIsoDate(h['วันที่'] || h.col_1 || h.createdAt);
+        if (hIso !== dateIso) return;
+        const hOrderNo = String(h['หมายเลขคำสั่งซื้อ'] || h.orderNo || '').trim();
+        if (hOrderNo && creditOrderNos.has(hOrderNo)) return;
+        const type = String(h['ประเภท'] || h.col_4 || '').trim();
+        if (type === 'เบิกสินค้า' || type === 'เบิกใช้เครดิต') {
+          const amt = parseNumber(h['ยอดเบิก'] || h['ยอดสินค้า'] || h['ยอดเงิน'] || h.col_19 || 0);
+          if (amt > 0) histCreamShift += amt;
+          return;
+        }
+        const isSheetRec = Boolean(h.syncedFromSheet || h.sheetAutoSyncedAt || hOrderNo.startsWith('Order'));
+        if (isSheetRec && type.includes('ซื้อสินค้า')) {
+          const prodAmt = parseNumber(h['ยอดสินค้า'] || h.col_31 || h['ยอดเงิน'] || h.col_19 || 0);
+          if (prodAmt >= 1500 && hasCoursePkg && !posProdAmts.has(Math.round(prodAmt))) {
+            histCreamShift += prodAmt;
+          }
+        }
+      });
+    }
+
+    const eodManualCreamShift = parseNumber(dayEod?.courseCreamShift || 0);
+    const totalCreamShift = Math.round(creditCreamShift + histCreamShift + eodManualCreamShift);
+    const actualCreditShift = Math.min(totalCreamShift, Math.round(courseSalesAmt));
     const shiftedProductSales = productSalesAmt + actualCreditShift;
-    const shiftedCourseSales = Math.max(0, totalCourseBeforeShift - actualCreditShift);
+    const shiftedCourseSales = Math.max(0, courseSalesAmt - actualCreditShift);
+    const shiftedManualSales = manualSalesAmt;
 
     // If EOD is submitted, use its submitted values as official record if orders are zero
-    const finalProductSales = (shiftedProductSales + shiftedCourseSales) > 0 ? shiftedProductSales : parseNumber(dayEod?.productSales || 0);
-    const finalCourseSales = (shiftedProductSales + shiftedCourseSales) > 0 ? shiftedCourseSales : parseNumber(dayEod?.courseSales || 0);
+    const hasOrderSales = (shiftedProductSales + shiftedCourseSales + shiftedManualSales) > 0;
+    const finalProductSales = hasOrderSales ? shiftedProductSales : parseNumber(dayEod?.productSales || 0);
+    const finalCourseSales = hasOrderSales ? shiftedCourseSales : parseNumber(dayEod?.courseSales || 0);
+    const finalManualSales = hasOrderSales ? shiftedManualSales : parseNumber(dayEod?.manualSales || 0);
     const finalCreditSales = creditSalesAmt > 0 ? creditSalesAmt : parseNumber(dayEod?.creditSales || 0);
     const finalCodSales = codSalesAmt;
     const finalCashSales = cashSalesAmt > 0 ? cashSalesAmt : parseNumber(dayEod?.cashSales || 0);
     const finalTransferSales = transferSalesAmt > 0 ? transferSalesAmt : parseNumber(dayEod?.transferSales || 0);
     const finalShopeeSales = shopeeSalesAmt;
 
-    const totalNetSales = finalProductSales + finalCourseSales;
+    const totalNetSales = finalProductSales + finalCourseSales + finalManualSales;
 
     // Cash flow metrics
     const floatCash = dayEod ? parseNumber(dayEod.floatCash || 0) : 1000;
@@ -356,6 +411,7 @@ export default function DailySalesPreviewModal({
     return {
       productSalesAmt: finalProductSales,
       courseSalesAmt: finalCourseSales,
+      manualSalesAmt: finalManualSales,
       creditSalesAmt: finalCreditSales,
       codSalesAmt: finalCodSales,
       totalNetSales,
@@ -371,7 +427,7 @@ export default function DailySalesPreviewModal({
       isEodSubmitted: Boolean(dayEod),
       submittedByName: dayEod?.submittedByName || dayEod?.submittedBy || ''
     };
-  }, [isOpen, dateIso, orders, dailySales, branch]);
+  }, [isOpen, dateIso, orders, histories, dailySales, branch]);
 
   if (!isOpen || !dateIso || !summary) return null;
 
@@ -490,15 +546,21 @@ export default function DailySalesPreviewModal({
               <table className="w-full text-base border-collapse border border-slate-300">
                 <tbody>
                   <tr>
-                    <td className="border border-slate-300 p-3 w-2/3">ยอดขายสินค้า</td>
+                    <td className="border border-slate-300 p-3 w-2/3">ยอดขายคอร์ส</td>
+                    <td className="border border-slate-300 p-3 text-right font-bold">
+                      ฿{summary.courseSalesAmt.toLocaleString()}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-300 p-3">ยอดขายครีม / สินค้า</td>
                     <td className="border border-slate-300 p-3 text-right font-bold">
                       ฿{summary.productSalesAmt.toLocaleString()}
                     </td>
                   </tr>
                   <tr>
-                    <td className="border border-slate-300 p-3">ยอดขายคอร์ส/บริการ</td>
+                    <td className="border border-slate-300 p-3">ค่ามือ / บริการ</td>
                     <td className="border border-slate-300 p-3 text-right font-bold">
-                      ฿{summary.courseSalesAmt.toLocaleString()}
+                      ฿{(summary.manualSalesAmt || 0).toLocaleString()}
                     </td>
                   </tr>
                   <tr>

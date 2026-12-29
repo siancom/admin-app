@@ -1921,6 +1921,7 @@ export default function DailySalesBannerChart({
         onClose={() => setPreviewModalDate(null)}
         dateIso={previewModalDate || ''}
         orders={orders}
+        histories={histories}
         dailySales={dailySales}
         branch={selectedBranch === 'ทั้งหมด' ? (globalBranch || 'เฉวง') : selectedBranch}
       />
