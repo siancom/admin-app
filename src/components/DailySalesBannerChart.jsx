@@ -37,6 +37,7 @@ import {
   parseThaiDate 
 } from '../utils/parse';
 import { getFuzzyKey } from '../utils/fuzzy';
+import { calculateTieredCommission, DEFAULT_TIERED_COURSE_COMMISSION } from '../utils/payrollUtils';
 
 const THAI_MONTHS_FULL = [
   'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
@@ -2046,6 +2047,64 @@ export default function DailySalesBannerChart({
                     </span>
                   </div>
                 </div>
+
+                {/* 🏆 ประมาณการค่าคอมมิชชันประจำเดือน (คอร์สแบบขั้นบันไดสะสม + สินค้า 2%) */}
+                {(() => {
+                  const tiered = calculateTieredCommission(mtdCourseTotal, DEFAULT_TIERED_COURSE_COMMISSION);
+                  const productComm = Math.ceil(mtdProductTotal * 0.02);
+                  const totalComm = tiered.totalCommission + productComm;
+                  const activeSteps = (tiered.breakdown || []).filter((b) => b.taxableAmount > 0);
+                  return (
+                    <div className="mt-1 rounded-xl bg-gradient-to-r from-amber-950/45 via-slate-900/90 to-emerald-950/40 border border-amber-400/30 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-black text-amber-200 flex items-center gap-1.5">
+                          <Award size={14} className="text-amber-300" />
+                          ประมาณการค่าคอมประจำเดือน (คอร์สขั้นบันไดสะสม + สินค้า 2%)
+                        </span>
+                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                          ขั้นปัจจุบัน: {tiered.currentTier?.rate || 3}%
+                          {tiered.nextTier ? ` • อีก ฿${tiered.amountToNextTier.toLocaleString()} ถึงขั้น ${tiered.nextTier.rate}%` : ' (ขั้นสูงสุด!)'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div className="bg-slate-950/65 rounded-xl p-2.5 border border-rose-500/25">
+                          <span className="text-[10px] font-bold text-rose-300 block">💆‍♀️ ค่าคอมคอร์ส (ขั้นบันได)</span>
+                          <span className="text-base sm:text-lg font-black text-rose-200 block mt-0.5">
+                            ฿{tiered.totalCommission.toLocaleString()}
+                          </span>
+                          <div className="text-[9.5px] text-slate-400 mt-0.5 space-y-0.5">
+                            {activeSteps.length > 0 ? activeSteps.map((st) => (
+                              <div key={st.index}>
+                                ช่วง {st.min.toLocaleString()}–{st.max ? st.max.toLocaleString() : 'ขึ้นไป'} ({st.rate}%): ฿{st.commission.toLocaleString()}
+                              </div>
+                            )) : <div>ยังไม่มีมูลค่าคอร์ส</div>}
+                          </div>
+                        </div>
+
+                        <div className="bg-slate-950/65 rounded-xl p-2.5 border border-sky-500/25">
+                          <span className="text-[10px] font-bold text-sky-300 block">🧴 ค่าคอมสินค้า / ครีม (2%)</span>
+                          <span className="text-base sm:text-lg font-black text-sky-200 block mt-0.5">
+                            ฿{productComm.toLocaleString()}
+                          </span>
+                          <span className="text-[9.5px] text-slate-400 block mt-0.5">
+                            จากยอดสินค้า ฿{mtdProductTotal.toLocaleString()} × 2%
+                          </span>
+                        </div>
+
+                        <div className="bg-emerald-950/50 rounded-xl p-2.5 border border-emerald-400/40">
+                          <span className="text-[10px] font-bold text-emerald-300 block">🏆 รวมค่าคอมทั้งสาขา</span>
+                          <span className="text-lg sm:text-xl font-black text-emerald-300 block mt-0.5">
+                            ฿{totalComm.toLocaleString()}
+                          </span>
+                          <span className="text-[9.5px] text-emerald-200/80 block mt-0.5">
+                            แบ่ง 2 คน ≈ ฿{Math.ceil(totalComm / 2).toLocaleString()}/คน *(ไม่รวมค่ามือ DF)*
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* แยกยอดที่ส่งตามประเภทการชำระเงิน (มาตรฐานใหม่: เงินทอนคงเหลือเท่าเดิมทุกวัน) */}
