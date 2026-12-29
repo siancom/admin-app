@@ -11,7 +11,13 @@ import {
   Send, MessageSquare, ToggleLeft, ToggleRight, TestTube, ExternalLink, Zap, Target, Droplet, Syringe, Pill, Truck, Star,
   Filter, RotateCcw, Lock, Unlock, CalendarClock, Save, FileCheck, Copy, BookOpen, Scale, Volume2, VolumeX
 } from 'lucide-react';
-import { speakBookingAlert, formatAdminBookingSpeech, unlockBookingAudio } from './utils/bookingVoiceAlert';
+import {
+  speakBookingAlert,
+  formatAdminBookingSpeech,
+  unlockBookingAudio,
+  ensureBookingAudioAutoUnlock,
+  isBookingAudioUnlocked,
+} from './utils/bookingVoiceAlert';
 
 // --- SERVICE TYPE HELPER ---
 export const getServiceIcons = (courseName) => {
@@ -899,10 +905,9 @@ export default function App() {
       localStorage.setItem('iris_admin_booking_voice', bookingVoiceEnabled ? '1' : '0');
     } catch {}
   }, [bookingVoiceEnabled]);
+  const [bookingAudioReady, setBookingAudioReady] = useState(() => isBookingAudioUnlocked());
   useEffect(() => {
-    const onFirstGesture = () => unlockBookingAudio();
-    window.addEventListener('pointerdown', onFirstGesture, { once: true });
-    return () => window.removeEventListener('pointerdown', onFirstGesture);
+    ensureBookingAudioAutoUnlock(() => setBookingAudioReady(true));
   }, []);
 
   const [notifToast, setNotifToast] = useState({ show: false, title: '', message: '', type: 'info' });
@@ -4276,7 +4281,7 @@ export default function App() {
 
   // 🌟 ตรวจจับความเคลื่อนไหว และการเลื่อน/ยกเลิกคิว (Real-time Watcher) 🌟
   useEffect(() => {
-      if (!isDbConnected || isCloudLoading || bookings.length === 0) return;
+      if (!isDbConnected || isCloudLoading) return;
 
       if (prevBookingsRef.current === null) {
           prevBookingsRef.current = JSON.parse(JSON.stringify(bookings));
@@ -4285,7 +4290,7 @@ export default function App() {
       }
 
       const prevBookings = prevBookingsRef.current;
-      const shouldSpeak = bookingVoiceEnabled && adminNotifConfig.soundAlert !== false;
+      const shouldSpeak = Boolean(bookingVoiceEnabled);
       const newlyAdded = [];
       
       bookings.forEach(curr => {
@@ -4322,7 +4327,7 @@ export default function App() {
           }
       });
 
-      if (newlyAdded.length > 0 && newlyAdded.length <= 3) {
+      if (newlyAdded.length > 0 && newlyAdded.length <= 5) {
           const latestNew = newlyAdded[0];
           const newSt = getBookingStatus(latestNew);
           if (newSt !== 'ยกเลิก') {
@@ -8521,7 +8526,8 @@ const flexMessage = {
               <button
                 type="button"
                 onClick={() => {
-                  unlockBookingAudio();
+                  const unlocked = unlockBookingAudio();
+                  if (unlocked) setBookingAudioReady(true);
                   const next = !bookingVoiceEnabled;
                   setBookingVoiceEnabled(next);
                   triggerToast(
@@ -8532,19 +8538,30 @@ const flexMessage = {
                 }}
                 className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer ${
                   bookingVoiceEnabled
-                    ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                    ? bookingAudioReady
+                      ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                      : 'bg-amber-100 text-amber-800 hover:bg-amber-200 animate-pulse'
                     : 'bg-slate-200 text-slate-500 hover:bg-slate-300'
                 }`}
-                title="เปิด/ปิดเสียงพูด AI แจ้งเตือนเมื่อมีคิวจองใหม่"
+                title={
+                  bookingVoiceEnabled
+                    ? bookingAudioReady
+                      ? 'เปิดเสียงพูด AI แจ้งเตือนคิวจองพร้อมใช้งาน'
+                      : 'แตะ 1 ครั้งเพื่อปลดล็อกเสียงเบราว์เซอร์ให้ดังอัตโนมัติ'
+                    : 'เปิดเสียงพูด AI แจ้งเตือนเมื่อมีคิวจองใหม่'
+                }
               >
                 {bookingVoiceEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
-                <span className="hidden md:inline">{bookingVoiceEnabled ? 'เสียงคิว' : 'ปิดเสียง'}</span>
+                <span className="hidden md:inline">
+                  {bookingVoiceEnabled ? (bookingAudioReady ? 'เสียงคิว' : 'แตะเปิดเสียง') : 'ปิดเสียง'}
+                </span>
               </button>
               {bookingVoiceEnabled && (
                 <button
                   type="button"
                   onClick={() => {
-                    unlockBookingAudio();
+                    const unlocked = unlockBookingAudio();
+                    if (unlocked) setBookingAudioReady(true);
                     speakBookingAlert({
                       text: `ทดสอบเสียงแจ้งเตือนคิวจองค่ะ มีคิวจองใหม่ คุณลูกค้าไอริส เวลา 14 นาฬิกา สาขา${String(globalBranch || 'เฉวง').replace(/^สาขา/, '')} ค่ะ`,
                       mood: 'booking_admin',
