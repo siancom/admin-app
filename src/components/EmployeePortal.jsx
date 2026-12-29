@@ -229,8 +229,48 @@ export default function EmployeePortal({
       .sort((a, b) => new Date(b.createdAt || b.date) - new Date(a.createdAt || a.date));
   }, [localExpenses, employee.id, employee.name, employee.branch]);
 
+  const commissionDetails = useMemo(() => {
+    const base = calculateEmployeeCommissionDetails(employee, payrollMonth, {
+      histories,
+      orders,
+      masterCourses,
+      tieredCourseCommission: appSettings?.tieredCourseCommission || null
+    });
+    // 🌟 ยึดทั้งยอดขายคอร์ส และยอดขายสินค้า/ครีม สะสมจากใบส่งยอด (EOD) ของสาขาให้ตรงกัน 100% ทุกหน้าจอ
+    if (Array.isArray(dailySales) && dailySales.length > 0) {
+      const eodBranch = employee?.branch || 'เฉวง';
+      const { mtdCourseTotal, mtdProductTotal } = computeBranchMonthlyEodCourseProductTotals({
+        dailySales,
+        orders,
+        histories,
+        selectedBranch: eodBranch,
+        monthPrefix: payrollMonth,
+      });
+      if (mtdCourseTotal > 0 || mtdProductTotal > 0) {
+        const tierCfg = appSettings?.tieredCourseCommission || DEFAULT_TIERED_COURSE_COMMISSION;
+        const rateCourse = parseFloat(employee?.commissionRate) || 3;
+        const rateProduct = parseFloat(employee?.productCommissionRate) || 2;
+        const useTiered = tierCfg && tierCfg.enabled !== false;
+        const eodTierInfo = useTiered ? calculateTieredCommission(mtdCourseTotal, tierCfg) : null;
+        const eodCourseComm = useTiered
+          ? (eodTierInfo?.totalCommission || 0)
+          : Math.ceil(mtdCourseTotal * (rateCourse / 100));
+        const eodProductComm = Math.ceil(mtdProductTotal * (rateProduct / 100));
+        return {
+          ...base,
+          totalCourseSales: mtdCourseTotal,
+          totalCourseCommission: eodCourseComm,
+          totalProductSales: mtdProductTotal,
+          totalProductCommission: eodProductComm,
+          courseTierInfo: eodTierInfo || base.courseTierInfo,
+        };
+      }
+    }
+    return base;
+  }, [employee, payrollMonth, histories, orders, dailySales, masterCourses, appSettings]);
+
   const payrollEmployee = useMemo(() => {
-     return calculateEmployeeMonthlyPayroll(employee, payrollMonth, {
+     const basePayroll = calculateEmployeeMonthlyPayroll(employee, payrollMonth, {
         histories,
         serviceLogs,
         advancePayments,
@@ -242,38 +282,26 @@ export default function EmployeePortal({
         orders,
         appSettings
      });
-  }, [histories, serviceLogs, advancePayments, attendance, leaves, employee, payrollMonth, localOverrides, masterCourses, courses, orders, appSettings]);
-
-  const commissionDetails = useMemo(() => {
-    const base = calculateEmployeeCommissionDetails(employee, payrollMonth, {
-      histories,
-      orders,
-      masterCourses,
-      tieredCourseCommission: appSettings?.tieredCourseCommission || null
-    });
-    // 🌟 ยึดยอดขายคอร์สสะสมจากใบส่งยอด (EOD) ของสาขาให้ตรงกัน 100% ทุกหน้าจอ
-    const tierCfg = appSettings?.tieredCourseCommission || DEFAULT_TIERED_COURSE_COMMISSION;
-    if (tierCfg && tierCfg.enabled !== false && Array.isArray(dailySales) && dailySales.length > 0) {
-      const eodBranch = employee?.branch || 'เฉวง';
-      const { mtdCourseTotal } = computeBranchMonthlyEodCourseProductTotals({
-        dailySales,
-        orders,
-        histories,
-        selectedBranch: eodBranch,
-        monthPrefix: payrollMonth,
-      });
-      if (mtdCourseTotal > 0) {
-        const eodTierInfo = calculateTieredCommission(mtdCourseTotal, tierCfg);
-        return {
-          ...base,
-          totalCourseSales: mtdCourseTotal,
-          totalCourseCommission: eodTierInfo.totalCommission,
-          courseTierInfo: eodTierInfo,
-        };
-      }
-    }
-    return base;
-  }, [employee, payrollMonth, histories, orders, dailySales, masterCourses, appSettings]);
+     const overrideKey = `${employee.id}_${payrollMonth}`;
+     const monthOverride = localOverrides?.[overrideKey] || employee.payrollOverrides?.[payrollMonth] || {};
+     const hasCommOverride = monthOverride.totalCommission !== undefined && monthOverride.totalCommission !== null && monthOverride.totalCommission !== '';
+     const eodAutoComm = (commissionDetails?.totalCourseCommission || 0) + (commissionDetails?.totalProductCommission || 0);
+     if (!hasCommOverride && eodAutoComm > 0) {
+       const diff = eodAutoComm - (basePayroll.totalCommission || 0);
+       return {
+         ...basePayroll,
+         autoCommission: eodAutoComm,
+         totalCommission: eodAutoComm,
+         productCommission: commissionDetails.totalProductCommission,
+         courseCommission: commissionDetails.totalCourseCommission,
+         totalProductSales: commissionDetails.totalProductSales,
+         totalCourseSales: commissionDetails.totalCourseSales,
+         grossEarnings: (basePayroll.grossEarnings || 0) + diff,
+         totalIncome: (basePayroll.totalIncome || 0) + diff,
+       };
+     }
+     return basePayroll;
+  }, [histories, serviceLogs, advancePayments, attendance, leaves, employee, payrollMonth, localOverrides, masterCourses, courses, orders, appSettings, commissionDetails]);
 
   const myFilteredServiceLogs = useMemo(() => {
     return (serviceLogs || [])
