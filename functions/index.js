@@ -5202,11 +5202,24 @@ exports.irisLotteryVoice = functions
     if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method Not Allowed' });
 
     try {
-      const { text = '', mood = 'win' } = req.body || {};
-      const cleanText = String(text || '').trim().slice(0, 260);
+      const { text = '', mood = 'win', lang = 'th' } = req.body || {};
+      const cleanText = String(text || '').trim().slice(0, 320);
       if (!cleanText) return res.status(400).json({ ok: false, error: 'Missing text' });
 
-      const cacheKey = `${mood}:${cleanText}`;
+      const normLang = String(lang || 'th').toLowerCase().slice(0, 5);
+      const langNames = {
+        th: 'Thai',
+        en: 'English',
+        zh: 'Mandarin Chinese',
+        ru: 'Russian',
+        ja: 'Japanese',
+        ko: 'Korean',
+        fr: 'French',
+        de: 'German',
+      };
+      const targetLangName = langNames[normLang] || langNames[normLang.split('-')[0]] || 'Thai';
+
+      const cacheKey = `${mood}:${normLang}:${cleanText}`;
       if (_lotteryVoiceCache.has(cacheKey)) {
         const cached = _lotteryVoiceCache.get(cacheKey);
         return res.status(200).json({ ok: true, audioBase64: cached.audioBase64, mimeType: cached.mimeType, cached: true });
@@ -5227,7 +5240,10 @@ exports.irisLotteryVoice = functions
         nearmiss: 'Speak in Thai as a playful, warm, empathetic Thai woman who is amazed at how close the lottery number was! Sound gently disappointed for a split second then encouraging, smiling, and supportive:',
         miss: 'Speak in Thai as a gentle, warm, kind Thai woman comforting and cheering up a friend with a smile and positive energy:',
         booking_admin: 'Speak in Thai as a polite, bright, clear luxury beauty clinic receptionist announcing a customer appointment notification at the front desk counter! Sound attentive, warm, articulate, and completely natural (never robotic):',
-        booking_customer: 'Speak in Thai as a warm, gracious, smiling luxury beauty clinic receptionist confirming an appointment for a valued guest with genuine Thai hospitality and elegance (never robotic):',
+        booking_customer:
+          targetLangName === 'Thai'
+            ? 'Speak in Thai as a warm, gracious, smiling luxury beauty clinic receptionist confirming an appointment for a valued guest with genuine Thai hospitality and elegance (never robotic):'
+            : `Speak in fluent, natural ${targetLangName} as a warm, gracious, smiling luxury beauty clinic receptionist at IRIS Clinic Koh Samui confirming an appointment for a valued international guest with elegance and genuine hospitality (never robotic):`,
       };
 
       const promptText = `${styleDirections[mood] || styleDirections.win}\n"${cleanText}"`;
