@@ -5527,3 +5527,86 @@ exports.irisFacebookFeed = functions
       });
     }
   });
+
+// ==================== LIVE RUNNING NEWS & KOH SAMUI RACE FEED (GOOGLE NEWS RSS) ====================
+const _runningNewsCache = new Map();
+
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/<[^>]+>/g, '')
+    .trim();
+}
+
+function parseRssItems(xml, maxItems = 12) {
+  const items = [];
+  const itemMatches = String(xml || '').match(/<item>[\s\S]*?<\/item>/gi) || [];
+  for (const block of itemMatches.slice(0, maxItems)) {
+    const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+    const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
+    const pubDateMatch = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+    const sourceMatch = block.match(/<source[^>]*>([\s\S]*?)<\/source>/i);
+
+    let title = decodeXmlEntities(titleMatch?.[1] || '');
+    const source = decodeXmlEntities(sourceMatch?.[1] || '');
+    if (source && title.endsWith(` - ${source}`)) {
+      title = title.slice(0, -(` - ${source}`).length).trim();
+    }
+    const link = decodeXmlEntities(linkMatch?.[1] || '');
+    const pubDateRaw = decodeXmlEntities(pubDateMatch?.[1] || '');
+    const pubMs = pubDateRaw ? Date.parse(pubDateRaw) : 0;
+    if (!title || !link) continue;
+    items.push({
+      title,
+      link,
+      source: source || 'ข่าววงการวิ่ง',
+      pubDate: pubMs ? new Date(pubMs).toISOString() : '',
+    });
+  }
+  return items;
+}
+
+exports.irisRunningNews = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '256MB', timeoutSeconds: 20 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+
+    try {
+      const scope = req.query.scope === 'thailand' ? 'thailand' : 'samui';
+      const force = req.query.refresh === '1';
+      const now = Date.now();
+      const cached = _runningNewsCache.get(scope);
+      if (!force && cached && now - cached.ts < 30 * 60 * 1000) {
+        return res.status(200).json({ ok: true, scope, items: cached.items, cached: true });
+      }
+
+      const queryStr =
+        scope === 'thailand'
+          ? 'งานวิ่ง มาราธอน OR วิ่งเทรล ประเทศไทย'
+          : 'งานวิ่ง เกาะสมุย OR สมุยมาราธอน OR งานวิ่ง สุราษฎร์ธานี';
+
+      const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(queryStr)}&hl=th&gl=TH&ceid=TH:th`;
+      const r = await fetch(rssUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; IrisClinicSamui/1.0)' },
+      });
+      const xml = await r.text();
+      const items = parseRssItems(xml, 12);
+
+      _runningNewsCache.set(scope, { ts: now, items });
+      return res.status(200).json({ ok: true, scope, items });
+    } catch (err) {
+      console.error('irisRunningNews error:', err?.message || err);
+      return res.status(200).json({ ok: true, scope: 'samui', items: [] });
+    }
+  });
