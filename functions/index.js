@@ -5457,3 +5457,73 @@ ${question ? `- คำถามเพิ่มเติมจากลูกค�
       return res.status(500).json({ ok: false, error: 'เกิดข้อผิดพลาดในการวิเคราะห์ไฝด้วย AI กรุณาลองใหม่อีกครั้งค่ะ' });
     }
   });
+
+// ==================== FACEBOOK PAGE NATIVE FEED (GRAPH API WITH 10-MIN CACHE) ====================
+let _fbFeedCache = { ts: 0, key: '', data: null };
+
+exports.irisFacebookFeed = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '256MB', timeoutSeconds: 20 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+
+    try {
+      const db = getFirestore('iris-care');
+      const snap = await db.collection('app_settings').doc('social').get().catch(() => null);
+      const cfg = snap && snap.exists ? (snap.data() || {}) : {};
+      const pageUrl = String(cfg.facebookPageUrl || 'https://www.facebook.com/iriskhosamui').trim();
+      const pageId = String(cfg.facebookPageId || '').trim();
+      const pageToken = String(cfg.facebookPageToken || '').trim();
+
+      if (!pageId || !pageToken) {
+        return res.status(200).json({ ok: true, source: 'fallback', pageUrl, posts: [] });
+      }
+
+      const forceRefresh = req.query.refresh === '1';
+      const cacheKey = `${pageId}:${pageToken.slice(-8)}`;
+      const now = Date.now();
+      if (!forceRefresh && _fbFeedCache.data && _fbFeedCache.key === cacheKey && now - _fbFeedCache.ts < 10 * 60 * 1000) {
+        return res.status(200).json({ ..._fbFeedCache.data, cached: true });
+      }
+
+      const graphUrl = `https://graph.facebook.com/v20.0/${encodeURIComponent(pageId)}/posts?fields=id,message,story,full_picture,permalink_url,created_time&limit=8&access_token=${encodeURIComponent(pageToken)}`;
+      const fbRes = await fetch(graphUrl);
+      const fbJson = await fbRes.json().catch(() => ({}));
+      if (!fbRes.ok || !Array.isArray(fbJson.data)) {
+        return res.status(200).json({
+          ok: true,
+          source: 'fallback',
+          pageUrl,
+          posts: [],
+          graphError: fbJson?.error?.message || `HTTP ${fbRes.status}`,
+        });
+      }
+
+      const posts = fbJson.data
+        .filter((p) => p && (p.message || p.full_picture || p.story))
+        .map((p) => ({
+          id: String(p.id || ''),
+          message: String(p.message || p.story || '').trim(),
+          imageUrl: String(p.full_picture || '').trim(),
+          permalinkUrl: String(p.permalink_url || pageUrl).trim(),
+          createdTime: String(p.created_time || '').trim(),
+        }));
+
+      const payload = { ok: true, source: 'facebook_graph', pageUrl, posts };
+      _fbFeedCache = { ts: now, key: cacheKey, data: payload };
+      return res.status(200).json(payload);
+    } catch (err) {
+      console.error('irisFacebookFeed error:', err?.message || err);
+      return res.status(200).json({
+        ok: true,
+        source: 'fallback',
+        pageUrl: 'https://www.facebook.com/iriskhosamui',
+        posts: [],
+      });
+    }
+  });

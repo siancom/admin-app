@@ -323,6 +323,10 @@ export default function SettingsPage({
 
   // ─── Gemini AI Configuration ───
   const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [fbPageUrl, setFbPageUrl] = useState('https://www.facebook.com/iriskhosamui');
+  const [fbPageId, setFbPageId] = useState('');
+  const [fbPageToken, setFbPageToken] = useState('');
+  const [isSavingFbSocial, setIsSavingFbSocial] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [isSavingGeminiKey, setIsSavingGeminiKey] = useState(false);
   const [isTestingGemini, setIsTestingGemini] = useState(false);
@@ -337,6 +341,13 @@ export default function SettingsPage({
           if (k !== 'AIzaSyBwRZHwQ_sIzjYMVVsBDu3wYk8scjXJ5yc') {
             setGeminiApiKey(k);
           }
+        }
+        const socialSnap = await getDoc(doc(db, 'app_settings', 'social')).catch(() => null);
+        if (socialSnap && socialSnap.exists()) {
+          const sd = socialSnap.data() || {};
+          if (sd.facebookPageUrl) setFbPageUrl(sd.facebookPageUrl);
+          if (sd.facebookPageId) setFbPageId(sd.facebookPageId);
+          if (sd.facebookPageToken) setFbPageToken(sd.facebookPageToken);
         } else {
           const localKey = (localStorage.getItem('gemini_api_key') || '').trim();
           if (localKey && localKey !== 'AIzaSyBwRZHwQ_sIzjYMVVsBDu3wYk8scjXJ5yc' && localKey.length > 5) {
@@ -1776,6 +1787,80 @@ export default function SettingsPage({
               <li>กดปุ่มสีน้ำเงิน <span className="font-bold text-slate-800 bg-white px-1.5 py-0.5 rounded border border-slate-300">"+ Create API key"</span></li>
               <li>คัดลอก (Copy) คีย์ที่ได้รับ (เช่น ขึ้นต้นด้วย <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-300 font-bold text-slate-800">AQ...</span> หรือ <span className="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-300 font-bold text-slate-800">AIzaSy...</span>) นำมาวางในช่องด้านบน แล้วกด <strong>"บันทึกการตั้งค่า AI"</strong></li>
             </ol>
+          </div>
+
+          {/* 📘 Facebook Page Feed (Graph API) Config */}
+          <div className="mt-8 pt-6 border-t border-gray-100 max-w-2xl space-y-4">
+            <div>
+              <h4 className="text-base font-black text-slate-900 flex items-center gap-2">
+                📘 ตั้งค่าฟีดเพจ Facebook ร้านบนแอปลูกค้า
+              </h4>
+              <p className="text-xs text-slate-500 mt-1">
+                ใส่ Page ID และ Page Access Token จาก Meta Developer เพื่อดึงโพสต์และรูปภาพจากเพจมาแสดงเป็นการ์ดในแอปโดยตรง (หากยังไม่ใส่ แอปจะแสดงฟีดโปรโมชั่นและรีวิวของร้านพร้อมปุ่มเปิดเพจให้อัตโนมัติ)
+              </p>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">ลิงก์เพจ Facebook ร้าน</label>
+                <input
+                  type="url"
+                  value={fbPageUrl}
+                  onChange={(e) => setFbPageUrl(e.target.value)}
+                  placeholder="https://www.facebook.com/iriskhosamui"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-medium focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Facebook Page ID (ไม่บังคับ)</label>
+                  <input
+                    type="text"
+                    value={fbPageId}
+                    onChange={(e) => setFbPageId(e.target.value)}
+                    placeholder="เช่น 104512345678901"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Page Access Token (ไม่บังคับ)</label>
+                  <input
+                    type="password"
+                    value={fbPageToken}
+                    onChange={(e) => setFbPageToken(e.target.value)}
+                    placeholder="EAAG..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-mono focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingFbSocial}
+                onClick={async () => {
+                  setIsSavingFbSocial(true);
+                  try {
+                    await setDoc(
+                      doc(db, 'app_settings', 'social'),
+                      {
+                        facebookPageUrl: fbPageUrl.trim() || 'https://www.facebook.com/iriskhosamui',
+                        facebookPageId: fbPageId.trim(),
+                        facebookPageToken: fbPageToken.trim(),
+                        updatedAt: new Date().toISOString(),
+                      },
+                      { merge: true }
+                    );
+                    showToast?.('✅ บันทึกการตั้งค่าฟีดเพจ Facebook เรียบร้อยแล้ว');
+                  } catch (err) {
+                    showToast?.('บันทึกไม่สำเร็จ: ' + (err?.message || err));
+                  } finally {
+                    setIsSavingFbSocial(false);
+                  }
+                }}
+                className="px-5 py-2.5 rounded-xl bg-[#1877F2] hover:bg-[#1465D1] text-white text-xs font-black flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
+              >
+                {isSavingFbSocial ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />}
+                <span>{isSavingFbSocial ? 'กำลังบันทึก...' : 'บันทึกการตั้งค่า Facebook Feed'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
