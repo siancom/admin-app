@@ -409,7 +409,9 @@ export default function DailyOrdersModal({
                         </span>
                       ) : breakdown.cod > 0 ? (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1">
-                          ค้างชำระ ฿{breakdown.cod.toLocaleString()} (ไม่รวมยอดขาย)
+                          {(String(order.paymentMethod || '').includes(':') || String(order.paymentMethod || '').includes('แบ่งจ่าย') || String(order.paymentMethod || '').includes('ผ่อน') || order.isInstallment)
+                            ? `ค้างแบ่งจ่าย ฿${breakdown.cod.toLocaleString()} (ไม่รวมยอดขาย)`
+                            : `ค้างชำระ/COD ฿${breakdown.cod.toLocaleString()} (รวมยอดขาย)`}
                         </span>
                       ) : (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">

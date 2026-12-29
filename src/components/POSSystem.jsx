@@ -3187,6 +3187,8 @@ export default function POSSystem({
     let transfer = 0;
     let totalTransferTip = 0;
     let cod = 0;
+    let regularCod = 0;
+    let splitPending = 0;
     let credit = 0;
     let online = 0;
     let productSalesAmt = 0;
@@ -3245,6 +3247,7 @@ export default function POSSystem({
          const itemsLabel = tItems.length > 0 ? tItems.map(i => `${i.name} x${i.qty || 1}`).join(', ') : 'สินค้า/บริการ';
 
          let currentCod = 0;
+         let currentSplitPending = 0;
          let shopeeAmt = 0;
 
          if (isShopeeOrder) {
@@ -3276,6 +3279,13 @@ export default function POSSystem({
             }
          } else {
             const isCompositePayment = paymentStr.includes(':');
+            const isInstallmentOrSplit =
+              isCompositePayment ||
+              paymentStr.includes('แบ่งจ่าย') ||
+              paymentStr.includes('ผ่อน') ||
+              Boolean(o.isInstallment) ||
+              o.paymentMethod === 'split' ||
+              Boolean(o.splitPayment && ((parseNumber(o.splitPayment.cash) > 0 || parseNumber(o.splitPayment.transfer) > 0) && parseNumber(o.splitPayment.cod) > 0));
             if (isCompositePayment) {
                if (paymentStr.includes('เงินสด:')) {
                   const match = paymentStr.match(/เงินสด:\s*([\d,.]+)/);
@@ -3312,13 +3322,19 @@ export default function POSSystem({
             
             if (currentCod > 0) {
                 cod += currentCod;
+                if (isInstallmentOrSplit) {
+                  splitPending += currentCod;
+                  currentSplitPending = currentCod;
+                } else {
+                  regularCod += currentCod;
+                }
                 pendingDetails.push({
                     id: o.id || Math.random().toString(),
                     time: timeLabel,
                     amount: currentCod,
                     customer: custLabel,
                     items: itemsLabel,
-                    channel: 'COD'
+                    channel: isInstallmentOrSplit ? 'แบ่งจ่ายค้างชำระ' : 'COD'
                 });
             }
          }
@@ -3343,10 +3359,10 @@ export default function POSSystem({
          }
          
          let orderTotal = isShopeeOrder ? shopeeAmt : resolvedOrderPrice;
-         // 🌟 หักยอดเครดิตและยอดค้างชำระ/COD ออก ไม่นับรวมเป็นยอดขายสินค้า/คอร์สรายวัน (จะนับเป็นรายได้เมื่อลูกค้าชำระเงินจริง)
+         // 🌟 ยอดค้าง/COD ปกติรวมในยอดขายรายวัน ยกเว้นยอดค้างจากการแบ่งจ่าย (currentSplitPending) และยอดเบิกเครดิต
          const orderCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
          const baseAfterCredit = o.price !== undefined ? Math.max(0, orderTotal - (o.isCreditPaid ? orderTotal : 0)) : Math.max(0, orderTotal - orderCredit);
-         const nonCreditOrderTotal = isShopeeOrder ? baseAfterCredit : Math.max(0, baseAfterCredit - currentCod);
+         const nonCreditOrderTotal = isShopeeOrder ? baseAfterCredit : Math.max(0, baseAfterCredit - currentSplitPending);
 
          let pSum = 0;
          let cSum = 0;
@@ -3421,12 +3437,12 @@ export default function POSSystem({
     // Sort allSalesDetails by time
     allSalesDetails.sort((a, b) => a.time.localeCompare(b.time));
 
-    return { cash, transfer, totalTransferTip, cod, credit, transferDetails, pendingDetails, shopeeDetails, allSalesDetails, productSalesAmt, courseSalesAmt, manualSalesAmt, online };
+    return { cash, transfer, totalTransferTip, cod, regularCod, splitPending, credit, transferDetails, pendingDetails, shopeeDetails, allSalesDetails, productSalesAmt, courseSalesAmt, manualSalesAmt, online };
   }, [orders, histories, globalBranch, posFilterDate]);
 
-  // 🌟 คำนวณยอดขายรวมจริงวันนี้ (สด + โอน + Shopee สุทธิ ไม่รวมยอดค้างชำระ/COD และไม่รวมเบิกเครดิต)
+  // 🌟 คำนวณยอดขายรวมจริงวันนี้ (สด + โอน + Shopee สุทธิ + ค้าง/COD ปกติ | ไม่รวมค้างจากการแบ่งจ่าย และไม่รวมเบิกเครดิต)
   const totalTodayRevenue = useMemo(() => {
-    const fromBreakdown = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.online || 0);
+    const fromBreakdown = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.online || 0) + (todaySalesBreakdown?.regularCod || 0);
     return fromBreakdown > 0 ? fromBreakdown : (todaySales || 0);
   }, [todaySalesBreakdown, todaySales]);
 
