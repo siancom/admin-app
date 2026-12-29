@@ -5634,3 +5634,140 @@ exports.irisRunningNews = functions
       return res.status(200).json({ ok: true, scope: 'samui', items: [] });
     }
   });
+
+// 🎬 Live Thai Cinema Showtimes (Major Cineplex Koh Samui & Thailand — JSON-LD ScreeningEvent parser, 15-min cache)
+const _movieShowtimesCache = new Map();
+const ALLOWED_CINEMA_SLUGS = new Set([
+  'major-central-samui',
+  'major-samui',
+  'sahathai-suratthani',
+  'lotus-suratthani',
+  'major-bigc-phuket',
+  'hatyai-cineplex-centralfestival-hatyai',
+  'paragon-cineplex',
+  'major-central-festival-chiangmai',
+  'egv-korat',
+]);
+
+function extractMajorShowtimes(html) {
+  const movieMap = new Map();
+  const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = scriptRegex.exec(html)) !== null) {
+    let parsed;
+    try {
+      parsed = JSON.parse(match[1].trim());
+    } catch {
+      continue;
+    }
+    const nodes = [];
+    const collect = (obj) => {
+      if (!obj || typeof obj !== 'object') return;
+      if (Array.isArray(obj)) {
+        obj.forEach(collect);
+        return;
+      }
+      if (obj['@type'] === 'ScreeningEvent') {
+        nodes.push(obj);
+      }
+      if (Array.isArray(obj['@graph'])) {
+        obj['@graph'].forEach(collect);
+      }
+      if (Array.isArray(obj.event)) {
+        obj.event.forEach(collect);
+      }
+    };
+    collect(parsed);
+
+    for (const ev of nodes) {
+      const work = ev.workPresented || {};
+      const name = String(work.name || ev.name || '').trim();
+      if (!name) continue;
+      const startStr = String(ev.startDate || '');
+      const timeMatch = startStr.match(/T(\d{2}:\d{2})/);
+      const timeStr = timeMatch ? timeMatch[1] : '';
+      if (!timeStr) continue;
+
+      const key = String(work.url || name).toLowerCase();
+      if (!movieMap.has(key)) {
+        movieMap.set(key, {
+          name,
+          alternateName: String(work.alternateName || '').trim(),
+          poster: String(work.image || '').trim(),
+          url: String(work.url || '').trim(),
+          bookingUrl: String(ev.offers?.url || ev.url || '').trim(),
+          releaseDate: String(work.dateCreated || '').trim(),
+          showtimes: [],
+          _seenTimes: new Set(),
+        });
+      }
+      const entry = movieMap.get(key);
+      if (!entry._seenTimes.has(timeStr)) {
+        entry._seenTimes.add(timeStr);
+        entry.showtimes.push({
+          time: timeStr,
+          bookingUrl: String(ev.offers?.url || ev.url || entry.bookingUrl || '').trim(),
+        });
+      }
+    }
+  }
+
+  return Array.from(movieMap.values()).map((m) => {
+    m.showtimes.sort((a, b) => a.time.localeCompare(b.time));
+    const { _seenTimes, ...clean } = m;
+    return clean;
+  });
+}
+
+exports.irisMovieShowtimes = functions
+  .region('asia-southeast1')
+  .runWith({ memory: '256MB', timeoutSeconds: 20 })
+  .https.onRequest(async (req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    if (req.method === 'OPTIONS') {
+      res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      return res.status(204).send('');
+    }
+
+    try {
+      const rawSlug = String(req.query.cinema || 'major-central-samui').trim().toLowerCase();
+      const slug = ALLOWED_CINEMA_SLUGS.has(rawSlug) ? rawSlug : 'major-central-samui';
+      const force = req.query.refresh === '1';
+      const now = Date.now();
+      const cached = _movieShowtimesCache.get(slug);
+      if (!force && cached && now - cached.ts < 15 * 60 * 1000) {
+        return res.status(200).json({
+          ok: true,
+          cinema: slug,
+          updatedAt: new Date(cached.ts).toISOString(),
+          movies: cached.movies,
+          cached: true,
+        });
+      }
+
+      const targetUrl = `https://www.majorcineplex.com/cinema/${slug}`;
+      const r = await fetch(targetUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+      });
+      if (!r.ok) {
+        return res.status(200).json({ ok: false, cinema: slug, movies: [] });
+      }
+      const html = await r.text();
+      const movies = extractMajorShowtimes(html);
+
+      _movieShowtimesCache.set(slug, { ts: now, movies });
+      return res.status(200).json({
+        ok: true,
+        cinema: slug,
+        updatedAt: new Date(now).toISOString(),
+        movies,
+      });
+    } catch (err) {
+      console.error('irisMovieShowtimes error:', err?.message || err);
+      return res.status(200).json({ ok: false, cinema: 'major-central-samui', movies: [] });
+    }
+  });
