@@ -181,6 +181,9 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
   // กฎ: ค่าคอมสินค้าจะไม่ถูกคิดให้อีก หากเป็นการใช้เครดิต (เพราะคิดค่าคอมตอนซื้อคอร์สไปแล้ว)
   // จะคิดให้เฉพาะยอดสินค้าที่ซื้อเพิ่มเกินจากวงเงินเครดิตเท่านั้น
   const orderCreditMap = new Map();
+  const orderCancelledSet = new Set();
+  const orderCoursePaidRatioMap = new Map();
+
   (histories || []).forEach(h => {
     const typeStr = String(getFuzzyKey(h, ['ประเภท', 'col_4']) || '');
     if (typeStr.includes('เบิกใช้เครดิต') || typeStr.includes('ใช้เครดิต')) {
@@ -194,9 +197,26 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
 
   (orders || []).forEach(o => {
     const ord = String(o.orderNo || o.id || '').trim();
-    const credAmt = parseNumber(o.splitPayment?.credit || o.appCreditPaidAmount || 0);
+    const st = String(o.status || o['สถานะ'] || getOrderStatus(o) || '').trim();
+    if (ord && (o.isCancelled || o.isRefunded || st === 'ยกเลิก' || st === 'คืนเงินแล้ว' || st === 'ยกเลิก/คืนเงิน')) {
+      orderCancelledSet.add(ord);
+    }
+    const credAmt = parseNumber(o.splitPayment?.credit || o.appCreditPaidAmount || o.creditPaidAmount || 0);
     if (ord && credAmt > 0) {
       orderCreditMap.set(ord, Math.max(orderCreditMap.get(ord) || 0, credAmt));
+    }
+    // 🌟 กฎชัดเจน: ค้างคอร์สรักษาแบ่งจ่ายไม่รวมในยอดขาย/ค่าคอม (นับเฉพาะสัดส่วนที่ลูกค้าจ่ายจริงแล้ว)
+    const rawPrice = parseNumber(o.price ?? o.total ?? o.totalPrice ?? o.netPrice ?? 0);
+    let pendingAmt = parseNumber(o.splitPayment?.cod ?? o.pendingAmount ?? o.unpaidAmount ?? 0);
+    const payStr = String(o.paymentMethod || o.method || '').trim();
+    if (pendingAmt <= 0 && (payStr.includes('ค้าง') || payStr.includes('COD'))) {
+      const m = payStr.match(/(?:ค้าง\/COD|COD|ค้าง):\s*([\d.]+)/);
+      if (m) pendingAmt = parseFloat(m[1]);
+      else pendingAmt = rawPrice;
+    }
+    if (ord && rawPrice > 0 && pendingAmt > 0) {
+      const paidRatio = Math.max(0, rawPrice - pendingAmt) / rawPrice;
+      orderCoursePaidRatioMap.set(ord, paidRatio);
     }
   });
 
@@ -229,6 +249,8 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
     const actionType = String(h.actionType || '');
     const shareCount = staffNames.length || 1;
     const orderNo = String(getFuzzyKey(h, ['หมายเลขคำสั่งซื้อ', 'orderNo', 'refNo', 'col_5', 'col_6']) || '').trim();
+    if (orderNo && orderCancelledSet.has(orderNo)) return;
+    if (h.isRefunded || String(h.status || h['สถานะ'] || '').includes('คืนเงิน')) return;
     const dateStr = String(getFuzzyKey(h, ['วันที่', 'date', 'col_1']) || '');
     const timeStr = String(getFuzzyKey(h, ['เวลา', 'time']) || '');
     const custName = String(getFuzzyKey(h, ['ชื่อลูกค้า', 'customerName', 'col_2']) || 'ลูกค้าทั่วไป');
@@ -249,8 +271,9 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
 
     if (isCourseDeduction) return;
 
-    const itemKey = `${orderNo || 'NO_ORD'}_${itemStr}_${price}_${idx}`;
+    const itemKey = `${orderNo || 'NO_ORD'}_${itemStr.trim()}_${Math.round(price)}`;
     processedKeys.add(itemKey);
+    if (orderNo) processedKeys.add(`ORD:${orderNo}`);
 
     if (typeStr.includes('ซื้อสินค้า')) {
       // 🌟 กฎ: ค่าคอมสินค้าจะไม่ถูกคิดให้อีก หากเป็นการใช้เครดิต (เพราะคิดค่าคอมตอนซื้อคอร์สไปแล้ว)
@@ -347,6 +370,13 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
         }
       }
 
+      // 🌟 หักยอดค้างแบ่งจ่ายคอร์สออก (นับเฉพาะสัดส่วนที่ลูกค้าจ่ายจริงแล้วเท่านั้น)
+      if (orderNo && orderCoursePaidRatioMap.has(orderNo)) {
+        const paidRatio = orderCoursePaidRatioMap.get(orderNo);
+        effectiveCourseBase = Math.round(effectiveCourseBase * paidRatio);
+        effectiveProdBase = Math.round(effectiveProdBase * paidRatio);
+      }
+
       if (effectiveCourseBase > 0) {
         const salesShare = effectiveCourseBase / shareCount;
         const comm = (effectiveCourseBase * (rateCourse / 100)) / shareCount;
@@ -401,7 +431,8 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
 
   // Check orders to catch any POS orders not present in histories
   (orders || []).forEach((o) => {
-    if (!o.createdAt || getOrderStatus(o) === 'ยกเลิก') return;
+    const ordStatus = String(o.status || o['สถานะ'] || getOrderStatus(o) || '').trim();
+    if (!o.createdAt || o.isCancelled || o.isRefunded || ordStatus === 'ยกเลิก' || ordStatus === 'คืนเงินแล้ว' || ordStatus === 'ยกเลิก/คืนเงิน') return;
     if (!isInPayrollMonth(o, payrollMonth)) return;
 
     const staffStr = String(o.paymentStaff || o.staffName || o.seller || o.employeeName || o.cashier || '');
@@ -410,6 +441,7 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
 
     const shareCount = staffList.length || 1;
     const orderNo = String(o.orderNo || o.id || '').trim();
+    if (orderNo && (orderCancelledSet.has(orderNo) || processedKeys.has(`ORD:${orderNo}`))) return;
     const dateStr = getLocalYYYYMMDD(o.createdAt);
     const timeStr = new Date(o.createdAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
     const custName = o.customerName || 'ลูกค้าทั่วไป';
@@ -417,11 +449,11 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
 
     if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
       o.cartItems.forEach((it, itIdx) => {
-        const itemKey = `${orderNo}_${it.name}_${it.price}_${itIdx}`;
+        const itPrice = parseNumber(it.price) * (Number(it.qty) || 1);
+        const itemKey = `${orderNo}_${String(it.name || '').trim()}_${Math.round(itPrice)}`;
         if (processedKeys.has(itemKey)) return;
         processedKeys.add(itemKey);
 
-        const itPrice = parseNumber(it.price) * (Number(it.qty) || 1);
         if (itPrice <= 0) return;
 
         if (it.type === 'product') {
@@ -462,8 +494,11 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
             linkedOrder: o
           });
         } else if (it.type === 'course' || it.type === 'single_course') {
-          const salesShare = itPrice / shareCount;
-          const comm = (itPrice * (rateCourse / 100)) / shareCount;
+          const paidRatio = orderNo && orderCoursePaidRatioMap.has(orderNo) ? orderCoursePaidRatioMap.get(orderNo) : 1;
+          const effectiveCoursePrice = Math.round(itPrice * paidRatio);
+          if (effectiveCoursePrice <= 0) return;
+          const salesShare = effectiveCoursePrice / shareCount;
+          const comm = (effectiveCoursePrice * (rateCourse / 100)) / shareCount;
           totalCourseCommission += comm;
           totalCourseSales += salesShare;
           courseItems.push({
@@ -474,7 +509,7 @@ export function calculateEmployeeCommissionDetails(emp, payrollMonth, { historie
             itemName: it.name || 'คอร์สทรีทเม้นท์',
             customerName: custName,
             customerPhone: custPhone,
-            price: itPrice,
+            price: effectiveCoursePrice,
             salesShare,
             shareCount,
             staffNames: staffList,
