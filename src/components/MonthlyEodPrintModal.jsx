@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { X, Printer, Store, Download } from 'lucide-react';
 import { useReactToPrint } from 'react-to-print';
 import { toPng } from 'html-to-image';
+import { isShopeeOrder, getEffectiveOrderPrice } from './DailySalesBannerChart';
 
 export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eods, filterBranch, branchOptions = [], orders = [], expenses = [] }) {
   const printRef = useRef();
@@ -54,6 +55,12 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
      if (!orders) return {};
      const breakdown = {};
      const UNPAID_STATUSES = ['รอชำระเงิน', 'รอตรวจสอบ', 'รอตรวจสอบยอดโอน', 'รอดำเนินการ', 'รอประเมินราคา', 'ยกเลิก', 'คืนเงินแล้ว', 'ยกเลิก/คืนเงิน'];
+     const COURSE_KEYWORDS = ['คอร์ส', 'คอส', 'ทำหน้า', 'นวดหน้า', 'กดสิว', 'จี้ไฝ', 'ipl', 'rf', 'เมโส', 'ทรีทเม้นต์', 'ทรีตเมนต์', 'มาร์ค', 'มาส์ก', 'สครับ', 'ขัดผิว', 'ผลักวิตามิน', 'เลเซอร์', 'ดูดสิว', 'ฝ้า', 'กระ'];
+     const isCourseText = (txt) => {
+       const lower = String(txt || '').toLowerCase();
+       return COURSE_KEYWORDS.some((kw) => lower.includes(kw));
+     };
+
      orders.forEach(o => {
         const isOldPO = (o.courseName || '').includes('[ซื้อเข้า') || (o.courseName || '').includes('[เบิกจาก') || (o.courseName || '').includes('[เบิกใช้');
         const st = String(o.status || '').trim();
@@ -62,6 +69,10 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
           o.isRefunded ||
           o.transactionType === 'owner_purchase' ||
           o.transactionType === 'branch_requisition' ||
+          o.transactionType === 'store_use' ||
+          o.isStoreUse ||
+          o.source === 'POS_Parked' ||
+          o.mergedIntoPosOrderNo ||
           isOldPO ||
           UNPAID_STATUSES.includes(st)
         ) return;
@@ -71,24 +82,23 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
           if (ob && ob !== normLocalBranch) return;
         }
         
-        const oDate = getIsoDateStr(o.date || o.createdAt || o.วันที่);
+        const oDate = getIsoDateStr(o.orderDateIso || o.date || o.createdAt || o.วันที่);
         if (!oDate || !oDate.startsWith(monthStr)) return;
         
         if (!breakdown[oDate]) {
            breakdown[oDate] = { course: 0, cream: 0, manual: 0, cogs: 0 };
         }
         
-        let orderTotal = parseNumber(o.price ?? o.totalPrice ?? o.total ?? 0);
-        if (o.orderChannel === 'shopee' && o.shopeeNetReceived !== undefined) {
-            orderTotal = parseNumber(o.shopeeNetReceived);
-        }
-        const creditPaid = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
-        const pendingCod = parseNumber(o.splitPayment?.cod || o.pendingAmount || o.unpaidAmount || 0);
-        orderTotal = Math.max(0, orderTotal - creditPaid - pendingCod);
+        // 🌟 ใช้สูตรเดียวกับกราฟยอดขายรายวัน (รวมยอดค้าง/COD ปกติ ยกเว้นเฉพาะยอดค้างแบ่งจ่ายและเบิกเครดิต)
+        const orderTotal = getEffectiveOrderPrice(o);
+        if (orderTotal <= 0) return;
+
+        const isShopee = isShopeeOrder(o);
         
         if (o.cartItems && Array.isArray(o.cartItems) && o.cartItems.length > 0) {
             let rawPSum = 0;
             let rawMSum = 0;
+            let rawCSum = 0;
             let totalRaw = 0;
             let itemCogs = 0;
             
@@ -101,22 +111,31 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
                 
                 if (item.type === 'service') {
                     rawMSum += lineTotal;
-                } else if (item.type !== 'course' && item.type !== 'debt_payment' && item.type !== 'usage') {
+                } else if (item.type === 'course') {
+                    rawCSum += lineTotal;
+                } else if (item.type === 'debt_payment' || item.type === 'usage') {
+                    if (isCourseText(item.name || item.courseName)) rawCSum += lineTotal;
+                    else rawPSum += lineTotal;
+                } else {
                     rawPSum += lineTotal;
                 }
             });
             
             let actualCream = 0;
             let actualManual = 0;
+            let actualCourse = 0;
             
             if (totalRaw > 0) {
                 actualCream = orderTotal * (rawPSum / totalRaw);
                 actualManual = orderTotal * (rawMSum / totalRaw);
-            } else if (rawPSum > 0) {
+                actualCourse = Math.max(0, orderTotal - actualCream - actualManual);
+            } else if (rawCSum > 0 && rawPSum === 0 && rawMSum === 0) {
+                actualCourse = orderTotal;
+            } else if (rawMSum > 0 && rawPSum === 0) {
+                actualManual = orderTotal;
+            } else {
                 actualCream = orderTotal;
             }
-            
-            const actualCourse = Math.max(0, orderTotal - actualCream);
             
             breakdown[oDate].cream += actualCream;
             breakdown[oDate].course += actualCourse;
@@ -126,8 +145,19 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
             } else if (itemCogs > 0) {
               breakdown[oDate].cogs += itemCogs;
             }
-        } else if (o.courseName) {
-            breakdown[oDate].course += orderTotal;
+        } else {
+            // บิลที่ไม่มี cartItems: Shopee หรือสินค้า/ครีมให้นับเป็นยอดครีม (ไม่ใช่เหมาเป็นยอดคอร์สทั้งหมด)
+            const isProductOrder =
+              isShopee ||
+              o.type === 'product' ||
+              o.orderType === 'product' ||
+              (o.itemName && !isCourseText(o.itemName)) ||
+              (o.courseName && !isCourseText(o.courseName));
+            if (isProductOrder) {
+              breakdown[oDate].cream += orderTotal;
+            } else {
+              breakdown[oDate].course += orderTotal;
+            }
             if (o.totalCost !== undefined && parseNumber(o.totalCost) > 0) {
               breakdown[oDate].cogs += parseNumber(o.totalCost);
             }
@@ -236,10 +266,11 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
     const bdCourse = hasBd ? bd.course : parseNumber(eod.courseSales || 0);
     const bdCream = hasBd ? bd.cream : parseNumber(eod.productSales || 0);
     const bdManual = hasBd ? bd.manual : parseNumber(eod.manualSales || 0);
-    const finalTotalSales = hasBd && (bdCourse + bdCream) > 0 ? (bdCourse + bdCream) : eodSales;
+    const bdTotal = bdCourse + bdCream + bdManual;
+    const finalTotalSales = hasBd && bdTotal > 0 ? bdTotal : eodSales;
     const finalCream = bdCream;
-    const finalCourse = Math.max(0, finalTotalSales - finalCream);
     const finalManual = bdManual;
+    const finalCourse = hasBd && bdTotal > 0 ? bdCourse : Math.max(0, finalTotalSales - finalCream - finalManual);
 
     const hasStoredRemit = eod.remitAmount !== undefined && eod.remitAmount !== null && eod.remitAmount !== '';
     const storedDeposit = parseNumber(eod.totalDeposit || eod.expectedDeposit || 0);
