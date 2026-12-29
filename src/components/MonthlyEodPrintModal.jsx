@@ -2,9 +2,9 @@ import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { X, Printer, Store, Download } from 'lucide-react';
 import { useReactToPrint } from 'react-to-print';
 import { toPng } from 'html-to-image';
-import { isShopeeOrder, getEffectiveOrderPrice, getEodIncludedCodSales, computeEodBaseSales, getOrderCreditCreamShiftAmount } from './DailySalesBannerChart';
+import { isShopeeOrder, getEffectiveOrderPrice, getEodIncludedCodSales, computeEodBaseSales, getOrderCreditCreamShiftAmount, computeHistoryCreamShiftByIso } from './DailySalesBannerChart';
 
-export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eods, filterBranch, branchOptions = [], orders = [], expenses = [] }) {
+export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eods, filterBranch, branchOptions = [], orders = [], histories = [], expenses = [] }) {
   const printRef = useRef();
   const [localBranch, setLocalBranch] = useState(filterBranch || 'ทั้งหมด');
   const [isDownloading, setIsDownloading] = useState(false);
@@ -169,16 +169,18 @@ export default function MonthlyEodPrintModal({ isOpen, onClose, month, year, eod
             }
         }
      });
-     // โยกมูลค่าครีมที่เบิกจากเครดิตคอร์สในแต่ละวัน ออกจากยอดคอร์ส → ไปรวมฝั่งครีม (ยอดรวมวันนั้นคงเดิมเป๊ะ)
+     // โยกมูลค่าครีมที่เบิกจากเครดิตคอร์ส / เซตครีมในประวัติ (AppSheet) ออกจากยอดคอร์ส → ไปรวมฝั่งครีม (ยอดรวมวันนั้นคงเดิมเป๊ะ)
+     const histShiftByIso = computeHistoryCreamShiftByIso(histories, orders, localBranch, monthStr);
      Object.keys(breakdown).forEach((d) => {
-       const shift = Math.min(breakdown[d].creditCreamShift || 0, breakdown[d].course || 0);
+       const totalShift = (breakdown[d].creditCreamShift || 0) + (histShiftByIso[d] || 0);
+       const shift = Math.min(totalShift, breakdown[d].course || 0);
        if (shift > 0) {
          breakdown[d].course -= shift;
          breakdown[d].cream += shift;
        }
      });
      return breakdown;
-  }, [orders, monthStr, normLocalBranch]);
+  }, [orders, histories, monthStr, normLocalBranch, localBranch]);
 
   const ordersByIdMap = useMemo(() => {
     const map = new Map();

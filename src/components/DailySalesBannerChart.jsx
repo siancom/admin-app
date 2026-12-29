@@ -305,6 +305,75 @@ export const getOrderCreditCreamShiftAmount = (o) => {
   return isCourseOrder(o) ? 0 : creditPaid;
 };
 
+// คำนวณมูลค่าครีมในเซตคอร์สจาก histories (เบิกเครดิต / บันทึกครีมในเซตจาก AppSheet) เพื่อโยกจากฝั่งคอร์ส → ฝั่งสินค้า/ครีม
+export const computeHistoryCreamShiftByIso = (histories = [], orders = [], selectedBranch = 'ทั้งหมด', monthPrefix = '') => {
+  const shiftByIso = {};
+  if (!Array.isArray(histories) || histories.length === 0) return shiftByIso;
+
+  const normSelected = selectedBranch && selectedBranch !== 'ทั้งหมด' ? normalizeBranchName(selectedBranch) : '';
+  const hasCoursePackageByIso = {};
+  const posProductAmountsByIso = {};
+  const creditOrderNos = new Set();
+
+  (orders || []).forEach((o) => {
+    if (!isOrderCompletedForRevenue(o) || isShopeeOrder(o)) return;
+    if (normSelected) {
+      const ob = normalizeBranchName(o.branch || 'เฉวง');
+      if (ob && ob !== normSelected) return;
+    }
+    const iso = extractIsoDate(o.orderDateIso || o.date || o.createdAt);
+    if (!iso || (monthPrefix && !iso.startsWith(monthPrefix))) return;
+
+    if (getOrderCreditCreamShiftAmount(o) > 0 && o.orderNo) {
+      creditOrderNos.add(String(o.orderNo));
+    }
+
+    const rawPrice = parseNumber(o.price ?? o.total ?? o.totalPrice ?? o.netPrice ?? 0);
+    if (isCourseOrder(o) && rawPrice >= 3000) {
+      hasCoursePackageByIso[iso] = true;
+    } else if (!isCourseOrder(o) && rawPrice > 0) {
+      if (!posProductAmountsByIso[iso]) posProductAmountsByIso[iso] = new Set();
+      posProductAmountsByIso[iso].add(Math.round(rawPrice));
+    }
+  });
+
+  histories.forEach((h) => {
+    if (!h || h.isCancelled || h.isRefunded) return;
+    const st = String(h['สถานะ'] || h.status || '').trim();
+    if (st === 'ยกเลิก' || st === 'คืนเงินแล้ว') return;
+    if (normSelected) {
+      const hb = normalizeBranchName(h['สาขา'] || h.branch || 'เฉวง');
+      if (hb && hb !== normSelected) return;
+    }
+    const iso = extractIsoDate(h['วันที่'] || h.col_1 || h.createdAt);
+    if (!iso || (monthPrefix && !iso.startsWith(monthPrefix))) return;
+
+    const orderNo = String(h['หมายเลขคำสั่งซื้อ'] || h.orderNo || '').trim();
+    if (orderNo && creditOrderNos.has(orderNo)) return;
+
+    const type = String(h['ประเภท'] || h.col_4 || '').trim();
+    if (type === 'เบิกสินค้า' || type === 'เบิกใช้เครดิต') {
+      const amt = parseNumber(h['ยอดเบิก'] || h['ยอดสินค้า'] || h['ยอดเงิน'] || h.col_19 || 0);
+      if (amt > 0) shiftByIso[iso] = (shiftByIso[iso] || 0) + amt;
+      return;
+    }
+
+    const isSheetRecord = Boolean(h.syncedFromSheet || h.sheetAutoSyncedAt || orderNo.startsWith('Order'));
+    if (isSheetRecord && type.includes('ซื้อสินค้า')) {
+      const prodAmt = parseNumber(h['ยอดสินค้า'] || h.col_31 || h['ยอดเงิน'] || h.col_19 || 0);
+      if (
+        prodAmt >= 1500 &&
+        hasCoursePackageByIso[iso] &&
+        !(posProductAmountsByIso[iso] && posProductAmountsByIso[iso].has(Math.round(prodAmt)))
+      ) {
+        shiftByIso[iso] = (shiftByIso[iso] || 0) + prodAmt;
+      }
+    }
+  });
+
+  return shiftByIso;
+};
+
 export const parsePaymentBreakdown = (o) => {
   let cash = 0;
   let transfer = 0;
@@ -362,6 +431,7 @@ const THAI_MONTHS_SHORT = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.',
 export default function DailySalesBannerChart({
   dailySales = [],
   orders = [],
+  histories = [],
   expenses = [],
   branches = [],
   globalBranch = '',
@@ -861,6 +931,7 @@ export default function DailySalesBannerChart({
       }
     });
 
+    const histShiftByIso = computeHistoryCreamShiftByIso(histories, orders, selectedBranch, currentMonthPrefix);
     const cappedByIso = {};
     let sumCourse = 0;
     let sumProduct = 0;
@@ -896,8 +967,8 @@ export default function DailySalesBannerChart({
         }
       }
 
-      // โยกมูลค่าครีมที่เบิกจากเครดิตคอร์สในวันนั้น ออกจากยอดคอร์ส → ไปเพิ่มยอดสินค้า/ครีม (ผลรวมคงเดิมเป๊ะ)
-      const rawCreditShift = Math.round(orderSplitByIso[dateIso]?.creditCreamShift || 0);
+      // โยกมูลค่าครีมที่เบิกจากเครดิตคอร์ส / เซตครีมในประวัติ (AppSheet) ออกจากยอดคอร์ส → ไปเพิ่มยอดสินค้า/ครีม (ผลรวมคงเดิมเป๊ะ)
+      const rawCreditShift = Math.round((orderSplitByIso[dateIso]?.creditCreamShift || 0) + (histShiftByIso[dateIso] || 0));
       const actualShift = Math.min(rawCreditShift, dayCourse);
       if (actualShift > 0) {
         dayCourse -= actualShift;
@@ -914,7 +985,7 @@ export default function DailySalesBannerChart({
       mtdCourseTotal: sumCourse,
       mtdProductTotal: sumProduct,
     };
-  }, [orders, monthlyEods, selectedBranch, currentMonthPrefix, todayIso, ordersByIdMap]);
+  }, [orders, histories, monthlyEods, selectedBranch, currentMonthPrefix, todayIso, ordersByIdMap]);
 
   // 📦 รายการค้างชำระ / COD ประจำเดือน (สำหรับกดดูรายละเอียดจากการ์ด ค้างชำระ / COD)
   const monthlyPendingCodItems = useMemo(() => {
@@ -1863,6 +1934,7 @@ export default function DailySalesBannerChart({
         filterBranch={selectedBranch}
         branchOptions={['ทั้งหมด', ...branches.map(b => b.name || b.id)]}
         orders={orders}
+        histories={histories}
         expenses={expenses}
       />
 

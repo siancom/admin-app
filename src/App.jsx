@@ -9179,6 +9179,7 @@ const flexMessage = {
               <DailySalesBannerChart
                 dailySales={dailySales}
                 orders={orders}
+                histories={histories}
                 expenses={expenses}
                 branches={branches}
                 globalBranch={globalBranch}
