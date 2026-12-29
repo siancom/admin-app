@@ -144,7 +144,7 @@ import TreatmentJobSlipModal from './components/TreatmentJobSlipModal';
 import BookingCountdown from './components/BookingCountdown';
 import BookingSmsShareModal from './components/BookingSmsShareModal';
 import { getBookingTicketUrl, sendBookingSmsViaApi } from './utils/smsTicketUtils';
-import { sendOrderLineNotification, sendBookingLineNotification, sendPOSCheckoutNotification, sendCourseDeductionNotification, sendRewardLineNotification, sendLinePushMessage } from './utils/lineUtils';
+import { sendOrderLineNotification, sendBookingLineNotification, sendPOSCheckoutNotification, sendCourseDeductionNotification, sendRewardLineNotification, sendLinePushMessage, sendLineManAddressRequestFlex } from './utils/lineUtils';
 import CustomerBedSession from './components/CustomerBedSession';
 import DailyBookingModal from './components/DailyBookingModal';
 import CreditManagementModal from './components/CreditManagementModal';
@@ -12479,8 +12479,12 @@ const flexMessage = {
                               sentChannels.push('แชตในแอป');
                             }
                             if (targetLineUid && !targetLineUid.includes('mock')) {
-                              await sendLinePushMessage(targetLineUid, chatMsg);
-                              sentChannels.push('LINE ลูกค้า');
+                              await sendLineManAddressRequestFlex(targetLineUid, {
+                                orderNo: lOrder.orderNo || lOrder.id,
+                                url: cleanUrl,
+                                customerName: custName,
+                              });
+                              sentChannels.push('การ์ด LINE ลูกค้า');
                             }
                             await updateDoc(getDocRef('orders', lOrder.id), {
                               shippingMethod: 'lineman',
@@ -12491,10 +12495,9 @@ const flexMessage = {
                               },
                               updatedAt: nowIso,
                             });
+                            sentChannels.push('เด้งจอลูกค้าในแอป');
                             showToast(
-                              sentChannels.includes('LINE ลูกค้า')
-                                ? `✅ ส่งลิงก์ขอปักหมุดเข้า ${sentChannels.join(' + ')} เรียบร้อยแล้ว!`
-                                : `✅ ส่งเข้าแชตในแอปแล้ว (ลูกค้ายังไม่ได้เชื่อม LINE OA)`,
+                              `✅ ส่งลิงก์ปักหมุด LINE MAN แล้ว (${sentChannels.join(' + ')})`,
                               'success'
                             );
                           } catch (err) {
@@ -12505,7 +12508,7 @@ const flexMessage = {
                         }}
                         className="px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-black shrink-0 shadow-xs transition-colors disabled:opacity-50"
                       >
-                        {linemanDispatchModal.sendingAddrLink ? 'กำลังส่ง...' : '💬 ส่งแชต'}
+                        {linemanDispatchModal.sendingAddrLink ? 'กำลังส่ง...' : '🚀 ส่ง 3 ช่องทาง'}
                       </button>
                     </div>
                   </div>

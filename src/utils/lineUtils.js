@@ -20,6 +20,91 @@ export const sendLinePushMessage = async (lineUid, text) => {
     });
 };
 
+// 🛵 ส่งการ์ด Flex Card ลิงก์ขอปักหมุดที่อยู่ LINE MAN เข้าแชท LINE ลูกค้าโดยตรง
+export const sendLineManAddressRequestFlex = async (lineUid, { orderNo = '', url = '', customerName = '' } = {}) => {
+    if (!lineUid || String(lineUid).includes('mock') || !url) return;
+    const safeUrl = String(url).trim();
+    if (!/^https?:\/\//i.test(safeUrl)) {
+        return sendLinePushMessage(lineUid, `🛵 ส่งด่วน LINE MAN ออเดอร์ #${orderNo}\nรบกวนแตะลิงก์เพื่อปักหมุดที่อยู่รับสินค้าค่ะ:\n${safeUrl}`);
+    }
+    await sendToProxy({
+        to: lineUid,
+        messages: [
+            {
+                type: 'flex',
+                altText: `🛵 กรุณาแตะปักหมุดที่อยู่รับสินค้า LINE MAN (ออเดอร์ #${orderNo})`,
+                contents: {
+                    type: 'bubble',
+                    size: 'kilo',
+                    header: {
+                        type: 'box',
+                        layout: 'vertical',
+                        backgroundColor: '#00B900',
+                        paddingAll: '14px',
+                        contents: [
+                            {
+                                type: 'text',
+                                text: '🛵 ส่งด่วน LINE MAN • IRIS สมุย',
+                                color: '#FFFFFF',
+                                weight: 'bold',
+                                size: 'sm',
+                            },
+                            {
+                                type: 'text',
+                                text: `ออเดอร์ #${orderNo || 'ส่งด่วน'}`,
+                                color: '#E6FFE6',
+                                size: 'xs',
+                                margin: 'xs',
+                            },
+                        ],
+                    },
+                    body: {
+                        type: 'box',
+                        layout: 'vertical',
+                        spacing: 'sm',
+                        paddingAll: '15px',
+                        contents: [
+                            {
+                                type: 'text',
+                                text: `สวัสดี${customerName ? `คุณ ${customerName}` : ''}ค่ะ 💚`,
+                                weight: 'bold',
+                                size: 'sm',
+                                color: '#111827',
+                                wrap: true,
+                            },
+                            {
+                                type: 'text',
+                                text: 'แอดมินเตรียมเรียกไรเดอร์ LINE MAN ให้แล้วค่ะ รบกวนแตะปุ่มด้านล่างเพื่อปักหมุดจุดรับสินค้าให้ไรเดอร์มาส่งตรงเป๊ะนะคะ 📍',
+                                size: 'xs',
+                                color: '#4B5563',
+                                wrap: true,
+                            },
+                        ],
+                    },
+                    footer: {
+                        type: 'box',
+                        layout: 'vertical',
+                        paddingAll: '12px',
+                        contents: [
+                            {
+                                type: 'button',
+                                style: 'primary',
+                                color: '#00B900',
+                                height: 'sm',
+                                action: {
+                                    type: 'uri',
+                                    label: '📍 แตะปักหมุดที่อยู่ให้ LINE MAN',
+                                    uri: safeUrl,
+                                },
+                            },
+                        ],
+                    },
+                },
+            },
+        ],
+    });
+};
+
 // 📍 Builder: LINE Flex Card + Native Location QuickReply for GPS Pin Campaign
 const buildPinAddressLineMessage = ({ customerName = '', isSamuiPublic = false } = {}) => {
     const greeting = isSamuiPublic
