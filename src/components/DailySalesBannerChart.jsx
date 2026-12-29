@@ -194,21 +194,36 @@ export const getOrderPendingCodAmount = (o) => {
   return 0;
 };
 
+const COURSE_ORDER_KEYWORDS = ['คอร์ส', 'คอส', 'ทำหน้า', 'นวดหน้า', 'กดสิว', 'จี้ไฝ', 'ipl', 'rf', 'เมโส', 'ทรีทเม้นต์', 'ทรีตเมนต์', 'เลเซอร์', 'ดูดสิว'];
+
+export const isCourseOrder = (o) => {
+  if (!o) return false;
+  if (isShopeeOrder(o)) return false;
+  if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
+    let courseAmt = 0;
+    let productAmt = 0;
+    o.cartItems.forEach((it) => {
+      const line = parseNumber(it.price) * parseNumber(it.qty || 1);
+      if (it.type === 'course') courseAmt += line;
+      else if (it.type !== 'usage' && it.type !== 'debt_payment') productAmt += line;
+    });
+    if (courseAmt > 0 && courseAmt >= productAmt) return true;
+    if (productAmt > 0) return false;
+  }
+  if (o.type === 'course' || o.orderType === 'course') return true;
+  if (o.type === 'product' || o.orderType === 'product') return false;
+  const label = String(o.courseName || o.itemName || '').toLowerCase();
+  return COURSE_ORDER_KEYWORDS.some((kw) => label.includes(kw));
+};
+
 export const isOrderSplitInstallment = (o) => {
   if (!o) return false;
-  const methodStr = String(o?.paymentMethod || o?.method || o?.paymentType || '').trim();
-  if (o.isInstallment || methodStr.includes('แบ่งจ่าย') || methodStr.includes('ผ่อน')) return true;
   const pendingCod = getOrderPendingCodAmount(o);
   if (pendingCod <= 0) return false;
-  let paidCash = parseNumber(o?.splitPayment?.cash || 0);
-  let paidTransfer = parseNumber(o?.splitPayment?.transfer || 0);
-  if (methodStr.includes(':')) {
-    const mCash = methodStr.match(/เงินสด:\s*([\d,.]+)/);
-    const mTransfer = methodStr.match(/โอนเงิน:\s*([\d,.]+)/);
-    if (mCash) paidCash = Math.max(paidCash, parseNumber(mCash[1]));
-    if (mTransfer) paidTransfer = Math.max(paidTransfer, parseNumber(mTransfer[1]));
-  }
-  return (paidCash > 0 || paidTransfer > 0);
+  // 🌟 กฎชัดเจน: ค้างค่าคอร์สรักษา = การแบ่งจ่าย (ไม่รวมยอดขาย) | ค้างค่าสินค้า/ครีม = รวมยอดขาย
+  const methodStr = String(o?.paymentMethod || o?.method || o?.paymentType || '').trim();
+  if (o.isInstallment || methodStr.includes('แบ่งจ่าย') || methodStr.includes('ผ่อน')) return true;
+  return isCourseOrder(o);
 };
 
 export const getEffectiveOrderPrice = (o) => {
@@ -217,9 +232,10 @@ export const getEffectiveOrderPrice = (o) => {
   }
   const rawPrice = parseNumber(o?.price ?? o?.total ?? o?.totalPrice ?? o?.netPrice ?? 0);
   const creditPaid = parseNumber(o?.splitPayment?.credit || o?.creditPaidAmount || 0);
-  // 🌟 นำยอดค้าง/COD มารวมคิดเป็นยอดขายทั้งหมด (หักออกเฉพาะเบิกใช้เครดิตเท่านั้น)
-  if (creditPaid >= rawPrice && rawPrice > 0) return 0;
-  return Math.max(0, rawPrice - creditPaid);
+  // 🌟 ค้างค่าสินค้า/ครีม รวมยอดขาย | ค้างค่าคอร์สรักษา (แบ่งจ่าย) และเบิกเครดิต ไม่รวมยอดขาย
+  const excludedPending = isOrderSplitInstallment(o) ? getOrderPendingCodAmount(o) : 0;
+  if (creditPaid + excludedPending >= rawPrice && rawPrice > 0) return 0;
+  return Math.max(0, rawPrice - creditPaid - excludedPending);
 };
 
 export const parsePaymentBreakdown = (o) => {

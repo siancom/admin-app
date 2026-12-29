@@ -295,9 +295,11 @@ export default function SalesHistoryModal({
                 const expectedCash = (todaySalesBreakdown?.cash || 0) + (Number(String(eodData?.floatCash).replace(/,/g, '')) || 0);
                 const shopeeSales = todaySalesBreakdown?.online || 0;
                 const pureCodSales = Math.max(0, (todaySalesBreakdown?.cod || 0) - shopeeSales);
+                const regularCodSales = todaySalesBreakdown?.regularCod ?? pureCodSales;
+                const coursePendingSales = todaySalesBreakdown?.splitPending || 0;
                 const nonCashSales = (todaySalesBreakdown?.transfer || 0) + shopeeSales;
-                // 🌟 ยอดขายจริงวันนี้ รวมยอดค้าง/COD ทั้งหมดด้วย (ไม่รวมเบิกเครดิต)
-                const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + shopeeSales + pureCodSales;
+                // 🌟 ยอดขายจริงวันนี้ รวมค้างค่าสินค้า/ครีม (regularCodSales) | ไม่รวมค้างคอร์สรักษาแบ่งจ่ายและเบิกเครดิต
+                const actualSales = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + shopeeSales + regularCodSales;
                 
                 const floatCashNum = Number(String(eodData?.floatCash).replace(/,/g, '')) || 0;
                 const expectedDeposit = (todaySalesBreakdown?.cash || 0) + nonCashSales;
@@ -323,9 +325,14 @@ export default function SalesHistoryModal({
                                 รวม Shopee ฿{shopeeSales.toLocaleString()}
                               </span>
                             )}
-                            {pureCodSales > 0 && (
+                            {regularCodSales > 0 && (
                               <span className="text-[10px] text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full font-bold">
-                                รวมยอดค้าง/COD ฿{pureCodSales.toLocaleString()}
+                                รวมค้างค่าครีม/COD ฿{regularCodSales.toLocaleString()}
+                              </span>
+                            )}
+                            {coursePendingSales > 0 && (
+                              <span className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full font-bold">
+                                ค้างคอร์สแบ่งจ่าย ฿{coursePendingSales.toLocaleString()} (ไม่รวมยอดขาย)
                               </span>
                             )}
                             {todaySalesBreakdown?.credit > 0 && (

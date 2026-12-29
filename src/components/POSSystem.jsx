@@ -3320,13 +3320,15 @@ export default function POSSystem({
                }
             }
 
-            // 🌟 แบ่งจ่าย = มีการจ่ายบางส่วนวันนี้ (สดหรือโอน > 0) และมียอดค้างเหลืออยู่ หรือเป็นบิลผ่อน/แบ่งจ่ายชัดเจน
-            // ส่วนบิลที่ค้างทั้งบิล (เช่น "ค้าง/COD: 420" โดยไม่มียอดสด/โอน) = ยอดค้างปกติ ต้องรวมยอดขาย!
+            // 🌟 กฎชัดเจน: ค้างค่าคอร์สรักษา = แบ่งจ่าย (ไม่รวมยอดขาย) | ค้างค่าสินค้า/ครีม (COD) = รวมยอดขาย
+            const hasCourseInCart = Array.isArray(o.cartItems) && o.cartItems.length > 0
+              ? o.cartItems.some((it) => it.type === 'course') && !o.cartItems.some((it) => it.type !== 'course' && it.type !== 'usage' && it.type !== 'debt_payment')
+              : (o.type === 'course' || o.orderType === 'course' || /คอร์ส|คอส|ทำหน้า|นวดหน้า|กดสิว|จี้ไฝ|ipl|rf|เมโส|ทรีทเม้นต์|เลเซอร์|ดูดสิว/i.test(String(o.courseName || o.itemName || '')));
             const isInstallmentOrSplit =
               paymentStr.includes('แบ่งจ่าย') ||
               paymentStr.includes('ผ่อน') ||
               Boolean(o.isInstallment) ||
-              (currentCod > 0 && (orderCashAmt > 0 || tAmt > 0));
+              (currentCod > 0 && hasCourseInCart);
             
             if (currentCod > 0) {
                 cod += currentCod;
@@ -3367,10 +3369,10 @@ export default function POSSystem({
          }
          
          let orderTotal = isShopeeOrder ? shopeeAmt : resolvedOrderPrice;
-         // 🌟 นำยอดค้าง/COD มารวมคิดเป็นยอดขายทั้งหมด (หักออกเฉพาะเบิกใช้เครดิตเท่านั้น)
+         // 🌟 ค้างค่าสินค้า/ครีม รวมยอดขาย | ค้างค่าคอร์สรักษา (currentSplitPending) และเบิกเครดิต ไม่รวมยอดขาย
          const orderCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
          const baseAfterCredit = o.price !== undefined ? Math.max(0, orderTotal - (o.isCreditPaid ? orderTotal : 0)) : Math.max(0, orderTotal - orderCredit);
-         const nonCreditOrderTotal = baseAfterCredit;
+         const nonCreditOrderTotal = isShopeeOrder ? baseAfterCredit : Math.max(0, baseAfterCredit - currentSplitPending);
 
          let pSum = 0;
          let cSum = 0;
@@ -3448,10 +3450,9 @@ export default function POSSystem({
     return { cash, transfer, totalTransferTip, cod, regularCod, splitPending, credit, transferDetails, pendingDetails, shopeeDetails, allSalesDetails, productSalesAmt, courseSalesAmt, manualSalesAmt, online };
   }, [orders, histories, globalBranch, posFilterDate]);
 
-  // 🌟 คำนวณยอดขายรวมจริงวันนี้ (สด + โอน + Shopee สุทธิ + ยอดค้าง/COD ทั้งหมด | ไม่รวมเบิกเครดิต)
+  // 🌟 คำนวณยอดขายรวมจริงวันนี้ (สด + โอน + Shopee สุทธิ + ค้างค่าครีม/COD | ไม่รวมค้างคอร์สรักษาแบ่งจ่าย และไม่รวมเบิกเครดิต)
   const totalTodayRevenue = useMemo(() => {
-    const pureCod = Math.max(0, (todaySalesBreakdown?.cod || 0) - (todaySalesBreakdown?.online || 0));
-    const fromBreakdown = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.online || 0) + pureCod;
+    const fromBreakdown = (todaySalesBreakdown?.cash || 0) + (todaySalesBreakdown?.transfer || 0) + (todaySalesBreakdown?.online || 0) + (todaySalesBreakdown?.regularCod || 0);
     return fromBreakdown > 0 ? fromBreakdown : (todaySales || 0);
   }, [todaySalesBreakdown, todaySales]);
 
