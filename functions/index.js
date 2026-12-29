@@ -5189,6 +5189,90 @@ function wrapPcm16ToWav(pcmBuffer, sampleRate = 24000, numChannels = 1, bitsPerS
   return Buffer.concat([header, pcmBuffer]);
 }
 
+let _cachedGeminiApiKey = '';
+let _cachedGeminiApiKeyAt = 0;
+
+async function getCachedGeminiApiKey() {
+  const now = Date.now();
+  if (_cachedGeminiApiKey && now - _cachedGeminiApiKeyAt < 10 * 60 * 1000) {
+    return _cachedGeminiApiKey;
+  }
+  const db = getFirestore('iris-care');
+  const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
+  const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
+  const key = aiData.geminiApiKey || process.env.GEMINI_API_KEY || '';
+  if (key) {
+    _cachedGeminiApiKey = key;
+    _cachedGeminiApiKeyAt = now;
+  }
+  return key;
+}
+
+async function synthesizeWithGoogleCloudTts(text, normLang, mood) {
+  try {
+    const tokenObj = await admin.credential.applicationDefault().getAccessToken();
+    const accessToken = tokenObj && tokenObj.access_token;
+    if (!accessToken) return null;
+
+    const baseLang = normLang.split('-')[0];
+    const voiceMap = {
+      th: { languageCode: 'th-TH', name: 'th-TH-Neural2-C', ssmlGender: 'FEMALE' },
+      en: { languageCode: 'en-US', name: 'en-US-Neural2-F', ssmlGender: 'FEMALE' },
+      zh: { languageCode: 'cmn-CN', name: 'cmn-CN-Wavenet-A', ssmlGender: 'FEMALE' },
+      ja: { languageCode: 'ja-JP', name: 'ja-JP-Neural2-B', ssmlGender: 'FEMALE' },
+      ko: { languageCode: 'ko-KR', name: 'ko-KR-Neural2-A', ssmlGender: 'FEMALE' },
+      ru: { languageCode: 'ru-RU', name: 'ru-RU-Wavenet-A', ssmlGender: 'FEMALE' },
+      fr: { languageCode: 'fr-FR', name: 'fr-FR-Neural2-A', ssmlGender: 'FEMALE' },
+      de: { languageCode: 'de-DE', name: 'de-DE-Neural2-A', ssmlGender: 'FEMALE' },
+    };
+    const voice = voiceMap[baseLang] || voiceMap.th;
+
+    const moodProsody = {
+      mega: { speakingRate: 1.08, pitch: 2.0 },
+      big: { speakingRate: 1.06, pitch: 1.5 },
+      win: { speakingRate: 1.05, pitch: 1.2 },
+      nearmiss: { speakingRate: 1.0, pitch: 0.5 },
+      miss: { speakingRate: 0.98, pitch: 0.0 },
+      booking_admin: { speakingRate: 1.03, pitch: 0.5 },
+      booking_customer: { speakingRate: 1.02, pitch: 0.8 },
+      skin_advisor: { speakingRate: 1.03, pitch: 1.0 },
+      tarot_reader: { speakingRate: 0.95, pitch: -0.5 },
+    };
+    const prosody = moodProsody[mood] || moodProsody.skin_advisor;
+
+    const r = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        input: { text },
+        voice,
+        audioConfig: {
+          audioEncoding: 'MP3',
+          speakingRate: prosody.speakingRate,
+          pitch: prosody.pitch,
+          volumeGainDb: 1.5,
+        },
+      }),
+    });
+
+    if (!r.ok) {
+      const errBody = await r.text().catch(() => '');
+      console.warn('Google Cloud TTS fallback:', r.status, errBody.slice(0, 240));
+      return null;
+    }
+
+    const json = await r.json().catch(() => ({}));
+    if (!json.audioContent) return null;
+    return { audioBase64: json.audioContent, mimeType: 'audio/mpeg', engine: 'google-neural2' };
+  } catch (e) {
+    console.warn('Google Cloud TTS exception:', e?.message || e);
+    return null;
+  }
+}
+
 exports.irisLotteryVoice = functions
   .region('asia-southeast1')
   .runWith({ memory: '512MB', timeoutSeconds: 30 })
@@ -5222,13 +5306,22 @@ exports.irisLotteryVoice = functions
       const cacheKey = `${mood}:${normLang}:${cleanText}`;
       if (_lotteryVoiceCache.has(cacheKey)) {
         const cached = _lotteryVoiceCache.get(cacheKey);
-        return res.status(200).json({ ok: true, audioBase64: cached.audioBase64, mimeType: cached.mimeType, cached: true });
+        return res.status(200).json({ ok: true, audioBase64: cached.audioBase64, mimeType: cached.mimeType, engine: cached.engine || 'cache', cached: true });
       }
 
-      const db = getFirestore('iris-care');
-      const aiSnap = await db.collection('app_settings').doc('ai').get().catch(() => null);
-      const aiData = aiSnap && aiSnap.exists ? aiSnap.data() : {};
-      const apiKey = aiData.geminiApiKey || process.env.GEMINI_API_KEY;
+      // ⚡ 1) Primary: Google Cloud Neural2 TTS (~0.5-1.0s, ultra-natural Thai/EN/multilingual MP3)
+      const cloudTts = await synthesizeWithGoogleCloudTts(cleanText, normLang, mood);
+      if (cloudTts && cloudTts.audioBase64) {
+        if (_lotteryVoiceCache.size > 60) {
+          const firstKey = _lotteryVoiceCache.keys().next().value;
+          _lotteryVoiceCache.delete(firstKey);
+        }
+        _lotteryVoiceCache.set(cacheKey, cloudTts);
+        return res.status(200).json({ ok: true, audioBase64: cloudTts.audioBase64, mimeType: cloudTts.mimeType, engine: cloudTts.engine });
+      }
+
+      // 🎙️ 2) Fallback: Gemini 2.5 Flash TTS (with cached API key)
+      const apiKey = await getCachedGeminiApiKey();
       if (!apiKey) {
         return res.status(200).json({ ok: false, error: 'Missing Gemini API key' });
       }
