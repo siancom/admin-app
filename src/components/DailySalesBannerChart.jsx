@@ -588,7 +588,7 @@ export default function DailySalesBannerChart({
 
         // 📅 วันที่ 7 ธ.ค. 2569 (2026-12-07) เป็นวันสุดท้ายของระบบส่งยอดแบบเดิม (ปัดเศษเงินทอน)
         // ตั้งแต่วันที่ 8 ธ.ค. 2569 เป็นต้นไปใช้ระบบใหม่ (เงินทอนคงที่ ส่งเงินสดเต็มจำนวน)
-        const isLegacyCutoffDay = dIso && dIso <= '2026-12-07';
+        const isLegacyCutoffDay = dateIso && dateIso <= '2026-12-07';
         const expectedFullCashRemit = Math.max(0, cashSales + diff);
         const hasStoredRemit = ds.remitAmount !== undefined && ds.remitAmount !== null && ds.remitAmount !== '';
         const storedDeposit = parseNumber(ds.totalDeposit || ds.expectedDeposit || 0);
