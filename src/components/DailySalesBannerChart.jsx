@@ -436,6 +436,7 @@ export default function DailySalesBannerChart({
   expenses = [],
   branches = [],
   globalBranch = '',
+  appSettings = null,
   onNavigateToTab = () => {}
 }) {
   const [selectedBranch, setSelectedBranch] = useState(() => globalBranch || 'ทั้งหมด');
@@ -445,6 +446,7 @@ export default function DailySalesBannerChart({
   const [viewOrdersModalDate, setViewOrdersModalDate] = useState(null);
   const [showEodReportModal, setShowEodReportModal] = useState(false);
   const [showPendingCodModal, setShowPendingCodModal] = useState(false);
+  const [showTieredCommModal, setShowTieredCommModal] = useState(false);
   const [showGrossProfitModal, setShowGrossProfitModal] = useState(false);
   const [showMonthlyEodPrint, setShowMonthlyEodPrint] = useState(false);
   const [previewReceiptImage, setPreviewReceiptImage] = useState(null);
@@ -2050,7 +2052,8 @@ export default function DailySalesBannerChart({
 
                 {/* 🏆 ประมาณการค่าคอมมิชชันประจำเดือน (คอร์สแบบขั้นบันไดสะสม + สินค้า 2%) */}
                 {(() => {
-                  const tiered = calculateTieredCommission(mtdCourseTotal, DEFAULT_TIERED_COURSE_COMMISSION);
+                  const tierCfg = appSettings?.tieredCourseCommission || DEFAULT_TIERED_COURSE_COMMISSION;
+                  const tiered = calculateTieredCommission(mtdCourseTotal, tierCfg);
                   const productComm = Math.ceil(mtdProductTotal * 0.02);
                   const totalComm = tiered.totalCommission + productComm;
                   const activeSteps = (tiered.breakdown || []).filter((b) => b.taxableAmount > 0);
@@ -2061,10 +2064,19 @@ export default function DailySalesBannerChart({
                           <Award size={14} className="text-amber-300" />
                           ประมาณการค่าคอมประจำเดือน (คอร์สขั้นบันไดสะสม + สินค้า 2%)
                         </span>
-                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">
-                          ขั้นปัจจุบัน: {tiered.currentTier?.rate || 3}%
-                          {tiered.nextTier ? ` • อีก ฿${tiered.amountToNextTier.toLocaleString()} ถึงขั้น ${tiered.nextTier.rate}%` : ' (ขั้นสูงสุด!)'}
-                        </span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                            ขั้นปัจจุบัน: ขั้นที่ {tiered.currentTierIndex + 1} ({tiered.currentTier?.rate || 3}%)
+                            {tiered.nextTier ? ` • อีก ฿${tiered.amountToNextTier.toLocaleString()} ถึงขั้น ${tiered.nextTier.rate}%` : ' (ขั้นสูงสุด!)'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowTieredCommModal(true)}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[10px] font-black flex items-center gap-1 shadow-sm transition-all cursor-pointer active:scale-95"
+                          >
+                            📊 ดูรายละเอียดขั้นบันได <ChevronRight size={11} />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -2539,6 +2551,223 @@ export default function DailySalesBannerChart({
             </div>
           </div>
         </div>
+        );
+      })()}
+
+      {/* 🏆 Modal สรุปผลคำนวณค่าคอมมิชชันคอร์สแบบขั้นบันได (เข้าใจง่ายสำหรับพนักงาน) */}
+      {showTieredCommModal && (() => {
+        const tierCfg = appSettings?.tieredCourseCommission || DEFAULT_TIERED_COURSE_COMMISSION;
+        const tiered = calculateTieredCommission(mtdCourseTotal, tierCfg);
+        const retroTiered = calculateTieredCommission(mtdCourseTotal, { ...tierCfg, mode: 'retroactive' });
+        const exactProgressive = (tiered.breakdown || []).reduce((s, b) => s + (b.taxableAmount * (b.rate / 100)), 0);
+        const exactRetro = mtdCourseTotal * ((tiered.currentTier?.rate || 0) / 100);
+        const savedVsRetro = Math.max(0, exactRetro - exactProgressive);
+        const savedPct = exactRetro > 0 ? ((savedVsRetro / exactRetro) * 100).toFixed(1) : '0.0';
+        const productComm = Math.ceil(mtdProductTotal * 0.02);
+        const maxTierGoal = (tiered.tiers || []).reduce((mx, t) => Math.max(mx, t.max || t.min || 0), 100000);
+        const barPct = maxTierGoal > 0 ? Math.min(100, Number(((mtdCourseTotal / maxTierGoal) * 100).toFixed(1))) : 0;
+
+        return (
+          <div
+            className="fixed inset-0 z-[230] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200"
+            onClick={() => setShowTieredCommModal(false)}
+          >
+            <div
+              className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-slate-800 border border-indigo-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="p-5 sm:p-6 border-b border-slate-100 flex items-start justify-between gap-3 bg-gradient-to-b from-indigo-50/70 to-white">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-600 flex items-center justify-center border border-indigo-200 shrink-0">
+                      <Award size={20} />
+                    </div>
+                    <h3 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">
+                      สรุปผลคำนวณค่าคอมมิชชันคอร์สแบบขั้นบันได
+                    </h3>
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-500 font-medium">
+                    คำนวณจากยอดขายคอร์สสะสม: <strong className="text-slate-800">{mtdCourseTotal.toLocaleString()} บาท</strong> (เดือน {currentMonthNameThai} {currentYearThai} • สาขา {selectedBranch})
+                  </p>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">
+                    <CheckCircle size={13} className="text-indigo-600" />
+                    เปิดใช้งานขั้นบันได ({tiered.mode === 'retroactive' ? 'Retroactive — เหมารวมทุกบาท' : 'Progressive — ขั้นบันไดสะสม'})
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTieredCommModal(false)}
+                  className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Body */}
+              <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+                {/* 3 KPI Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="rounded-2xl p-4 bg-slate-50 border border-slate-200/80">
+                    <span className="text-xs font-bold text-slate-500 block">ยอดขายคอร์สสะสม</span>
+                    <span className="text-2xl font-black text-slate-900 block mt-1">
+                      {mtdCourseTotal.toLocaleString()} บาท
+                    </span>
+                    <span className="text-[11px] text-slate-400 block mt-1">
+                      จากยอดขายจริง (หักครีมในเซตแล้ว)
+                    </span>
+                  </div>
+
+                  <div className="rounded-2xl p-4 bg-gradient-to-br from-indigo-500 to-blue-600 text-white shadow-md shadow-indigo-200">
+                    <span className="text-xs font-bold text-indigo-100 block">รวมค่าคอมมิชชันที่ได้</span>
+                    <span className="text-2xl font-black block mt-1">
+                      {exactProgressive.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
+                    </span>
+                    <span className="text-[11px] text-indigo-100/90 block mt-1">
+                      ปัดเศษประมาณ {tiered.totalCommission.toLocaleString()} บาท
+                    </span>
+                  </div>
+
+                  <div className="rounded-2xl p-4 bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow-md shadow-violet-200">
+                    <span className="text-xs font-bold text-violet-100 block">อัตราเฉลี่ยรวม</span>
+                    <span className="text-2xl font-black block mt-1">
+                      {tiered.effectiveRate.toFixed(2)}%
+                    </span>
+                    <span className="text-[11px] text-violet-100/90 block mt-1">
+                      ของยอดขายคอร์สทั้งหมด
+                    </span>
+                  </div>
+                </div>
+
+                {/* Mode Banner */}
+                <div className="rounded-2xl p-3.5 bg-indigo-50/80 border border-indigo-200/80">
+                  <p className="text-xs sm:text-sm font-black text-indigo-700">
+                    {tiered.mode === 'retroactive' ? 'แบบเหมารวมทุกบาท (Retroactive)' : 'ขั้นบันไดสะสม (Progressive — แนะนำ)'}
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {tiered.mode === 'retroactive'
+                      ? 'เมื่อยอดสะสมถึงขั้นไหน คิดเรต % ของขั้นนั้นเหมารวมกับยอดขายคอร์สทั้งหมด'
+                      : 'คิด % สูงขึ้นเฉพาะยอดส่วนที่เกินแต่ละขั้น คุมต้นทุนร้านปลอดภัยที่สุด และยุติธรรมกับทุกช่วงยอด'}
+                  </p>
+                </div>
+
+                {/* Target Progress Bar */}
+                <div className="rounded-2xl p-4 bg-slate-50 border border-slate-200/80 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-black text-slate-800">
+                      แถบความคืบหน้าเป้าหมายพนักงาน (ความคืบหน้าปัจจุบัน: ขั้นที่ {tiered.currentTierIndex + 1})
+                    </span>
+                    <span className="font-bold text-indigo-600">
+                      {barPct}% <span className="text-slate-500 font-medium">({mtdCourseTotal.toLocaleString()} บ. / {maxTierGoal.toLocaleString()} บ.)</span>
+                    </span>
+                  </div>
+                  <div className="relative h-3.5 rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-purple-500 transition-all duration-500"
+                      style={{ width: `${barPct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-slate-500 font-bold">
+                    {(tiered.tiers || []).map((t, i) => (
+                      <span key={i} className={i === tiered.currentTierIndex ? 'text-indigo-700 font-black' : ''}>
+                        {t.min >= 1000 ? `${Math.round(t.min / 1000)}k` : t.min} (ขั้น {i + 1}: {t.rate}%)
+                      </span>
+                    ))}
+                  </div>
+                  <p className="text-xs text-slate-600 font-medium">
+                    {tiered.nextTier
+                      ? <>ขาดอีก <strong className="text-indigo-700">{tiered.amountToNextTier.toLocaleString()} บาท</strong> เพื่อเข้าสู่ขั้นที่ {tiered.currentTierIndex + 2} (เรต {tiered.nextTier.rate}%)</>
+                      : <span className="text-emerald-700 font-bold">🎉 ทะลุเกณฑ์ขั้นสูงสุดแล้ว (เรต {tiered.currentTier?.rate}%)!</span>}
+                  </p>
+                </div>
+
+                {/* Detailed Tier Table */}
+                <div className="rounded-2xl border border-slate-200 overflow-hidden">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                        <th className="py-3 px-3.5 text-left font-bold">ขั้นที่</th>
+                        <th className="py-3 px-3 text-left font-bold">ช่วงยอดขาย (฿)</th>
+                        <th className="py-3 px-3 text-center font-bold">เรต (%)</th>
+                        <th className="py-3 px-3 text-right font-bold">ยอดคำนวณในขั้น (฿)</th>
+                        <th className="py-3 px-3.5 text-right font-bold">ค่าคอมมิชชัน (฿)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(tiered.breakdown || []).map((row) => {
+                        const exactRowComm = row.taxableAmount * (row.rate / 100);
+                        const isNotReached = row.taxableAmount <= 0;
+                        return (
+                          <tr key={row.index} className={row.isActive ? 'bg-indigo-50/50' : ''}>
+                            <td className="py-3 px-3.5 font-bold text-slate-800 whitespace-nowrap">
+                              ขั้นที่ {row.index + 1}
+                              {row.isActive && (
+                                <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-700 font-black">ปัจจุบัน</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-slate-700 whitespace-nowrap">
+                              {row.max !== null ? `${row.min.toLocaleString()} – ${row.max.toLocaleString()}` : `${row.min.toLocaleString()} ขึ้นไป`}
+                            </td>
+                            <td className="py-3 px-3 text-center font-bold text-indigo-700">
+                              {row.rate.toFixed(1)}%
+                            </td>
+                            <td className="py-3 px-3 text-right text-slate-700 whitespace-nowrap">
+                              {isNotReached ? (
+                                <span className="text-slate-400">0 ยังไม่ถึงเกณฑ์</span>
+                              ) : row.isActive ? (
+                                <span><strong>{row.taxableAmount.toLocaleString()}</strong> <span className="text-slate-400 text-xs">จาก {mtdCourseTotal.toLocaleString()}</span></span>
+                              ) : (
+                                <span className="font-semibold">{row.taxableAmount.toLocaleString()}</span>
+                              )}
+                            </td>
+                            <td className={`py-3 px-3.5 text-right font-bold whitespace-nowrap ${isNotReached ? 'text-slate-400' : 'text-slate-900'}`}>
+                              {exactRowComm.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      <tr className="bg-slate-50 font-black text-slate-900 border-t-2 border-slate-200">
+                        <td className="py-3 px-3.5">รวมทั้งหมด</td>
+                        <td className="py-3 px-3 text-slate-700">ยอดขายคอร์ส: {mtdCourseTotal.toLocaleString()} บ.</td>
+                        <td className="py-3 px-3 text-center">–</td>
+                        <td className="py-3 px-3 text-right">{mtdCourseTotal.toLocaleString()} บ.</td>
+                        <td className="py-3 px-3.5 text-right text-indigo-700">
+                          {exactProgressive.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Comparison & Notes Box */}
+                <div className="rounded-2xl p-4 bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs text-slate-600">
+                  <p className="font-black text-slate-800 flex items-center gap-1.5 mb-1">
+                    💡 ข้อมูลเปรียบเทียบ &amp; ข้อสังเกต:
+                  </p>
+                  <p>• คำนวณแบบขั้นบันไดสะสม (Progressive): คิดเฉพาะยอดส่วนเกินแต่ละช่วง ได้ค่าคอมคอร์สรวม <strong className="text-slate-900">{exactProgressive.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท</strong> (ปัดเศษ {tiered.totalCommission.toLocaleString()} บาท)</p>
+                  <p>• เปรียบเทียบแบบเหมารวมทุกบาท (Retroactive @ {(tiered.currentTier?.rate || 0).toFixed(1)}%): <strong className="text-slate-900">{exactRetro.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท</strong></p>
+                  {savedVsRetro > 0 && (
+                    <p>• แบบสะสมช่วยคุมต้นทุนร้าน ประหยัดกว่าแบบเหมา <strong className="text-emerald-700">-{savedVsRetro.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท (-{savedPct}%)</strong></p>
+                  )}
+                  <p>• ส่วนสินค้า (ครีม): ยอดสะสม <strong className="text-sky-700">{mtdProductTotal.toLocaleString()} บาท</strong> × 2% = <strong className="text-sky-700">{productComm.toLocaleString()} บาท</strong> (รวมค่าคอมทั้งสาขา = <strong className="text-emerald-700">{(tiered.totalCommission + productComm).toLocaleString()} บาท</strong> • แบ่ง 2 คน ≈ {Math.ceil((tiered.totalCommission + productComm) / 2).toLocaleString()} บ./คน ไม่รวมค่ามือ DF)</p>
+                </div>
+              </div>
+
+              {/* Footer */}
+              <div className="p-4 border-t border-slate-100 bg-slate-50/80 flex items-center justify-between gap-3">
+                <span className="text-[11px] text-slate-400">
+                  ระบบคำนวณค่าคอมมิชชัน • ประมวลผลจากยอดขายจริงเดือน {currentMonthNameThai} {currentYearThai}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowTieredCommModal(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                >
+                  ปิดหน้าต่าง
+                </button>
+              </div>
+            </div>
+          </div>
         );
       })()}
 

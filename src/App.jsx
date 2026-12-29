@@ -9183,6 +9183,7 @@ const flexMessage = {
                 expenses={expenses}
                 branches={branches}
                 globalBranch={globalBranch}
+                appSettings={appSettings}
                 onNavigateToTab={(tab) => setActiveTab(tab)}
               />
 
