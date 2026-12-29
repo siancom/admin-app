@@ -6,7 +6,8 @@ import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import PayslipModal from './PayslipModal';
 import { parseNumber, getLocalYYYYMMDD, normalizeBranchName, parseThaiDate } from '../utils/parse';
 import { getOrderStatus, isInPayrollMonth } from '../utils/dateUtils';
-import { calculateEmployeeMonthlyPayroll, calculateServiceLogFee, calculateEmployeeCommissionDetails } from '../utils/payrollUtils';
+import { calculateEmployeeMonthlyPayroll, calculateServiceLogFee, calculateEmployeeCommissionDetails, calculateTieredCommission, DEFAULT_TIERED_COURSE_COMMISSION } from '../utils/payrollUtils';
+import { computeBranchMonthlyEodCourseProductTotals } from './DailySalesBannerChart';
 import { isExpensePaid } from './FinancialDashboard';
 import EmploymentContractModal from './EmploymentContractModal';
 import ClockOutSummaryModal from './ClockOutSummaryModal';
@@ -244,13 +245,35 @@ export default function EmployeePortal({
   }, [histories, serviceLogs, advancePayments, attendance, leaves, employee, payrollMonth, localOverrides, masterCourses, courses, orders, appSettings]);
 
   const commissionDetails = useMemo(() => {
-    return calculateEmployeeCommissionDetails(employee, payrollMonth, {
+    const base = calculateEmployeeCommissionDetails(employee, payrollMonth, {
       histories,
       orders,
       masterCourses,
       tieredCourseCommission: appSettings?.tieredCourseCommission || null
     });
-  }, [employee, payrollMonth, histories, orders, masterCourses, appSettings]);
+    // 🌟 ยึดยอดขายคอร์สสะสมจากใบส่งยอด (EOD) ของสาขาให้ตรงกัน 100% ทุกหน้าจอ
+    const tierCfg = appSettings?.tieredCourseCommission || DEFAULT_TIERED_COURSE_COMMISSION;
+    if (tierCfg && tierCfg.enabled !== false && Array.isArray(dailySales) && dailySales.length > 0) {
+      const eodBranch = employee?.branch || 'เฉวง';
+      const { mtdCourseTotal } = computeBranchMonthlyEodCourseProductTotals({
+        dailySales,
+        orders,
+        histories,
+        selectedBranch: eodBranch,
+        monthPrefix: payrollMonth,
+      });
+      if (mtdCourseTotal > 0) {
+        const eodTierInfo = calculateTieredCommission(mtdCourseTotal, tierCfg);
+        return {
+          ...base,
+          totalCourseSales: mtdCourseTotal,
+          totalCourseCommission: eodTierInfo.totalCommission,
+          courseTierInfo: eodTierInfo,
+        };
+      }
+    }
+    return base;
+  }, [employee, payrollMonth, histories, orders, dailySales, masterCourses, appSettings]);
 
   const myFilteredServiceLogs = useMemo(() => {
     return (serviceLogs || [])

@@ -375,6 +375,136 @@ export const computeHistoryCreamShiftByIso = (histories = [], orders = [], selec
   return shiftByIso;
 };
 
+// คำนวณยอดขายคอร์ส vs สินค้า/ครีม สะสมรายเดือนตามใบส่งยอด EOD ของสาขา (แหล่งข้อมูลเดียวทั้งระบบ)
+export const computeBranchMonthlyEodCourseProductTotals = ({
+  dailySales = [],
+  orders = [],
+  histories = [],
+  selectedBranch = 'ทั้งหมด',
+  monthPrefix = '',
+  todayIso = '',
+} = {}) => {
+  const effectiveTodayIso = todayIso || getLocalYYYYMMDD(new Date());
+  const effectiveMonthPrefix = monthPrefix || effectiveTodayIso.slice(0, 7);
+
+  const ordersByIdMap = new Map();
+  (orders || []).forEach((o) => {
+    if (o?.id) ordersByIdMap.set(String(o.id), o);
+  });
+
+  const monthlyEods = (dailySales || []).filter((ds) => {
+    if (selectedBranch && selectedBranch !== 'ทั้งหมด') {
+      const dsBranch = normalizeBranchName(ds.branch || 'เฉวง');
+      const sBranch = normalizeBranchName(selectedBranch);
+      if (dsBranch !== sBranch) return false;
+    }
+    const dateIso = extractIsoDate(ds.date) || extractIsoDate(ds.createdAt);
+    return Boolean(dateIso && dateIso.startsWith(effectiveMonthPrefix));
+  });
+
+  const orderSplitByIso = {};
+  (orders || []).forEach((o) => {
+    if (!isOrderCompletedForRevenue(o) || isShopeeOrder(o)) return;
+    if (selectedBranch && selectedBranch !== 'ทั้งหมด') {
+      const oBranch = normalizeBranchName(o.branch || 'เฉวง');
+      const sBranch = normalizeBranchName(selectedBranch);
+      if (oBranch !== sBranch) return;
+    }
+    const iso = extractIsoDate(o.orderDateIso || o.date || o.createdAt);
+    if (!iso || !iso.startsWith(effectiveMonthPrefix)) return;
+
+    if (!orderSplitByIso[iso]) orderSplitByIso[iso] = { course: 0, product: 0, creditCreamShift: 0 };
+
+    const creditShift = getOrderCreditCreamShiftAmount(o);
+    if (creditShift > 0) orderSplitByIso[iso].creditCreamShift += creditShift;
+
+    const eff = getEffectiveOrderPrice(o);
+    if (eff <= 0) return;
+
+    if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
+      let rawCourse = 0;
+      let rawProduct = 0;
+      o.cartItems.forEach((it) => {
+        const line = parseNumber(it.price) * parseNumber(it.qty || 1);
+        if (it.type === 'course' || it.type === 'service') rawCourse += line;
+        else if (it.type === 'usage' || it.type === 'debt_payment') {
+          const nameLower = String(it.name || it.courseName || '').toLowerCase();
+          if (COURSE_ORDER_KEYWORDS.some((kw) => nameLower.includes(kw))) rawCourse += line;
+          else rawProduct += line;
+        } else {
+          rawProduct += line;
+        }
+      });
+      const totalRaw = rawCourse + rawProduct;
+      if (totalRaw > 0) {
+        const prodAmt = eff * (rawProduct / totalRaw);
+        orderSplitByIso[iso].product += prodAmt;
+        orderSplitByIso[iso].course += Math.max(0, eff - prodAmt);
+      } else {
+        orderSplitByIso[iso].product += eff;
+      }
+    } else if (isCourseOrder(o)) {
+      orderSplitByIso[iso].course += eff;
+    } else {
+      orderSplitByIso[iso].product += eff;
+    }
+  });
+
+  const histShiftByIso = computeHistoryCreamShiftByIso(histories, orders, selectedBranch, effectiveMonthPrefix);
+  const cappedByIso = {};
+  let sumCourse = 0;
+  let sumProduct = 0;
+
+  monthlyEods.forEach((eod) => {
+    const dateIso = extractIsoDate(eod.date) || extractIsoDate(eod.createdAt);
+    if (!dateIso || dateIso > effectiveTodayIso) return;
+    const cashSales = parseNumber(eod.cashSales || eod.totalCash || 0);
+    const transferSales = parseNumber(eod.transferSales || eod.totalTransfer || 0);
+    const onlineSales = parseNumber(eod.onlineSales || 0);
+    const creditSales = parseNumber(eod.creditSales || 0);
+    const includedCod = getEodIncludedCodSales(eod, ordersByIdMap);
+    const manualTransfer = parseNumber(eod.manualTransfer || 0);
+    const diff = parseNumber(eod.difference || 0);
+    const sumPaidChannels = cashSales + transferSales + onlineSales + creditSales;
+    const tSales = computeEodBaseSales(eod, sumPaidChannels, includedCod);
+    const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
+    const dayTotal = Math.max(0, baseSales + diff);
+
+    const hasOrd = Boolean(orderSplitByIso[dateIso] && (orderSplitByIso[dateIso].course > 0 || orderSplitByIso[dateIso].product > 0));
+    let dayCourse = Math.round(Math.max(0, hasOrd ? orderSplitByIso[dateIso].course : parseNumber(eod.courseSales || 0)));
+    let dayProduct = Math.round(Math.max(0, hasOrd ? orderSplitByIso[dateIso].product : parseNumber(eod.productSales || 0)));
+
+    if (dayCourse + dayProduct > dayTotal) {
+      if (dayTotal <= 0) {
+        dayCourse = 0;
+        dayProduct = 0;
+      } else {
+        const ratio = dayTotal / (dayCourse + dayProduct);
+        dayProduct = Math.floor(dayProduct * ratio);
+        dayCourse = Math.max(0, Math.floor(dayTotal - dayProduct));
+      }
+    }
+
+    const eodManualCreamShift = parseNumber(eod.courseCreamShift || 0);
+    const rawCreditShift = Math.round((orderSplitByIso[dateIso]?.creditCreamShift || 0) + (histShiftByIso[dateIso] || 0) + eodManualCreamShift);
+    const actualShift = Math.min(rawCreditShift, dayCourse);
+    if (actualShift > 0) {
+      dayCourse -= actualShift;
+      dayProduct += actualShift;
+    }
+
+    cappedByIso[dateIso] = { course: dayCourse, product: dayProduct };
+    sumCourse += dayCourse;
+    sumProduct += dayProduct;
+  });
+
+  return {
+    dailyCourseProductMap: cappedByIso,
+    mtdCourseTotal: sumCourse,
+    mtdProductTotal: sumProduct,
+  };
+};
+
 export const parsePaymentBreakdown = (o) => {
   let cash = 0;
   let transfer = 0;
