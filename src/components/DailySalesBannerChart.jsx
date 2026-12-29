@@ -787,6 +787,100 @@ export default function DailySalesBannerChart({
     });
   }, [dailySales, selectedBranch, currentMonthPrefix]);
 
+  // 💆‍♀️🧴 แยกยอดขายคอร์ส vs สินค้า/ครีม รายวัน (การันตี ยอดคอร์ส + ยอดสินค้า <= ยอดขายของแต่ละวันเสมอ)
+  const { dailyCourseProductMap, mtdCourseTotal, mtdProductTotal } = useMemo(() => {
+    const orderSplitByIso = {};
+    (orders || []).forEach((o) => {
+      if (!isOrderCompletedForRevenue(o) || isShopeeOrder(o)) return;
+      if (selectedBranch && selectedBranch !== 'ทั้งหมด') {
+        const oBranch = normalizeBranchName(o.branch || 'เฉวง');
+        const sBranch = normalizeBranchName(selectedBranch);
+        if (oBranch !== sBranch) return;
+      }
+      const iso = extractIsoDate(o.orderDateIso || o.date || o.createdAt);
+      if (!iso || !iso.startsWith(currentMonthPrefix)) return;
+      const eff = getEffectiveOrderPrice(o);
+      if (eff <= 0) return;
+
+      if (!orderSplitByIso[iso]) orderSplitByIso[iso] = { course: 0, product: 0 };
+
+      if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
+        let rawCourse = 0;
+        let rawProduct = 0;
+        o.cartItems.forEach((it) => {
+          const line = parseNumber(it.price) * parseNumber(it.qty || 1);
+          if (it.type === 'course' || it.type === 'service') {
+            rawCourse += line;
+          } else if (it.type === 'usage' || it.type === 'debt_payment') {
+            const nameLower = String(it.name || it.courseName || '').toLowerCase();
+            if (COURSE_ORDER_KEYWORDS.some((kw) => nameLower.includes(kw))) rawCourse += line;
+            else rawProduct += line;
+          } else {
+            rawProduct += line;
+          }
+        });
+        const totalRaw = rawCourse + rawProduct;
+        if (totalRaw > 0) {
+          const prodAmt = eff * (rawProduct / totalRaw);
+          orderSplitByIso[iso].product += prodAmt;
+          orderSplitByIso[iso].course += Math.max(0, eff - prodAmt);
+        } else {
+          orderSplitByIso[iso].product += eff;
+        }
+      } else if (isCourseOrder(o)) {
+        orderSplitByIso[iso].course += eff;
+      } else {
+        orderSplitByIso[iso].product += eff;
+      }
+    });
+
+    const cappedByIso = {};
+    let sumCourse = 0;
+    let sumProduct = 0;
+
+    monthlyEods.forEach((eod) => {
+      const dateIso = extractIsoDate(eod.date) || extractIsoDate(eod.createdAt);
+      if (!dateIso || dateIso > todayIso) return;
+      const cashSales = parseNumber(eod.cashSales || eod.totalCash || 0);
+      const transferSales = parseNumber(eod.transferSales || eod.totalTransfer || 0);
+      const onlineSales = parseNumber(eod.onlineSales || 0);
+      const creditSales = parseNumber(eod.creditSales || 0);
+      const includedCod = getEodIncludedCodSales(eod, ordersByIdMap);
+      const manualTransfer = parseNumber(eod.manualTransfer || 0);
+      const diff = parseNumber(eod.difference || 0);
+      const sumPaidChannels = cashSales + transferSales + onlineSales + creditSales;
+      const tSales = computeEodBaseSales(eod, sumPaidChannels, includedCod);
+      const baseSales = tSales > 0 ? tSales : (sumPaidChannels + manualTransfer);
+      const dayTotal = Math.max(0, baseSales + diff);
+
+      const hasOrd = Boolean(orderSplitByIso[dateIso] && (orderSplitByIso[dateIso].course > 0 || orderSplitByIso[dateIso].product > 0));
+      let dayCourse = Math.round(Math.max(0, hasOrd ? orderSplitByIso[dateIso].course : parseNumber(eod.courseSales || 0)));
+      let dayProduct = Math.round(Math.max(0, hasOrd ? orderSplitByIso[dateIso].product : parseNumber(eod.productSales || 0)));
+
+      // ล็อกไม่ให้ ยอดคอร์ส + ยอดสินค้า เกินยอดขายของวันนั้น (dayTotal) เด็ดขาด
+      if (dayCourse + dayProduct > dayTotal) {
+        if (dayTotal <= 0) {
+          dayCourse = 0;
+          dayProduct = 0;
+        } else {
+          const ratio = dayTotal / (dayCourse + dayProduct);
+          dayProduct = Math.floor(dayProduct * ratio);
+          dayCourse = Math.max(0, Math.floor(dayTotal - dayProduct));
+        }
+      }
+
+      cappedByIso[dateIso] = { course: dayCourse, product: dayProduct };
+      sumCourse += dayCourse;
+      sumProduct += dayProduct;
+    });
+
+    return {
+      dailyCourseProductMap: cappedByIso,
+      mtdCourseTotal: sumCourse,
+      mtdProductTotal: sumProduct,
+    };
+  }, [orders, monthlyEods, selectedBranch, currentMonthPrefix, todayIso, ordersByIdMap]);
+
   // 📦 รายการค้างชำระ / COD ประจำเดือน (สำหรับกดดูรายละเอียดจากการ์ด ค้างชำระ / COD)
   const monthlyPendingCodItems = useMemo(() => {
     const orderById = new Map();
@@ -1809,6 +1903,42 @@ export default function DailySalesBannerChart({
                 </div>
               </div>
 
+              {/* แยกยอดขายคอร์ส vs สินค้า/ครีม (รวมกันไม่เกินยอดขายของแต่ละวัน) */}
+              <div className="bg-slate-800/50 rounded-2xl border border-slate-700/80 p-3.5 sm:p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-200">
+                    💆‍♀️🧴 ยอดขายแยกตามหมวด (คอร์ส vs สินค้า/ครีม)
+                  </span>
+                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-200 border border-rose-500/30">
+                    รวม ฿{(mtdCourseTotal + mtdProductTotal).toLocaleString()} (ไม่เกินยอดขายสะสม ฿{mtdEodTotal.toLocaleString()})
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="bg-slate-900/70 p-3 rounded-xl border border-rose-500/25 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[10px] font-bold text-rose-300 block">💆‍♀️ ยอดขายคอร์ส / บริการ</span>
+                      <span className="text-lg sm:text-xl font-black text-rose-200 block mt-0.5">
+                        ฿{mtdCourseTotal.toLocaleString()}
+                      </span>
+                    </div>
+                    <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-200 border border-rose-500/30">
+                      {(mtdCourseTotal + mtdProductTotal) > 0 ? Math.round((mtdCourseTotal / (mtdCourseTotal + mtdProductTotal)) * 100) : 0}%
+                    </span>
+                  </div>
+                  <div className="bg-slate-900/70 p-3 rounded-xl border border-sky-500/25 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[10px] font-bold text-sky-300 block">🧴 ยอดขายสินค้า / ครีม</span>
+                      <span className="text-lg sm:text-xl font-black text-sky-200 block mt-0.5">
+                        ฿{mtdProductTotal.toLocaleString()}
+                      </span>
+                    </div>
+                    <span className="text-xs font-black px-2.5 py-1 rounded-lg bg-sky-500/15 text-sky-200 border border-sky-500/30">
+                      {(mtdCourseTotal + mtdProductTotal) > 0 ? Math.round((mtdProductTotal / (mtdCourseTotal + mtdProductTotal)) * 100) : 0}%
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {/* แยกยอดที่ส่งตามประเภทการชำระเงิน (มาตรฐานใหม่: เงินทอนคงเหลือเท่าเดิมทุกวัน) */}
               <div className="bg-slate-800/50 rounded-2xl border border-slate-700/80 p-3.5 sm:p-4 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1930,6 +2060,8 @@ export default function DailySalesBannerChart({
                       <tr className="bg-slate-900/90 text-slate-400 border-b border-slate-700/80">
                         <th className="py-3 px-3.5 font-bold">วันที่</th>
                         <th className="py-3 px-3 font-bold text-right">ยอดส่งรวม</th>
+                        <th className="py-3 px-3 font-bold text-right text-rose-300">คอร์ส</th>
+                        <th className="py-3 px-3 font-bold text-right text-sky-300">สินค้า/ครีม</th>
                         <th className="py-3 px-3 font-bold text-right">โอนเงิน</th>
                         <th className="py-3 px-3 font-bold text-right">เงินสดส่งจริง</th>
                         <th className="py-3 px-3 font-bold text-right">ออนไลน์/บัตร</th>
@@ -1943,7 +2075,7 @@ export default function DailySalesBannerChart({
                     <tbody className="divide-y divide-slate-800">
                       {monthlyEods.length === 0 ? (
                         <tr>
-                          <td colSpan="10" className="py-8 text-center text-slate-500 font-bold">
+                          <td colSpan="12" className="py-8 text-center text-slate-500 font-bold">
                             ไม่มีรายการส่งยอดในเดือนนี้
                           </td>
                         </tr>
@@ -1985,6 +2117,7 @@ export default function DailySalesBannerChart({
                                   : expectedFullCashRemit)
                             : expectedFullCashRemit;
                           const isLegacyFloatDay = isLegacyCutoffDay;
+                          const daySplit = dailyCourseProductMap[dateIso] || { course: 0, product: 0 };
 
                           return (
                             <tr key={idx} className="hover:bg-slate-800/60 transition-colors">
@@ -1993,6 +2126,12 @@ export default function DailySalesBannerChart({
                               </td>
                               <td className="py-3 px-3 text-right font-black text-purple-300">
                                 ฿{dayTotal.toLocaleString()}
+                              </td>
+                              <td className="py-3 px-3 text-right text-rose-300 font-medium">
+                                ฿{daySplit.course.toLocaleString()}
+                              </td>
+                              <td className="py-3 px-3 text-right text-sky-300 font-medium">
+                                ฿{daySplit.product.toLocaleString()}
                               </td>
                               <td className="py-3 px-3 text-right text-cyan-300 font-medium">
                                 ฿{transferSales.toLocaleString()}
