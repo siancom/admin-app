@@ -28,6 +28,7 @@ import {
   Mic,
   AudioLines,
   PhoneCall,
+  Video,
 } from 'lucide-react';
 import { IRIS_STICKERS, STICKER_CATEGORIES, getStickerById, getRecentStickerIds, recordRecentSticker } from '../data/irisStickers';
 import IrisStickerArt from './IrisStickerArt';
@@ -160,6 +161,7 @@ export default function AdminChatCenter({
   const [savingNote, setSavingNote] = useState(false);
   const [deletingRoom, setDeletingRoom] = useState(false);
   const [callTrigger, setCallTrigger] = useState(0);
+  const [videoCallTrigger, setVideoCallTrigger] = useState(0);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const textInputRef = useRef(null);
@@ -436,6 +438,20 @@ export default function AdminChatCenter({
     }
   };
 
+  const handleSendCallSnapshot = async (blob) => {
+    if (!blob || !selectedRoomId || !storage) return;
+    const path = `chat_images/${selectedRoomId}/skin_call_${Date.now()}.jpg`;
+    const sRef = storageRef(storage, path);
+    await uploadBytes(sRef, blob, { contentType: 'image/jpeg' });
+    const url = await getDownloadURL(sRef);
+    await sendAdminPayload({
+      type: 'image',
+      imageUrl: url,
+      text: '📸 ภาพตรวจผิวหน้าจากวิดีโอคอล',
+    });
+    showToast?.('บันทึกภาพตรวจผิวส่งเข้าแชทแล้ว 📸');
+  };
+
   const handleUploadImage = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -685,6 +701,14 @@ export default function AdminChatCenter({
               <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                 <button
                   type="button"
+                  onClick={() => setVideoCallTrigger((v) => v + 1)}
+                  className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-teal-600 to-cyan-600 hover:from-teal-700 hover:to-cyan-700 text-white text-xs font-black flex items-center gap-1 cursor-pointer shadow-2xs"
+                  title="วิดีโอคอลตรวจผิวหน้าทางไกล HD (ฟรี)"
+                >
+                  <Video size={13} /> วิดีโอคอล
+                </button>
+                <button
+                  type="button"
                   onClick={() => setCallTrigger((v) => v + 1)}
                   className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1 cursor-pointer shadow-2xs"
                   title="โทรเสียงผ่านแชท (ฟรี ไม่เสียค่าโทร)"
@@ -795,7 +819,7 @@ export default function AdminChatCenter({
               </div>
             </div>
 
-            {/* Real-time WebRTC Voice Call Banner */}
+            {/* Real-time WebRTC Voice & Video Consultation Call Overlay */}
             <ChatVoiceCallOverlay
               db={db}
               roomId={selectedRoomId}
@@ -803,6 +827,8 @@ export default function AdminChatCenter({
               myName={activeStaff?.name || activeStaff?.nickname || 'ผู้เชี่ยวชาญ IRIS'}
               peerName={matchedCustomer?.computedName || selectedRoom.customerName || 'ลูกค้า IRIS'}
               startCallTrigger={callTrigger}
+              startVideoCallTrigger={videoCallTrigger}
+              onCaptureSnapshot={handleSendCallSnapshot}
               onCallLogged={(summary) => sendAdminPayload({ type: 'call', text: summary }).catch(() => {})}
               onError={(msg) => showToast?.(msg)}
             />
