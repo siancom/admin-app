@@ -143,12 +143,19 @@ export default function DailySalesPreviewModal({
     let productSalesAmt = 0;
     let courseSalesAmt = 0;
     let manualSalesAmt = 0;
+    let creditCreamShift = 0;
     let creditSalesAmt = 0;
     let codSalesAmt = 0;
     let cashSalesAmt = 0;
     let transferSalesAmt = 0;
     let shopeeSalesAmt = 0;
     const allSalesDetails = [];
+
+    const COURSE_KEYWORDS = [
+      'คอร์ส', 'คอส', 'โปรแกรม', 'รักษาสิว', 'รักษาฝ้า', 'ทำหน้า', 'นวดหน้า',
+      'กดสิว', 'จี้ไฝ', 'ipl', 'rf', 'เมโส', 'ทรีทเม้นต์', 'ทรีตเมนต์',
+      'เลเซอร์', 'ดูดสิว', 'ริดพิกเม้น', 'ลดฝ้า', 'ครั้ง)', 'set.'
+    ];
 
     dayOrders.forEach((o, idx) => {
       const paymentStr = String(o.paymentMethod || o.method || '').trim();
@@ -160,9 +167,74 @@ export default function DailySalesPreviewModal({
         paymentStr.includes('ช้อปปี้') ||
         paymentStr.includes('ช็อปปี้');
 
-      const orderTotal = isShopee && o?.shopeeNetReceived !== undefined && o?.shopeeNetReceived !== ''
+      const rawOrderTotal = isShopee && o?.shopeeNetReceived !== undefined && o?.shopeeNetReceived !== ''
         ? parseNumber(o.shopeeNetReceived)
         : parseNumber(o.price ?? o.total ?? o.totalPrice ?? o.netPrice ?? 0);
+
+      // ตรวจสอบว่าเป็นบิลคอร์สหรือไม่
+      let isCourseBill = false;
+      if (!isShopee) {
+        if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
+          let cAmt = 0;
+          let pAmt = 0;
+          o.cartItems.forEach((it) => {
+            const lt = parseNumber(it.price) * parseNumber(it.qty || 1);
+            if (it.type === 'course' || it.type === 'service') cAmt += lt;
+            else if (it.type !== 'usage' && it.type !== 'debt_payment') pAmt += lt;
+          });
+          if (cAmt > 0 && cAmt >= pAmt) isCourseBill = true;
+        } else {
+          const lbl = String(o.courseName || o.itemName || '').toLowerCase();
+          isCourseBill = o.type === 'course' || o.orderType === 'course' || COURSE_KEYWORDS.some((kw) => lbl.includes(kw));
+        }
+      }
+
+      // คำนวณยอดเครดิตและยอดค้างของบิลนี้
+      let billCredit = parseNumber(o.splitPayment?.credit || o.creditPaidAmount || 0);
+      if (billCredit <= 0 && !isShopee) {
+        if (paymentStr.includes('ตัดเครดิต:') || paymentStr.includes('เครดิต:')) {
+          const m = paymentStr.match(/(?:ตัดเครดิต|เครดิต):\s*([\d.]+)/);
+          if (m) billCredit = parseFloat(m[1]);
+        } else if (paymentStr.includes('เครดิต')) {
+          billCredit = rawOrderTotal;
+        }
+      }
+
+      let billPending = parseNumber(o.splitPayment?.cod ?? o.pendingAmount ?? o.unpaidAmount ?? 0);
+      if (billPending <= 0 && !isShopee && (paymentStr.includes('ค้าง') || paymentStr.includes('COD'))) {
+        const m = paymentStr.match(/(?:ค้าง\/COD|COD|ค้าง):\s*([\d.]+)/);
+        if (m) billPending = parseFloat(m[1]);
+        else billPending = rawOrderTotal;
+      }
+
+      const isCourseInstallmentPending = billPending > 0 && (
+        o.isInstallment ||
+        paymentStr.includes('แบ่งจ่าย') ||
+        paymentStr.includes('ผ่อน') ||
+        isCourseBill
+      );
+
+      // 🌟 เก็บมูลค่าครีมที่เบิกด้วยเครดิตคอร์สเพื่อโยกจากฝั่งคอร์ส → ฝั่งสินค้า/ครีม
+      if (!isShopee && billCredit > 0) {
+        if (Array.isArray(o.cartItems) && o.cartItems.length > 0) {
+          let rC = 0;
+          let rP = 0;
+          o.cartItems.forEach((it) => {
+            const lt = parseNumber(it.price) * parseNumber(it.qty || 1);
+            if (it.type === 'course' || it.type === 'service') rC += lt;
+            else rP += lt;
+          });
+          if (rC + rP > 0) creditCreamShift += billCredit * (rP / (rC + rP));
+        } else if (!isCourseBill) {
+          creditCreamShift += billCredit;
+        }
+      }
+
+      // ยอดขายจริงของบิลนี้: หักเครดิต และหักค้างคอร์สแบ่งจ่ายออก (แต่รวมค้างค่าครีม/COD)
+      const excludedPending = isCourseInstallmentPending ? billPending : 0;
+      const orderTotal = isShopee
+        ? rawOrderTotal
+        : Math.max(0, rawOrderTotal - billCredit - excludedPending);
 
       const isOwnerZeroPay = paymentStr.includes('สิทธิ์เจ้าของ') || (o.price === '0' && o.courseName);
       
@@ -190,11 +262,11 @@ export default function DailySalesPreviewModal({
           pSum = orderTotal;
         }
         cSum = Math.max(0, orderTotal - pSum - mSum);
-      } else if (o.courseName) {
-        tItems = [{ name: o.courseName, qty: parseNumber(o.qty || 1) }];
+      } else if (isCourseBill) {
+        tItems = [{ name: o.courseName || o.itemName || 'คอร์ส/บริการ', qty: parseNumber(o.qty || 1) }];
         cSum = orderTotal;
       } else {
-        tItems = [{ name: isShopee ? (o.itemName || 'สินค้า Shopee') : 'สินค้า/บริการ', qty: 1 }];
+        tItems = [{ name: isShopee ? (o.itemName || 'สินค้า Shopee') : (o.courseName || o.itemName || 'สินค้า/ครีม'), qty: 1 }];
         pSum = orderTotal;
       }
 
@@ -220,21 +292,11 @@ export default function DailySalesPreviewModal({
           transferSalesAmt += orderTotal;
         }
 
-        if (paymentStr.includes('ตัดเครดิต:') || paymentStr.includes('เครดิต:')) {
-          const m = paymentStr.match(/(?:ตัดเครดิต|เครดิต):\s*([\d.]+)/);
-          if (m) creditSalesAmt += parseFloat(m[1]);
-        } else if (paymentStr.includes('เครดิต')) {
-          creditSalesAmt += orderTotal;
-        }
-
-        if (paymentStr.includes('ค้าง') || paymentStr.includes('COD')) {
-          const m = paymentStr.match(/(?:ค้าง\/COD|COD):\s*([\d.]+)/);
-          if (m) codSalesAmt += parseFloat(m[1]);
-          else codSalesAmt += orderTotal;
-        }
+        if (billCredit > 0) creditSalesAmt += billCredit;
+        if (billPending > 0 && !isCourseInstallmentPending) codSalesAmt += billPending;
 
         // Default payment channel fallback
-        if (!paymentStr.includes(':') && !paymentStr.includes('เงินสด') && !paymentStr.includes('เครดิต') && !paymentStr.includes('COD') && !isOwnerZeroPay) {
+        if (!paymentStr.includes(':') && !paymentStr.includes('เงินสด') && !paymentStr.includes('เครดิต') && !paymentStr.includes('COD') && !paymentStr.includes('ค้าง') && !isOwnerZeroPay) {
           if (transferSalesAmt === 0 && cashSalesAmt === 0) {
             transferSalesAmt += orderTotal;
           }
@@ -256,16 +318,22 @@ export default function DailySalesPreviewModal({
       });
     });
 
+    // 🌟 โยกมูลค่าครีมที่เบิกจากเครดิตคอร์สออกจากยอดคอร์ส → ไปเพิ่มยอดสินค้า/ครีม (ผลรวมคงเดิมเป๊ะ)
+    const totalCourseBeforeShift = courseSalesAmt + manualSalesAmt;
+    const actualCreditShift = Math.min(Math.round(creditCreamShift), Math.round(totalCourseBeforeShift));
+    const shiftedProductSales = productSalesAmt + actualCreditShift;
+    const shiftedCourseSales = Math.max(0, totalCourseBeforeShift - actualCreditShift);
+
     // If EOD is submitted, use its submitted values as official record if orders are zero
-    const finalProductSales = productSalesAmt > 0 ? productSalesAmt : parseNumber(dayEod?.productSales || 0);
-    const finalCourseSales = (courseSalesAmt + manualSalesAmt) > 0 ? (courseSalesAmt + manualSalesAmt) : parseNumber(dayEod?.courseSales || 0);
+    const finalProductSales = (shiftedProductSales + shiftedCourseSales) > 0 ? shiftedProductSales : parseNumber(dayEod?.productSales || 0);
+    const finalCourseSales = (shiftedProductSales + shiftedCourseSales) > 0 ? shiftedCourseSales : parseNumber(dayEod?.courseSales || 0);
     const finalCreditSales = creditSalesAmt > 0 ? creditSalesAmt : parseNumber(dayEod?.creditSales || 0);
-    const finalCodSales = codSalesAmt > 0 ? codSalesAmt : parseNumber(dayEod?.codSales || 0);
+    const finalCodSales = codSalesAmt;
     const finalCashSales = cashSalesAmt > 0 ? cashSalesAmt : parseNumber(dayEod?.cashSales || 0);
     const finalTransferSales = transferSalesAmt > 0 ? transferSalesAmt : parseNumber(dayEod?.transferSales || 0);
     const finalShopeeSales = shopeeSalesAmt;
 
-    const totalNetSales = finalProductSales + finalCourseSales + finalCreditSales + finalCodSales;
+    const totalNetSales = finalProductSales + finalCourseSales;
 
     // Cash flow metrics
     const floatCash = dayEod ? parseNumber(dayEod.floatCash || 0) : 1000;

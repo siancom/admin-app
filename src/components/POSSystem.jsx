@@ -3194,6 +3194,7 @@ export default function POSSystem({
     let productSalesAmt = 0;
     let courseSalesAmt = 0;
     let manualSalesAmt = 0;
+    let creditCreamShift = 0;
     const transferDetails = [];
     const pendingDetails = [];
     const shopeeDetails = [];
@@ -3402,6 +3403,22 @@ export default function POSSystem({
          productSalesAmt += pSum;
          courseSalesAmt += cSum;
          manualSalesAmt += mSum;
+
+         // 🌟 เก็บมูลค่าครีม/สินค้าที่ลูกค้าเบิกด้วยเครดิตคอร์ส เพื่อโยกจากฝั่งคอร์ส → ฝั่งสินค้า/ครีม (ยอดรวมวันนั้นไม่เพิ่ม)
+         if (!isShopeeOrder && orderCredit > 0) {
+           if (o.cartItems && Array.isArray(o.cartItems) && o.cartItems.length > 0) {
+             let rawC = 0;
+             let rawP = 0;
+             o.cartItems.forEach(item => {
+               const lt = parseNumber(item.price) * parseNumber(item.qty || 1);
+               if (item.type === 'course' || item.type === 'service') rawC += lt;
+               else rawP += lt;
+             });
+             if (rawC + rawP > 0) creditCreamShift += orderCredit * (rawP / (rawC + rawP));
+           } else if (!o.courseName) {
+             creditCreamShift += orderCredit;
+           }
+         }
          
          const isFullyCredit = (orderCredit >= orderTotal && orderTotal > 0) || o.isCreditRequisition || o.isCreditPaid;
          const displayAmt = isFullyCredit ? 0 : Math.max(0, orderTotal - (o.price !== undefined && o.isCreditPaid ? orderTotal : (o.price !== undefined ? 0 : orderCredit)));
@@ -3446,6 +3463,13 @@ export default function POSSystem({
 
     // Sort allSalesDetails by time
     allSalesDetails.sort((a, b) => a.time.localeCompare(b.time));
+
+    // 🌟 โยกมูลค่าครีมที่เบิกจากเครดิตคอร์สออกจากยอดคอร์ส → ไปรวมยอดสินค้า/ครีม (ผลรวมคงเดิมไม่เกินยอดขายจริง)
+    const actualCreditShift = Math.min(Math.round(creditCreamShift), Math.round(courseSalesAmt));
+    if (actualCreditShift > 0) {
+      courseSalesAmt -= actualCreditShift;
+      productSalesAmt += actualCreditShift;
+    }
 
     return { cash, transfer, totalTransferTip, cod, regularCod, splitPending, credit, transferDetails, pendingDetails, shopeeDetails, allSalesDetails, productSalesAmt, courseSalesAmt, manualSalesAmt, online };
   }, [orders, histories, globalBranch, posFilterDate]);
